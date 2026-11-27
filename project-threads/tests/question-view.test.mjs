@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sectionsOf, inlineCodeRanges } from "../question-view.js";
+import { sectionsOf, inlineCodeRanges, recommendedOf, choiceHeadingRanges } from "../question-view.js";
 
 test("sectionsOf: 「#」「##」の見出しで節に分け、「###」は本文に残す。本文の前後の空行は落とす", () => {
   const text = "# 題\n\n前書き\n\n## 選択肢\n\n### A: 赤\n- 得るもの: 目立つ\n\n## 推奨\n\nA。\n";
@@ -52,4 +52,35 @@ test("inlineCodeRanges: コードブロックと <!-- --> の中は数えない"
   const text = "```\n`a`\n```\n<!-- `b` -->\n`c`";
   assert.deepEqual(slices(text), ["c"]);
   assert.deepEqual(inlineCodeRanges(null), []);
+});
+
+const withRecommendation = (line) => `# 問い\n\n## 選択肢\n\n### A: 一\n- 得るもの: x\n\n### B: 二\n\n### C: 三\n\n## 推奨\n\n${line}\n\n## これまでの答え\n\nなし\n`;
+
+test("recommendedOf: 「## 推奨」の最初の行の先頭の記号を返す（太字・箇条書き・複数の記号も読む）", () => {
+  assert.deepEqual(recommendedOf(withRecommendation("A。理由")), ["A"]);
+  assert.deepEqual(recommendedOf(withRecommendation("**A**。理由")), ["A"]);
+  assert.deepEqual(recommendedOf(withRecommendation("- **B。** 理由")), ["B"]);
+  assert.deepEqual(recommendedOf(withRecommendation("A と C（「t129 は A・C」）。")), ["A", "C"]);
+  assert.deepEqual(recommendedOf(withRecommendation("B・C。B は")), ["B", "C"]);
+  assert.deepEqual(recommendedOf(withRecommendation("A。案 B より")), ["A"]);
+});
+
+test("recommendedOf: 記号で始まらない行・選択肢に無い記号・推奨の節が無い・推奨の本文が無いときは空", () => {
+  assert.deepEqual(recommendedOf(withRecommendation("1A・2A。")), []);
+  assert.deepEqual(recommendedOf(withRecommendation("推奨は無い（どちらでも）")), []);
+  assert.deepEqual(recommendedOf(withRecommendation("Q1 は A")), []);
+  assert.deepEqual(recommendedOf(withRecommendation("D。")), []);
+  assert.deepEqual(recommendedOf(withRecommendation("API を使う")), []);
+  assert.deepEqual(recommendedOf("# 問い\n\n### A: 一\n"), []);
+  assert.deepEqual(recommendedOf("### A: 一\n## 推奨\n## 次\nA\n"), []);
+  assert.deepEqual(recommendedOf(null), []);
+});
+
+test("choiceHeadingRanges: keys の選択肢の見出しの、記号から名前の終わりまでの位置を返す", () => {
+  const text = "## 選択肢\n\n### A: 赤 ###\n- x\n### B：青\n### A: 重複\n";
+  const slicesOf = (keys) => choiceHeadingRanges(text, keys).map((r) => text.slice(r.start, r.end));
+  assert.deepEqual(slicesOf(["A"]), ["A: 赤"]);
+  assert.deepEqual(slicesOf(["A", "B"]), ["A: 赤", "B：青"]);
+  assert.deepEqual(slicesOf([]), []);
+  assert.deepEqual(choiceHeadingRanges("```\n### A: 例\n```\n", ["A"]), []);
 });

@@ -1,22 +1,26 @@
 // 一覧の質問の画面で、question.md の Markdown を描き分けるための、herdr に依存しない部分。node のテストから読む。
 // state.js に置かないのは、state.js を変えると my-agents の写し（thread-state.js）と my-agents の置き直しも要るため
 
+import { choicesOf } from "./answer.js";
+
 // <!-- --> とフェンスのコードブロック（``` か ~~~）を、同じ長さの空白に替えた文を返す。位置（UTF-16 の単位）は元の文と同じなので、
 // 見出しやインラインコードを探した位置をそのまま元の文に当てられる。改行は残す
+// 1 文字ずつの置き換え（replace(/[^\n]/g, …)）は、mod の JS（QuickJS）では長い文書で描画の時間の上限に当たるので、行ごとに repeat で作る
 function maskCode(text) {
-  const blank = (s) => s.replace(/[^\n]/g, " ");
-  const noComments = text.replace(/<!--[\s\S]*?(?:-->|$)/g, blank);
+  const blank = (s) => s.split("\n").map((line) => " ".repeat(line.length)).join("\n");
+  const noComments = text.includes("<!--") ? text.replace(/<!--[\s\S]*?(?:-->|$)/g, blank) : text;
+  if (!/^ {0,3}(?:```|~~~)/m.test(noComments)) return noComments;
   let fence = null;
   return noComments.split("\n").map((line) => {
     const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (fence === null) {
       if (!m) return line;
       fence = m[1];
-      return blank(line);
+      return " ".repeat(line.length);
     }
     // 閉じるのは、開いたのと同じ記号で、同じ数以上が並び、後ろに何も無い行
     if (m && m[1][0] === fence[0] && m[1].length >= fence.length && line.trim() === m[1]) fence = null;
-    return blank(line);
+    return " ".repeat(line.length);
   }).join("\n");
 }
 
@@ -44,6 +48,39 @@ export function sectionsOf(text) {
   });
   push();
   return sections;
+}
+
+// 「## 推奨」の最初の行が勧める選択肢の記号を返す（「A。…」「**A**。…」「A と C（…）」「B・C。」→ ["A"]・["A", "C"]・["B", "C"]）。
+// 質問の選択肢（choicesOf）に無い記号と、記号で始まらない行（「1A・2A」「推奨は無い」など、複数の問いをまとめたもの）は空
+export function recommendedOf(text) {
+  if (typeof text !== "string" || !/^ {0,3}##\s+推奨/m.test(text)) return [];
+  const lines = maskCode(text).split("\n");
+  const at = lines.findIndex((line) => /^ {0,3}##\s+推奨\s*#*\s*$/.test(line));
+  if (at < 0) return [];
+  const first = lines.slice(at + 1).find((line) => line.trim() !== "");
+  if (first === undefined || /^ {0,3}#/.test(first)) return [];
+  const lead = /^(?:[-*]\s+)?(?:\*\*)?[A-Z](?![A-Za-z0-9])(?:(?:\*\*)?\s*(?:・|と|、|,|，|\+)\s*(?:\*\*)?[A-Z](?![A-Za-z0-9]))*/.exec(first.trim());
+  if (!lead) return [];
+  const keys = choicesOf(text).map((c) => c.key);
+  return [...new Set(lead[0].match(/[A-Z]/g))].filter((key) => keys.includes(key));
+}
+
+// 選択肢の見出し「### A: <案の名前>」のうち、keys の記号のものの位置を [{ start, end }]（UTF-16 の単位）で返す。記号から名前の終わりまで。
+// 同じ記号は最初のものだけ（choicesOf と同じ）。推奨の選択肢の見出しに背景を塗るのに使う
+export function choiceHeadingRanges(text, keys) {
+  if (typeof text !== "string" || keys.length === 0) return [];
+  const ranges = [];
+  const seen = new Set();
+  let offset = 0;
+  for (const line of maskCode(text).split("\n")) {
+    const m = /^(\s*###\s+)([A-Z])(\s*[:：].*?)\s*#*\s*$/.exec(line);
+    if (m && !seen.has(m[2])) {
+      seen.add(m[2]);
+      if (keys.includes(m[2])) ranges.push({ start: offset + m[1].length, end: offset + m[1].length + 1 + m[3].length });
+    }
+    offset += line.length + 1;
+  }
+  return ranges;
 }
 
 // インラインコード（`…`）の中身の位置を [{ start, end }]（UTF-16 の単位、end は含まない）で返す。TextView.highlight_range に渡して

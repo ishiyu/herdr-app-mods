@@ -8,7 +8,7 @@ import { terminals, props, run, theme, readTextFile, openOverlay, home, watchFol
 import * as fs from "fs/promises";
 import { GROUPS, TABS, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
 import { choicesOf, withChoice, answerLine, answerStateFor, submitNewlineAt, isSendingFor, answerDraftFor } from "./answer.js";
-import { sectionsOf, inlineCodeRanges } from "./question-view.js";
+import { sectionsOf, inlineCodeRanges, recommendedOf, choiceHeadingRanges } from "./question-view.js";
 
 // 回答欄の答えを送る bin/answer の待ちの上限。hc send は coordinator の入力欄に人の書きかけがあると最大 60 秒待つので、余裕を足す
 const ANSWER_TIMEOUT_MS = 150000;
@@ -451,9 +451,17 @@ export default class ProjectThreads extends View {
       const textId = text === null ? null : `${kind}-${thread.id}-${textKey(text)}`;
       // 節の分け方とインラインコードの位置は、文が変わったときだけ求める。描き直しのたびに求めると、長い文書では mod の描画の時間の上限に当たる
       if (textId !== null && this.parsed.id !== textId) {
+        // 推奨の印は質問にだけ付ける（報告の「## 推奨」は答える選択肢ではない）
+        const recommended = kind === "question" ? recommendedOf(text) : [];
         this.parsed = {
           id: textId,
-          sections: sectionsOf(text).map((s) => ({ ...s, headingCode: s.heading === null ? [] : inlineCodeRanges(s.heading), bodyCode: inlineCodeRanges(s.body) })),
+          recommended,
+          sections: sectionsOf(text).map((s) => ({
+            ...s,
+            headingCode: s.heading === null ? [] : inlineCodeRanges(s.heading),
+            bodyCode: inlineCodeRanges(s.body),
+            bodyRecommended: choiceHeadingRanges(s.body, recommended),
+          })),
         };
       }
       const reportLabel = thread.report ? `最後の報告（${thread.report.status}）` : "最後の報告";
@@ -485,14 +493,17 @@ export default class ProjectThreads extends View {
               return v_flex().flex_none()
                 .when(s.heading !== null, (el) => el.child(div().pt(i === 0 ? 0 : 22).pb(10)
                   .child(div().pb(5).border_b(1).border_color(t.border).child(markdown(`${key}-h`, s.heading, s.headingCode)))))
-                .when(s.body !== "", (el) => el.child(markdown(`${key}-b`, s.body, s.bodyCode)));
+                .when(s.body !== "", (el) => el.child(s.bodyRecommended
+                  // 推奨の選択肢の見出しに accent の色を薄く敷く
+                  .reduce((view, r) => view.highlight_range(r.start, r.end, t.accent + "33"), markdown(`${key}-b`, s.body, s.bodyCode))));
             }))),
-        ...(kind === "question" ? [answerPanel(thread)] : []),
+        ...(kind === "question" ? [answerPanel(thread, text === null ? [] : this.parsed.recommended)] : []),
       ];
     };
     // 質問の下の回答欄。選択肢のボタンは回答欄の先頭に記号を入れ、⌘Enter か「送る」で coordinator に
     // 「<id> は <答え>（一覧の回答欄から）」の 1 行を送る
-    const answerPanel = (thread) => {
+    // recommended は「## 推奨」が勧める選択肢の記号（recommendedOf）
+    const answerPanel = (thread, recommended) => {
       const state = answerStateFor(this.answerState, thread);
       const sending = state?.kind === "sending";
       const [statusColor, statusText] = this.bin === null
@@ -522,7 +533,11 @@ export default class ProjectThreads extends View {
                 this.answerBox.focus();
                 cx.notify();
               }))
-            .child(div().min_w(0).truncate().child(`${c.key}: ${c.name}`))))))
+            // 推奨の選択肢は枠を accent の色にし、名前の後ろに「推奨」と出す。名前が長くても「推奨」は切らない
+            .when(recommended.includes(c.key), (el) => el.gap(6).border(1).border_color(t.accent))
+            .child(div().min_w(0).truncate().child(`${c.key}: ${c.name}`))
+            .when(recommended.includes(c.key), (el) => el.child(div().flex_none().text_size(11).font_semibold()
+              .text_color(sending ? t.dim : t.accent).child("推奨")))))))
         .child(sendingText ?? Textarea.new(this.answerBox))
         .child(h_flex().gap(8).items_center()
           .child(div().flex_1().min_w(0).text_size(11.5).text_color(statusColor).child(statusText))
