@@ -8,6 +8,7 @@ import { terminals, props, run, theme, readTextFile, openOverlay, home, watchFol
 import * as fs from "fs/promises";
 import { GROUPS, TABS, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
 import { choicesOf, withChoice, answerLine, answerStateFor, submitNewlineAt, isSendingFor, answerDraftFor } from "./answer.js";
+import { sectionsOf } from "./question-view.js";
 
 // 回答欄の答えを送る bin/answer の待ちの上限。hc send は coordinator の入力欄に人の書きかけがあると最大 60 秒待つので、余裕を足す
 const ANSWER_TIMEOUT_MS = 150000;
@@ -441,6 +442,7 @@ export default class ProjectThreads extends View {
         : kind === "report" ? (this.reportText.path === thread.report.detail ? this.reportText.text : null)
           : reportSummaryText(thread.report);
       const error = kind === "report" && this.reportText.path === thread.report.detail ? this.reportText.error : null;
+      const textId = text === null ? null : `${kind}-${thread.id}-${textKey(text)}`;
       const reportLabel = thread.report ? `最後の報告（${thread.report.status}）` : "最後の報告";
       return [
         h_flex().flex_none().h(31).px(8).gap(6).items_center().border_t(1).border_color(t.raised)
@@ -463,7 +465,15 @@ export default class ProjectThreads extends View {
         v_flex().id("detail-body").flex_1().min_h(0).overflow_y_scrollbar()
           .child(text === null
             ? div().px(12).py(6).text_color(t.muted).child(error === null ? "読み込み中…" : "")
-            : div().px(12).pt(4).pb(16).text_size(13).child(TextView.markdown(`${kind}-${thread.id}-${textKey(text)}`, text).selectable())),
+            // 「#」「##」の見出しは節ごとに分け、下に線を引いた枠で描く（TextView の見出しには線を引く手段が無い）。
+            // 見出しと本文は別の TextView になるので、節をまたいだ選択はできない
+            : v_flex().px(12).pt(4).pb(16).text_size(13).children(sectionsOf(text).map((s, i) => {
+              const key = `${textId}-${i}`;
+              return v_flex().flex_none()
+                .when(s.heading !== null, (el) => el.child(div().pt(i === 0 ? 0 : 22).pb(10)
+                  .child(div().pb(5).border_b(1).border_color(t.border).child(TextView.markdown(`${key}-h`, s.heading).selectable()))))
+                .when(s.body !== "", (el) => el.child(TextView.markdown(`${key}-b`, s.body).selectable()));
+            }))),
         ...(kind === "question" ? [answerPanel(thread)] : []),
       ];
     };

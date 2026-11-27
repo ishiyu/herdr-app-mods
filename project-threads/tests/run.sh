@@ -6294,6 +6294,6 @@ for name in $(declare -F | awk '{print $3}' | grep '^test_' | grep -- "${1:-}");
 done
 echo "bin: $COUNT 件中 $FAILED 件失敗"
 
-node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" || FAILED=$((FAILED + 1))
+node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" "$HERE/question-view.test.mjs" || FAILED=$((FAILED + 1))
 
 [[ "$FAILED" -eq 0 ]]
