@@ -45,3 +45,33 @@ export function sectionsOf(text) {
   push();
   return sections;
 }
+
+// インラインコード（`…`）の中身の位置を [{ start, end }]（UTF-16 の単位、end は含まない）で返す。TextView.highlight_range に渡して
+// 背景を塗る。TextView はインラインコードに theme の hover の色を敷くが、暗い theme では地の色とほとんど変わらず、UI の字体が等幅なので
+// 本文と見分けられないため。コードブロックと <!-- --> の中、「\`」は数えない。閉じる記号が無いもの・空行をまたぐものはコードにしない
+export function inlineCodeRanges(text) {
+  if (typeof text !== "string") return [];
+  const s = maskCode(text);
+  const ranges = [];
+  // 1 文字ずつ見ると、mod の JS（QuickJS）では長い文書で描画の時間の上限に当たるので、正規表現で「\」と「`」の並びへ飛ぶ
+  const marks = /\\[\s\S]|`+/g;
+  const runs = /`+/g;
+  let m;
+  while ((m = marks.exec(s)) !== null) {
+    if (m[0][0] === "\\") continue;
+    const start = m.index + m[0].length;
+    // 開いたのと同じ数の「`」がちょうど並ぶところで閉じる（CommonMark）
+    runs.lastIndex = start;
+    let close = null;
+    for (let r; (r = runs.exec(s)) !== null;) {
+      if (r[0].length === m[0].length) {
+        close = r.index;
+        break;
+      }
+    }
+    if (close === null || /\n[ \t]*\n/.test(s.slice(start, close))) continue;
+    if (close > start) ranges.push({ start, end: close });
+    marks.lastIndex = close + m[0].length;
+  }
+  return ranges;
+}

@@ -8,7 +8,7 @@ import { terminals, props, run, theme, readTextFile, openOverlay, home, watchFol
 import * as fs from "fs/promises";
 import { GROUPS, TABS, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
 import { choicesOf, withChoice, answerLine, answerStateFor, submitNewlineAt, isSendingFor, answerDraftFor } from "./answer.js";
-import { sectionsOf } from "./question-view.js";
+import { sectionsOf, inlineCodeRanges } from "./question-view.js";
 
 // 回答欄の答えを送る bin/answer の待ちの上限。hc send は coordinator の入力欄に人の書きかけがあると最大 60 秒待つので、余裕を足す
 const ANSWER_TIMEOUT_MS = 150000;
@@ -53,6 +53,8 @@ export default class ProjectThreads extends View {
     this.detail = null;
     // 詳細に出す最後の報告の写し（status.json の detail が指すファイル）。写しは書いた後に変わらないので、パスごとに 1 回読む
     this.reportText = { path: null, text: null, error: null };
+    // 詳細に出している文を節に分けたもの（detailView）。id は文の textKey を含む
+    this.parsed = { id: null, sections: [] };
     this.watchError = null;
     // 質問の画面の回答欄。⌘Enter（submit の secondary）で送る。複数行の入力欄では Enter も submit を呼ぶが、改行を入れるだけにする
     this.answerBox = TextareaState.new({ placeholder: "答え（選択肢のボタンで記号を入れ、補足を続けて書く）", rows: 3 });
@@ -431,6 +433,10 @@ export default class ProjectThreads extends View {
         cx.notify();
       }))
       .child(label);
+    // インラインコードには TextView が theme の hover の色を敷くが、暗い theme では地とほとんど変わらないので、
+    // 文字の色を薄く重ねた背景を塗り足す（inlineCodeRanges の注記）
+    const markdown = (id, source, codeRanges) => codeRanges
+      .reduce((view, r) => view.highlight_range(r.start, r.end, t.foreground + "26"), TextView.markdown(id, source).selectable());
     const detailView = ({ thread, terminal }) => {
       const d = this.detail;
       const question = hasQuestion(thread);
@@ -443,6 +449,13 @@ export default class ProjectThreads extends View {
           : reportSummaryText(thread.report);
       const error = kind === "report" && this.reportText.path === thread.report.detail ? this.reportText.error : null;
       const textId = text === null ? null : `${kind}-${thread.id}-${textKey(text)}`;
+      // 節の分け方とインラインコードの位置は、文が変わったときだけ求める。描き直しのたびに求めると、長い文書では mod の描画の時間の上限に当たる
+      if (textId !== null && this.parsed.id !== textId) {
+        this.parsed = {
+          id: textId,
+          sections: sectionsOf(text).map((s) => ({ ...s, headingCode: s.heading === null ? [] : inlineCodeRanges(s.heading), bodyCode: inlineCodeRanges(s.body) })),
+        };
+      }
       const reportLabel = thread.report ? `最後の報告（${thread.report.status}）` : "最後の報告";
       return [
         h_flex().flex_none().h(31).px(8).gap(6).items_center().border_t(1).border_color(t.raised)
@@ -467,12 +480,12 @@ export default class ProjectThreads extends View {
             ? div().px(12).py(6).text_color(t.muted).child(error === null ? "読み込み中…" : "")
             // 「#」「##」の見出しは節ごとに分け、下に線を引いた枠で描く（TextView の見出しには線を引く手段が無い）。
             // 見出しと本文は別の TextView になるので、節をまたいだ選択はできない
-            : v_flex().px(12).pt(4).pb(16).text_size(13).children(sectionsOf(text).map((s, i) => {
+            : v_flex().px(12).pt(4).pb(16).text_size(13).children(this.parsed.sections.map((s, i) => {
               const key = `${textId}-${i}`;
               return v_flex().flex_none()
                 .when(s.heading !== null, (el) => el.child(div().pt(i === 0 ? 0 : 22).pb(10)
-                  .child(div().pb(5).border_b(1).border_color(t.border).child(TextView.markdown(`${key}-h`, s.heading).selectable()))))
-                .when(s.body !== "", (el) => el.child(TextView.markdown(`${key}-b`, s.body).selectable()));
+                  .child(div().pb(5).border_b(1).border_color(t.border).child(markdown(`${key}-h`, s.heading, s.headingCode)))))
+                .when(s.body !== "", (el) => el.child(markdown(`${key}-b`, s.body, s.bodyCode)));
             }))),
         ...(kind === "question" ? [answerPanel(thread)] : []),
       ];

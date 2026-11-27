@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sectionsOf } from "../question-view.js";
+import { sectionsOf, inlineCodeRanges } from "../question-view.js";
 
 test("sectionsOf: 「#」「##」の見出しで節に分け、「###」は本文に残す。本文の前後の空行は落とす", () => {
   const text = "# 題\n\n前書き\n\n## 選択肢\n\n### A: 赤\n- 得るもの: 目立つ\n\n## 推奨\n\nA。\n";
@@ -30,4 +30,26 @@ test("sectionsOf: 閉じていないコードブロックは最後まで続く�
   assert.deepEqual(sectionsOf("## 節\n```\n## 中\n"), [{ heading: "## 節", level: 2, body: "```\n## 中" }]);
   assert.deepEqual(sectionsOf(null), []);
   assert.deepEqual(sectionsOf(""), []);
+});
+
+const slices = (text) => inlineCodeRanges(text).map((r) => text.slice(r.start, r.end));
+
+test("inlineCodeRanges: 「`」の中身の位置を返す（2 つ以上の「`」で囲んだものは、同じ数で閉じる）", () => {
+  assert.deepEqual(slices("見る `a.js` と `b` と ``x ` y``"), ["a.js", "b", "x ` y"]);
+  assert.deepEqual(inlineCodeRanges("前 `日本語` 後"), [{ start: 3, end: 6 }]);
+});
+
+test("inlineCodeRanges: 閉じない「`」・空行をまたぐもの・「\\`」・空の中身はコードにしない", () => {
+  assert.deepEqual(slices("a `b\n\nc` d"), []);
+  assert.deepEqual(slices("a `b\nc` d"), ["b\nc"]);
+  // 「\`」は文字の「`」なので、次の「` `」が 1 つのコードになる
+  assert.deepEqual(slices("\\`a` `b`"), [" "]);
+  assert.deepEqual(slices("``"), []);
+  assert.deepEqual(slices("開くだけ `"), []);
+});
+
+test("inlineCodeRanges: コードブロックと <!-- --> の中は数えない", () => {
+  const text = "```\n`a`\n```\n<!-- `b` -->\n`c`";
+  assert.deepEqual(slices(text), ["c"]);
+  assert.deepEqual(inlineCodeRanges(null), []);
 });
