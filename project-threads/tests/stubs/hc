@@ -74,6 +74,7 @@ hc() (
       read -r address < "$STUB_STATE/next-address"
       # open が起動する見張りは、thread の番号と重ならないようにする
       if [[ "${argv[0]}" == */bin/watch ]]; then address=t0w; fi
+      if [[ "${argv[0]}" == */bin/cloud-watch.mjs ]]; then address=t0c; fi
       session=""
       for ((i = 0; i < ${#argv[@]}; i++)); do
         if [[ "${argv[i]}" == "--session-id" || "${argv[i]}" == "--resume" ]]; then session="${argv[i + 1]}"; fi

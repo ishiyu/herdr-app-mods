@@ -442,6 +442,26 @@ reopen_command() { # <project の名前>
   printf '`hc-pj %s --new`（alias が無ければ `%s/bin/open %s --new`。repo の中で打つ）' "$1" "$MOD_DIR" "$1"
 }
 
+# クラウドのセッション（claude.ai の自動実装など）の状態を集める Cloudflare Workers（cloud-session-hub）の設定と、手元用の
+# トークンを入れた Keychain のサービス名。設定は「URL=https://<host>」の 1 行（user が手で書く）。dot-claude の
+# fire-impl-routine.sh と bin/cloud-watch.mjs も同じ場所を読む。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
+CLOUD_HUB_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cloud-session-hub/config"
+# shellcheck disable=SC2034  # source する pr-watch が使う
+CLOUD_HUB_KEYCHAIN=cloud-session-hub
+
+# Workers の URL（末尾の / を除く）を REPLY に入れる。設定が無い・URL= の行が空なら失敗する。設定の無い Mac では、open は
+# 知らせの常駐を起動せず、pr-watch は Workers に書かない（設定を書くまで、これまでの動きを変えない）
+cloud_hub_url() {
+  local line
+  REPLY=""
+  [[ -f "$CLOUD_HUB_CONFIG" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == URL=* ]]; then REPLY="${line#URL=}"; fi
+  done < "$CLOUD_HUB_CONFIG"
+  REPLY="${REPLY%/}"
+  [[ -n "$REPLY" ]]
+}
+
 coordinator_session_of() { # <project のフォルダ>
   REPLY=""
   [[ -f "$1/coordinator-session" ]] || return 1

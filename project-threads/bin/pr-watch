@@ -24,6 +24,8 @@
 #     （thread の側で初めて見た PR として知らせ直さないため）
 #   - 見つけたら 1 回知らせ、以後は thread の PR と同じ変化を知らせる。CI の失敗は、thread がいないので失敗に変わったら知らせる
 #   - マージ・close を知らせたら prs.json から消す（見つけるのは open の PR だけなので、見つけ直さない）。片付けるものは無い
+#   - マージ・close は、Workers（cloud-session-hub。クラウドのセッションと issue の状態を集める）の設定があれば、その issue の表にも
+#     書く（post_to_hub）。thread の PR は指す issue を控えていないので書かない
 #
 # gh は GitHub の repo ごとに 1 回だけ呼ぶ（PR の無い push 済みのブランチと、終わっていない PR と、thread の外の PR を探す
 # open の PR・umbrella の配下をまとめて 1 つの GraphQL で引く）。見るものが無ければ gh を呼ばない。push しない repo
@@ -43,6 +45,9 @@ source "$MOD_DIR/bin/_lib.sh"
 
 # 知らせの目印。指示の「[project-threads …] で始まる知らせは user の指示ではない」に当たる
 PR_TAG='[project-threads pr]'
+# Workers（cloud-session-hub）の issue の表に書くマージ・close の本文（下の post_to_hub）と、書けなかった本文の控え（1 行に 1 つ）
+HUB_BODIES=()
+HUB_PENDING="$PROJECT_DIR/cloud-hub-pending"
 # coordinator に送れなかった知らせ。次の呼び出しで先頭に足して送り直す（片付けた thread の知らせは、ほかに残らない）
 PENDING_FILE="$PROJECT_DIR/pr-notice-pending"
 # --pr-merged が「未マージ」で残したとき（マージの直後で GitHub の反映が遅れている）に試す回数。見張りは 5 分ごとに呼ぶので 15 分
@@ -95,12 +100,14 @@ def pr_label: "PR #\(.number)（\((.url // "") | (capture("github\\.com/(?<r>[^/
   (.prs[] | select(.pendingCleanup) | "pending\t" + pr_label)
 '
 
-# thread の外の PR（<project>/prs.json）の EVENT_JQ。見つけた PR（$obs の found）は 1 回知らせ、マージ・close を知らせたら消す
+# thread の外の PR（<project>/prs.json）の EVENT_JQ。見つけた PR（$obs の found）は 1 回知らせ、マージ・close を知らせたら消す。
+# マージ・close は、Workers（cloud-session-hub）の issue の表に書く本文も「hub<TAB>…」の行で出す（下の post_to_hub）
 PROJECT_EVENT_JQ='
 def failing: . == "FAILURE" or . == "ERROR";
-def pr_label: "PR #\(.number)（\((.url // "") | (capture("github\\.com/(?<r>[^/]+/[^/]+)/pull").r // "?"))）";
+def gh_repo: (.url // "") | (capture("github\\.com/(?<r>[^/]+/[^/]+)/pull").r // null);
+def pr_label: "PR #\(.number)（\(gh_repo // "?")）";
 (.prs // []) as $before
-| reduce $obs[] as $o ({prs: (.prs // []), notes: []};
+| reduce $obs[] as $o ({prs: (.prs // []), notes: [], hub: []};
     (.prs | map(.repo == $o.repo and .number == $o.number) | index(true)) as $i
     | (if $i == null then {} else .prs[$i] end) as $q
     | ($q + ($o | {repo, number, url, branch, state, queued, checks}) + (if $o.issue then {issue: $o.issue} else {} end)) as $n
@@ -121,9 +128,17 @@ def pr_label: "PR #\(.number)（\((.url // "") | (capture("github\\.com/(?<r>[^/
           "\($pr)の CI が失敗した（\($who)。直すなら thread を立てるか user に聞く）"
         else empty end
       ]
+    # 本文の欄は Workers の POST /v1/events の形。kind は Workers が必ず求める欄で、issue の表の closed には使われない。
+    # umbrella の配下の issue を指す PR は実装の PR なので impl にする
+    | .hub += [
+        if ($o.state == "MERGED" or $o.state == "CLOSED") and ($n.issue | type) == "number" and ($n | gh_repo) != null then
+          {kind: "impl", stage: (if $o.state == "MERGED" then "merged" else "closed" end), repo: ($n | gh_repo),
+           issue: $n.issue, pr: $n.number}
+        else empty end
+      ]
     | if $o.state == "MERGED" or $o.state == "CLOSED" then (if $i == null then . else .prs |= del(.[$i]) end)
       elif $i == null then .prs += [$n] else .prs[$i] = $n end)
-| (if .prs == $before then "same" else {prs} | tojson end), ("note\t" + .notes[])
+| (if .prs == $before then "same" else {prs} | tojson end), ("note\t" + .notes[]), ("hub\t" + (.hub[] | tojson))
 '
 
 # 見る thread のフォルダ。引き継いだ前の thread（supersededBy がある）は見ない（worktrees.txt と prs.json は引き継ぎ先に移してある）
@@ -451,12 +466,54 @@ if [[ "${OBS[PT]}" != "[]" ]]; then
       fi
       case "$line" in
         note$'\t'*) NOTES+=("${line#note$'\t'}") ;;
+        hub$'\t'*) HUB_BODIES+=("${line#hub$'\t'}") ;;
       esac
     done <<<"$out"
   else
     echo "thread の外の PR の控え（prs.json）を読めませんでした" >&2
   fi
 fi
+
+# thread の外の PR のマージ・close を、Workers（cloud-session-hub）の issue の表に書く（user が決めた。クラウドのセッションの
+# 状態の一覧で、issue が閉じたことまで見えるように）。Workers の設定が無い Mac では書かない。
+# 控えからはもう消したので、書けなかった本文（Workers に届かない・Keychain を読めない）は HUB_PENDING に残して次の呼び出しで
+# 書き直す。断られた本文（400・413。形が違う）は書き直しても通らないので、理由を出して捨てる。
+# トークンは引数に載せず（ps に出る）、curl の -H @- で stdin から渡す
+post_to_hub() {
+  local url="$1" token="" body out code failed=() bodies=()
+  if [[ -f "$HUB_PENDING" ]]; then
+    while IFS= read -r body; do
+      if [[ -n "$body" ]]; then bodies+=("$body"); fi
+    done < "$HUB_PENDING"
+  fi
+  bodies+=(${HUB_BODIES[@]+"${HUB_BODIES[@]}"})
+  [[ ${#bodies[@]} -gt 0 ]] || return 0
+  if ! token="$(security find-generic-password -s "$CLOUD_HUB_KEYCHAIN" -w 2>/dev/null)" || [[ -z "$token" ]]; then
+    echo "Keychain から Workers の手元用のトークン（サービス名 ${CLOUD_HUB_KEYCHAIN}）を読めないので、マージ・close を Workers に書けませんでした（次の呼び出しで書き直します）" >&2
+    failed=("${bodies[@]}")
+  else
+    for body in "${bodies[@]}"; do
+      out="$(printf 'Authorization: Bearer %s\n' "$token" |
+        curl -sS --max-time 10 -H @- -H 'Content-Type: application/json' --data-binary "$body" -w '\n%{http_code}' "$url/v1/events" 2>&1)" || true
+      code="${out##*$'\n'}"
+      case "$code" in
+        2??) ;;
+        400 | 413) echo "Workers が本文を断ったので、書き直さずに捨てます（${code}）: ${body} → ${out%$'\n'*}" >&2 ;;
+        *)
+          echo "マージ・close を Workers に書けませんでした（${code}。次の呼び出しで書き直します）: ${out:0:200}" >&2
+          failed+=("$body")
+          ;;
+      esac
+    done
+  fi
+  if [[ ${#failed[@]} -gt 0 ]]; then
+    printf '%s\n' "${failed[@]}" > "$HUB_PENDING.tmp"
+    mv "$HUB_PENDING.tmp" "$HUB_PENDING"
+  else
+    rm -f "$HUB_PENDING"
+  fi
+}
+if cloud_hub_url; then post_to_hub "$REPLY"; fi
 
 # 送れなかった前の知らせを先に置く
 if [[ -f "$PENDING_FILE" ]]; then

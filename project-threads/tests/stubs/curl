@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# テスト用の curl。bin/pr-watch が Workers（cloud-session-hub）に書くときだけ呼ばれる。引数と stdin（-H @- で渡すヘッダー）を
+# $STUB_LOG に ["curl", ...引数, "stdin:<stdin>"] の 1 行で記録し、$STUB_STATE のファイルで応答を決める。
+#   curl-code   返す HTTP の状態（-w の %{http_code}）。無ければ 200
+#   curl-fails  あればつながらない形にする（状態 000 を出して終了コード 7）
+# 呼ばれる回数が少ないので、関数にせずスクリプトのまま PATH から使わせる
+set -euo pipefail
+# shellcheck source=SCRIPTDIR/_lib.sh
+source "${0%/*}/_lib.sh"
+
+stdin=""
+IFS= read -rd '' stdin || true
+stub_log curl "$@" "stdin:${stdin%$'\n'}"
+if [[ -f "$STUB_STATE/curl-fails" ]]; then
+  echo "curl: (7) Failed to connect" >&2
+  printf '\n000'
+  exit 7
+fi
+code=200
+if [[ -f "$STUB_STATE/curl-code" ]]; then read -r code < "$STUB_STATE/curl-code"; fi
+printf '{"seq":1}\n%s' "$code"

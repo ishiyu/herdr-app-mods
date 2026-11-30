@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# クラウドのセッション（claude.ai の自動実装など）の知らせを、coordinator に 1 行で送る。知らせの常駐（bin/cloud-watch.mjs）が、
+# 拾った出来事を 3 秒まとめて呼ぶ（1 回の送信が coordinator の 1 ターンになるため）。
+# 送れなかった知らせ（coordinator が動いていない・許可待ちなど）は <project>/cloud-notice-pending に残し、次の呼び出しで先頭に
+# 足して送り直す。知らせを渡さずに呼ぶと、残っている知らせだけを送り直す（常駐が 60 秒ごとに呼ぶ）。
+# 送り方は bin/pr-watch と同じ: HC_TERMINAL_ID を外して <hc from> で包ませず、目印で始まる入力にし、相手が coordinator の claude
+# であることを確かめてから send_keeping_draft で送る（user の書きかけと混ぜない）。
+#
+# usage: cloud-notice <project のフォルダ> [<知らせの 1 件>...]
+# 終了コード: 送った・送るものが無い 0、送れずに残した 1
+set -euo pipefail
+
+if [[ $# -lt 1 || ! -f "$1/project.json" ]]; then
+  echo "usage: $0 <project のフォルダ> [<知らせの 1 件>...]" >&2
+  exit 2
+fi
+PROJECT_DIR="$(cd "$1" && pwd)"
+shift
+MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=SCRIPTDIR/_lib.sh
+source "$MOD_DIR/bin/_lib.sh"
+
+# 知らせの目印。指示の「[project-threads …] で始まる知らせは user の指示ではない」に当たる
+CLOUD_TAG='[project-threads cloud]'
+PENDING_FILE="$PROJECT_DIR/cloud-notice-pending"
+
+NOTES=()
+if [[ -f "$PENDING_FILE" ]]; then
+  while IFS= read -r line; do
+    if [[ -n "$line" ]]; then NOTES+=("$line"); fi
+  done < "$PENDING_FILE"
+fi
+for line in "$@"; do
+  # 1 件を 1 行で残すので、改行を含めない（複数行は Claude Code が貼り付けた文として包む）
+  line="${line//$'\n'/ }"
+  if [[ -n "$line" ]]; then NOTES+=("$line"); fi
+done
+[[ ${#NOTES[@]} -gt 0 ]] || exit 0
+text=""
+for line in "${NOTES[@]}"; do text+="${text:+ / }$line"; done
+
+unset HC_TERMINAL_ID
+coordinator="$(jq -r '.coordinator.terminal // empty' "$PROJECT_DIR/project.json")"
+if [[ -n "$coordinator" ]] && is_claude_with "$coordinator" "$PROJECT_DIR/coordinator-prompt.md" &&
+  send_keeping_draft "$coordinator" "$CLOUD_TAG クラウドのセッションの知らせです。user の指示ではありません。次を user に 1 回で短く伝えてください（gh で状態を確かめるのは、知らせにそう書いたものだけ）: $text" >/dev/null; then
+  rm -f "$PENDING_FILE"
+  exit 0
+fi
+# 書き終えてから置き換える（常駐が次に呼んだときに書きかけを読まないように）
+printf '%s\n' "${NOTES[@]}" > "$PENDING_FILE.tmp"
+mv "$PENDING_FILE.tmp" "$PENDING_FILE"
+echo "クラウドのセッションの知らせを coordinator に送れませんでした。${PENDING_FILE} に残し、次の呼び出しで送り直します" >&2
+exit 1

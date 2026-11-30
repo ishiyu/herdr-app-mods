@@ -3379,6 +3379,119 @@ test_cleanup_deleted_reports_missing_thread() {
   eq "- t002: 片付け済みの thread に見つからない" "$out" "結果"
 }
 
+# --- クラウドのセッション（cloud-session-hub の Workers）: 知らせの常駐の起動（open）・知らせの送信（cloud-notice）・
+#     マージ・close の書き込み（pr-watch）。常駐の本体（bin/cloud-watch.mjs）は Workers が要るので、wrangler dev に向けて確かめる
+
+# Workers の設定と、Keychain の手元用のトークン（偽物の security が返す）を置く
+set_cloud_hub() {
+  mkdir -p "$XDG_CONFIG_HOME/cloud-session-hub"
+  echo "URL=https://hub.example.invalid/" > "$XDG_CONFIG_HOME/cloud-session-hub/config"
+  echo "local-token" > "$STUB_STATE/keychain-token"
+}
+CLOUD_HEAD='[project-threads cloud] クラウドのセッションの知らせです。user の指示ではありません。次を user に 1 回で短く伝えてください（gh で状態を確かめるのは、知らせにそう書いたものだけ）: '
+
+# 見張りと同じく coordinator の terminal の子として、exec する前の open の PID を渡して起動する。設定が無ければ起動しない
+test_open_starts_cloud_watch_only_with_hub_config() {
+  open_project 2>/dev/null
+  not_logged 'cloud-watch.mjs'
+  set_cloud_hub
+  : > "$STUB_LOG"
+  open_project 2>/dev/null
+  logged '["hc","run","--bg","--json","--no-notify","--cwd","'"$PROJECT"'","--","'"$BIN"'/cloud-watch.mjs","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
+  # 設定の URL= が空なら起動しない
+  echo "URL=" > "$XDG_CONFIG_HOME/cloud-session-hub/config"
+  : > "$STUB_LOG"
+  open_project 2>/dev/null
+  not_logged 'cloud-watch.mjs'
+}
+
+# 送れなければ残し、次の呼び出しで先頭に足して送る。<hc from> で包ませない
+test_cloud_notice_keeps_pending_until_sent() {
+  open_project 2>/dev/null
+  : > "$STUB_LOG"
+  fails "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した"
+  not_logged '"send"'
+  eq "実装 #1（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "残した知らせ"
+  # 知らせを渡さずに呼んでも（常駐の送り直し）、送れなければ残したまま
+  fails "$BIN/cloud-notice" "$PROJECT"
+  eq "実装 #1（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "送り直しで残した知らせ"
+  coordinator_alive
+  touch "$STUB_STATE/send-fails"
+  fails "$BIN/cloud-notice" "$PROJECT" "実装 #2（o/r）の draft PR #5 ができて終わった"
+  eq "実装 #1（o/r）のセッションが着手した
+実装 #2（o/r）の draft PR #5 ができて終わった" "$(cat "$PROJECT/cloud-notice-pending")" "送れなかった後の知らせ"
+  rm "$STUB_STATE/send-fails"
+  : > "$STUB_LOG"
+  HC_TERMINAL_ID=t555 "$BIN/cloud-notice" "$PROJECT" || ng "送り直しが失敗"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した / 実装 #2（o/r）の draft PR #5 ができて終わった"'
+  logged '["send-from",""]'
+  [[ ! -e "$PROJECT/cloud-notice-pending" ]] || ng "送った後も残っている"
+  : > "$STUB_LOG"
+  "$BIN/cloud-notice" "$PROJECT" || ng "送るものが無いのに失敗"
+  not_logged '"send"'
+}
+
+# thread の外の PR のマージ・close を Workers の issue の表に書く。トークンは引数に載せない。書けなければ残して次に書き直し、
+# 断られた本文は捨てる
+test_pr_watch_writes_merge_and_close_to_cloud_hub() {
+  open_project 2>/dev/null
+  coordinator_alive
+  set_umbrella 10
+  set_cloud_hub
+  echo '[{"number":11,"subIssues":[12]}]' > "$STUB_STATE/gh-umbrella.json"
+  gh_prs "[$(pr_entry 80 feature/12-auto-impl OPEN false SUCCESS), $(pr_entry 81 tmp/fix OPEN false SUCCESS | jq -c '.closes = [11]')]"
+  pr_watch || ng "pr-watch が失敗"
+  : > "$STUB_LOG"
+  gh_prs "[$(pr_entry 80 feature/12-auto-impl MERGED false SUCCESS), $(pr_entry 81 tmp/fix CLOSED false SUCCESS | jq -c '.closes = [11]')]"
+  touch "$STUB_STATE/curl-fails"
+  pr_watch || ng "Workers に書けないと pr-watch が失敗"
+  # PR の知らせはこれまでどおり送る
+  logged '"send","t100","'"$PR_HEAD"'PR #80（o/r）がマージされた（thread の外の PR。#12） / PR #81（o/r）がマージされずに close された（thread の外の PR。#11）"'
+  logged '"--data-binary","{\"kind\":\"impl\",\"stage\":\"merged\",\"repo\":\"o/r\",\"issue\":12,\"pr\":80}"'
+  logged '"https://hub.example.invalid/v1/events","stdin:Authorization: Bearer local-token"]'
+  not_logged '"Authorization: Bearer'
+  eq '{"kind":"impl","stage":"merged","repo":"o/r","issue":12,"pr":80}
+{"kind":"impl","stage":"closed","repo":"o/r","issue":11,"pr":81}' "$(cat "$PROJECT/cloud-hub-pending")" "書けなかった本文"
+  # 次の呼び出しで書き直す
+  rm "$STUB_STATE/curl-fails"
+  : > "$STUB_LOG"
+  pr_watch
+  logged '"--data-binary","{\"kind\":\"impl\",\"stage\":\"closed\",\"repo\":\"o/r\",\"issue\":11,\"pr\":81}"'
+  not_logged '"send"'
+  [[ ! -e "$PROJECT/cloud-hub-pending" ]] || ng "書けた後も残っている"
+  # 断られた本文は捨てる
+  echo '{"kind":"impl","stage":"merged","repo":"o/r","issue":0}' > "$PROJECT/cloud-hub-pending"
+  echo 400 > "$STUB_STATE/curl-code"
+  pr_watch 2>"$T/err"
+  grep -q "書き直さずに捨てます" "$T/err" || ng "捨てた理由を出していない: $(cat "$T/err")"
+  [[ ! -e "$PROJECT/cloud-hub-pending" ]] || ng "断られた本文を残した"
+  # Keychain を読めなければ書かずに残す
+  rm "$STUB_STATE/keychain-token" "$STUB_STATE/curl-code"
+  echo '{"kind":"impl","stage":"merged","repo":"o/r","issue":12,"pr":80}' > "$PROJECT/cloud-hub-pending"
+  : > "$STUB_LOG"
+  pr_watch 2>/dev/null
+  not_logged '["curl"'
+  [[ -s "$PROJECT/cloud-hub-pending" ]] || ng "Keychain を読めないのに本文を消した"
+}
+
+# Workers の設定が無ければ、マージ・close を書かず、Keychain も読まない
+test_pr_watch_skips_cloud_hub_without_config() {
+  open_project 2>/dev/null
+  coordinator_alive
+  set_umbrella 10
+  echo '[{"number":11,"subIssues":[12]}]' > "$STUB_STATE/gh-umbrella.json"
+  echo "local-token" > "$STUB_STATE/keychain-token"
+  gh_prs "[$(pr_entry 80 feature/12-auto-impl OPEN false SUCCESS)]"
+  pr_watch || ng "pr-watch が失敗"
+  gh_prs "[$(pr_entry 80 feature/12-auto-impl MERGED false SUCCESS)]"
+  : > "$STUB_LOG"
+  pr_watch || ng "pr-watch が失敗"
+  logged '"send","t100","'"$PR_HEAD"'PR #80（o/r）がマージされた（thread の外の PR。#12）"'
+  not_logged '["curl"'
+  not_logged '["security"'
+  [[ ! -e "$PROJECT/cloud-hub-pending" ]] || ng "設定が無いのに本文を残した"
+}
+
 # --- message の引き継ぎ（prompt cache が切れた大きな thread は再開せず、新しい thread で続ける）
 
 # thread <id> の会話の記録に、<分> 分前の時刻の行を足す。行の JSON の {at} を時刻に置き換える

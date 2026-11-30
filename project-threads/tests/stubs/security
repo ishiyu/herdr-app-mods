@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# テスト用の security（macOS の Keychain）。手元の Keychain を読ませない。引数を $STUB_LOG に記録し、
+# find-generic-password -w には $STUB_STATE/keychain-token の中身を返す。無ければ見つからない形にする（終了コード 44）
+set -euo pipefail
+# shellcheck source=SCRIPTDIR/_lib.sh
+source "${0%/*}/_lib.sh"
+
+stub_log security "$@"
+if [[ "${1:-}" != find-generic-password || ! -f "$STUB_STATE/keychain-token" ]]; then
+  echo "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." >&2
+  exit 44
+fi
+stub_cat "$STUB_STATE/keychain-token"
