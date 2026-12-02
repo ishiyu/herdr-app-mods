@@ -3379,30 +3379,56 @@ test_cleanup_deleted_reports_missing_thread() {
   eq "- t002: 片付け済みの thread に見つからない" "$out" "結果"
 }
 
-# --- クラウドのセッション（cloud-session-hub の Workers）: 知らせの常駐の起動（open）・知らせの送信（cloud-notice）・
-#     マージ・close の書き込み（pr-watch）。常駐の本体（bin/cloud-watch.mjs）は Workers が要るので、wrangler dev に向けて確かめる
+# --- クラウドのセッション: 知らせの常駐の起動（open）・知らせの送信（cloud-notice）・読む先が github の見回り（cloud-watch.mjs --once）・
+#     読む先が workers のときのマージ・close の書き込み（pr-watch）。読む先が workers の常駐の本体は Workers が要るので、
+#     wrangler dev に向けて確かめる
 
-# Workers の設定と、Keychain の手元用のトークン（偽物の security が返す）を置く
+# 読む先の設定（cloud-watch.conf）に行を書く
+set_cloud_watch() { # <設定の行>...
+  mkdir -p "$XDG_CONFIG_HOME/project-threads"
+  printf '%s\n' "$@" > "$XDG_CONFIG_HOME/project-threads/cloud-watch.conf"
+}
+# 読む先を workers にし、Workers の設定と、Keychain の手元用のトークン（偽物の security が返す）を置く
 set_cloud_hub() {
+  set_cloud_watch SOURCE=workers
   mkdir -p "$XDG_CONFIG_HOME/cloud-session-hub"
   echo "URL=https://hub.example.invalid/" > "$XDG_CONFIG_HOME/cloud-session-hub/config"
   echo "local-token" > "$STUB_STATE/keychain-token"
 }
 CLOUD_HEAD='[project-threads cloud] クラウドのセッションの知らせです。user の指示ではありません。次を user に 1 回で短く伝えてください（gh で状態を確かめるのは、知らせにそう書いたものだけ）: '
 
-# 見張りと同じく coordinator の terminal の子として、exec する前の open の PID を渡して起動する。設定が無ければ起動しない
-test_open_starts_cloud_watch_only_with_hub_config() {
+# 見張りと同じく coordinator の terminal の子として、exec する前の open の PID を渡して起動する。読む先の既定は github で、
+# 設定が要らない。workers は Workers の URL が無ければ起動しない。読む先の値が違えば起動せず、理由を出す
+test_open_starts_cloud_watch_by_source() {
+  # open は開くたびに claude の PID が変わるので、起動の記録はその都度組み立てる
+  started() {
+    logged '["hc","run","--bg","--json","--no-notify","--cwd","'"$PROJECT"'","--","'"$BIN"'/cloud-watch.mjs","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
+  }
   open_project 2>/dev/null
+  started
+  set_cloud_watch SOURCE=workers
+  : > "$STUB_LOG"
+  open_project 2> "$T/err"
   not_logged 'cloud-watch.mjs'
+  grep -q "読む先が workers だが Workers の URL" "$T/err" || ng "URL が無い理由を出していない: $(cat "$T/err")"
   set_cloud_hub
   : > "$STUB_LOG"
   open_project 2>/dev/null
-  logged '["hc","run","--bg","--json","--no-notify","--cwd","'"$PROJECT"'","--","'"$BIN"'/cloud-watch.mjs","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
-  # 設定の URL= が空なら起動しない
+  started
+  # workers で URL= が空なら起動しない
   echo "URL=" > "$XDG_CONFIG_HOME/cloud-session-hub/config"
   : > "$STUB_LOG"
   open_project 2>/dev/null
   not_logged 'cloud-watch.mjs'
+  set_cloud_watch SOURCE=ntfy
+  : > "$STUB_LOG"
+  open_project 2> "$T/err"
+  not_logged 'cloud-watch.mjs'
+  grep -q "SOURCE= は github か workers: 'ntfy'" "$T/err" || ng "値が違う理由を出していない: $(cat "$T/err")"
+  set_cloud_watch "# 既定に戻す" "SOURCE=github"
+  : > "$STUB_LOG"
+  open_project 2>/dev/null
+  started
 }
 
 # 送れなければ残し、次の呼び出しで先頭に足して送る。<hc from> で包ませない
@@ -3474,7 +3500,7 @@ test_pr_watch_writes_merge_and_close_to_cloud_hub() {
   [[ -s "$PROJECT/cloud-hub-pending" ]] || ng "Keychain を読めないのに本文を消した"
 }
 
-# Workers の設定が無ければ、マージ・close を書かず、Keychain も読まない
+# 読む先が workers でない（既定の github）か、Workers の URL が無ければ、マージ・close を書かず、Keychain も読まない
 test_pr_watch_skips_cloud_hub_without_config() {
   open_project 2>/dev/null
   coordinator_alive
@@ -3490,6 +3516,215 @@ test_pr_watch_skips_cloud_hub_without_config() {
   not_logged '["curl"'
   not_logged '["security"'
   [[ ! -e "$PROJECT/cloud-hub-pending" ]] || ng "設定が無いのに本文を残した"
+  # Workers の URL があっても、読む先が github なら書かない
+  set_cloud_hub
+  set_cloud_watch SOURCE=github
+  gh_prs "[$(pr_entry 82 feature/12-auto-impl OPEN false SUCCESS)]"
+  pr_watch || ng "pr-watch が失敗"
+  gh_prs "[$(pr_entry 82 feature/12-auto-impl CLOSED false SUCCESS)]"
+  : > "$STUB_LOG"
+  pr_watch || ng "pr-watch が失敗"
+  logged '"send","t100","'"$PR_HEAD"'PR #82（o/r）がマージされずに close された（thread の外の PR。#12）"'
+  not_logged '["curl"'
+  not_logged '["security"'
+  [[ ! -e "$PROJECT/cloud-hub-pending" ]] || ng "読む先が github なのに本文を残した"
+}
+
+# 読む先が github の常駐を 1 回だけ見回らせる。偽の gh（stubs/gh の gh-rest.json）を PATH から使わせる。node の子は fd 9 を
+# 受け継がないので、偽物の記録はファイルに足させる
+cloud_once() {
+  STUB_LOG_FD9='' node "$BIN/cloud-watch.mjs" --once "$PROJECT"
+}
+# <分> 分前の時刻（ISO 8601、UTC）
+iso_ago() { # <分>
+  date -u -v-"$1"M +%Y-%m-%dT%H:%M:%SZ
+}
+# fire-impl-routine.sh と同じ形の「呼んだ」の記録を足す
+fire_record() { # <セッション> <issue> <何分前に呼んだか>
+  printf '{"session":"%s","kind":"impl","repo":"o/r","issue":%s,"fired_at":"%s"}\n' "$1" "$2" "$(iso_ago "$3")" >> "$PROJECT/cloud-sessions.jsonl"
+}
+gh_rest() { # <gh-rest.json の中身>
+  printf '%s\n' "$1" > "$STUB_STATE/gh-rest.json"
+}
+gh_calls() {
+  grep -c '^\["gh"' "$STUB_LOG" || true
+}
+
+# 5 つの判定（着手・PR で終わった・止まった・始まらない・終わりが来ない）と、running が外れたのに終わりが見えないときを、
+# 見回りごとに 1 回の送信で知らせる。gh は見回り 1 回で 3 回（failed を初めて見た issue だけ events を 1 回足す）
+test_cloud_watch_github_tells_each_stage() {
+  open_project 2>/dev/null
+  coordinator_alive
+  echo '{"sessions":{}}' > "$PROJECT/cloud-github-state.json"
+  fire_record session_a 11 1
+  fire_record session_b 12 1
+  fire_record session_c 13 20
+  fire_record session_d 14 200
+  gh_rest '{"running":[11,14,{"number":99,"pull_request":{}}],"failed":[]}'
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  eq 3 "$(gh_calls)" "1 回目の gh の回数"
+  logged '"gh","api","--paginate","--slurp","repos/o/r/issues?state=open&labels=auto-impl:running&per_page=100"'
+  logged '"gh","api","--paginate","--slurp","repos/o/r/issues?state=open&labels=auto-impl:failed&per_page=100"'
+  logged '"gh","api","repos/o/r/pulls?state=all&sort=created&direction=desc&per_page=100&page=1"'
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #11（o/r）のセッションが着手した（auto-impl:running が付いた） / 実装 #13（o/r）は呼んでから 15 分たっても auto-impl:running が付かない（着手しないと判定したのか、まだ始まっていないのかは GitHub からは区別できない。https://claude.ai/code/session_c を見る） / 実装 #14（o/r）のセッションが着手した（auto-impl:running が付いた） / 実装 #14（o/r）は呼んでから 180 分たっても auto-impl:running が付いたまま（https://claude.ai/code/session_d か、issue のラベルを gh で確かめる）"'
+  # #11 は PR で終わり、#12 は呼んだ後に failed が付いた
+  gh_rest '{"running":[14],"failed":[12],"pulls":[{"number":80,"head":"implflow/11","created_at":"'"$(iso_ago 0)"'"},{"number":70,"head":"implflow/13","created_at":"'"$(iso_ago 60)"'"}],"events":{"12":[{"event":"labeled","label":"auto-impl:failed","created_at":"'"$(iso_ago 0)"'"}]}}'
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  eq 4 "$(gh_calls)" "failed を初めて見た見回りの gh の回数"
+  logged '"gh","api","--paginate","--slurp","repos/o/r/issues/12/events?per_page=100"'
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #11（o/r）の draft PR #80 ができて終わった / 実装 #12（o/r）は止まった（auto-impl:failed が付いた。理由は issue のコメントにある）"'
+  # #14 の running が外れたが PR も failed も無い。1 回目は付け外しの合間かもしれないので待つ
+  gh_rest '{"running":[],"failed":[12],"pulls":[{"number":70,"head":"implflow/13","created_at":"'"$(iso_ago 60)"'"}]}'
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  eq 3 "$(gh_calls)" "3 回目の gh の回数"
+  not_logged '"send"'
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #14（o/r）は auto-impl:running が外れたが、呼んだ後の draft PR も auto-impl:failed も見えない（https://claude.ai/code/session_d か issue のコメントを確かめる）"'
+  # 残るのは始まらない #13 だけ。呼ぶ前に作られた implflow/13 の PR では終わりにしない。知らせたことは繰り返さない
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  eq 3 "$(gh_calls)" "#13 だけを見る見回りの gh の回数"
+  not_logged '"send"'
+  eq '["session_c"]' "$(jq -c '[.sessions | to_entries[] | select(.value.status == "fired" or .value.status == "started") | .key]' "$PROJECT/cloud-github-state.json")" "まだ見る呼び出し"
+}
+
+# 呼ぶ前から failed が付いていた issue は、1 回知らせたうえで、着手・PR で終わったを見る（failed を止まったとみなさない）。
+# events を読むのは最初の 1 回だけ
+test_cloud_watch_github_ignores_failed_label_from_before_call() {
+  open_project 2>/dev/null
+  coordinator_alive
+  echo '{"sessions":{}}' > "$PROJECT/cloud-github-state.json"
+  fire_record session_e 15 1
+  gh_rest '{"running":[],"failed":[15],"events":{"15":[{"event":"labeled","label":"auto-impl:failed","created_at":"'"$(iso_ago 120)"'"}]}}'
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #15（o/r）には呼ぶ前から auto-impl:failed が付いている（外さずに呼んだ。着手しても外れないので、止まったかの判定には使わない）"'
+  gh_rest '{"running":[15],"failed":[15],"events":{"15":[{"event":"labeled","label":"auto-impl:failed","created_at":"'"$(iso_ago 120)"'"}]}}'
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  eq 3 "$(gh_calls)" "2 回目は events を読まない"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #15（o/r）のセッションが着手した（auto-impl:running が付いた）"'
+  gh_rest '{"running":[],"failed":[15],"pulls":[{"number":81,"head":"implflow/15","created_at":"'"$(iso_ago 0)"'"}]}'
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #15（o/r）の draft PR #81 ができて終わった"'
+}
+
+# 見る呼び出しが無い間は gh を呼ばない（記録が無い・終わった呼び出しだけ・古い記録だけ・実装でない記録だけ）
+test_cloud_watch_github_skips_gh_without_open_calls() {
+  open_project 2>/dev/null
+  coordinator_alive
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "記録が無いのに見回りが失敗"
+  eq 0 "$(gh_calls)" "記録が無いときの gh の回数"
+  [[ -f "$PROJECT/cloud-github-state.json" ]] || ng "初めての見回りの後に状態を書いていない"
+  fire_record session_old 11 1500
+  printf '{"session":"session_qa","kind":"qa","repo":"o/r","issue":12,"fired_at":"%s"}\n' "$(iso_ago 1)" >> "$PROJECT/cloud-sessions.jsonl"
+  echo 'これは JSON ではない' >> "$PROJECT/cloud-sessions.jsonl"
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "古い記録で見回りが失敗"
+  eq 0 "$(gh_calls)" "古い記録・実装でない記録だけのときの gh の回数"
+  not_logged '"send"'
+  fire_record session_f 13 1
+  gh_rest '{"running":[],"failed":[],"pulls":[{"number":82,"head":"implflow/13","created_at":"'"$(iso_ago 0)"'"}]}'
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "終わった後の見回りが失敗"
+  eq 0 "$(gh_calls)" "終わった呼び出しだけのときの gh の回数"
+  # 記録を消しても失敗しない
+  rm "$PROJECT/cloud-sessions.jsonl"
+  cloud_once 2>/dev/null || ng "記録を消した後の見回りが失敗"
+  eq 0 "$(gh_calls)" "記録を消した後の gh の回数"
+}
+
+# 初めての起動（状態のファイルが無い）では、いまの状態を控えるだけで知らせない。次の見回りからの変化を知らせる
+test_cloud_watch_github_first_run_only_records() {
+  open_project 2>/dev/null
+  coordinator_alive
+  fire_record session_g 11 30
+  gh_rest '{"running":[11],"failed":[]}'
+  : > "$STUB_LOG"
+  cloud_once 2> "$T/err" || ng "見回りが失敗"
+  not_logged '"send"'
+  grep -q "初めての起動なので、いまの状態を控えるだけで知らせません: 実装 #11（o/r）のセッションが着手した" "$T/err" || ng "控えたことを出していない: $(cat "$T/err")"
+  eq started "$(jq -r '.sessions.session_g.status' "$PROJECT/cloud-github-state.json")" "控えた状態"
+  gh_rest '{"running":[],"failed":[],"pulls":[{"number":83,"head":"implflow/11","created_at":"'"$(iso_ago 0)"'"}]}'
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #11（o/r）の draft PR #83 ができて終わった"'
+}
+
+# coordinator に送れなければ cloud-notice が残し、状態は進める（同じ知らせを作り直さない）。残りは次の見回りで送り直す
+test_cloud_watch_github_keeps_notice_when_coordinator_is_away() {
+  open_project 2>/dev/null
+  echo '{"sessions":{}}' > "$PROJECT/cloud-github-state.json"
+  fire_record session_h 11 1
+  gh_rest '{"running":[11],"failed":[]}'
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  eq "実装 #11（o/r）のセッションが着手した（auto-impl:running が付いた）" "$(cat "$PROJECT/cloud-notice-pending")" "残した知らせ"
+  coordinator_alive
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #11（o/r）のセッションが着手した（auto-impl:running が付いた）"'
+  [[ ! -e "$PROJECT/cloud-notice-pending" ]] || ng "送った後も残っている"
+}
+
+# GitHub を読めなければ判定せず、GH_FAIL_NOTE_MIN（10 分）続いたら 1 回だけ知らせる。読めたら数え直す
+test_cloud_watch_github_tells_once_when_gh_keeps_failing() {
+  open_project 2>/dev/null
+  coordinator_alive
+  echo '{"sessions":{}}' > "$PROJECT/cloud-github-state.json"
+  fire_record session_i 11 30
+  touch "$STUB_STATE/gh-fails"
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "読めないと見回りが失敗"
+  not_logged '"send"'
+  eq fired "$(jq -r '.sessions.session_i.status' "$PROJECT/cloud-github-state.json")" "読めないときは判定しない"
+  jq --arg t "$(iso_ago 11)" '.repos["o/r"].failingSince = $t' "$PROJECT/cloud-github-state.json" > "$T/state.json"
+  mv "$T/state.json" "$PROJECT/cloud-github-state.json"
+  cloud_once 2>/dev/null || ng "読めないと見回りが失敗"
+  log_has 'GitHub（o/r）のラベルと PR を 10 分以上読めていないので、クラウドのセッションの着手・終わりを知らせられない（gh api' || ng "読めないことを知らせていない"
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "読めないと見回りが失敗"
+  not_logged '"send"'
+  rm "$STUB_STATE/gh-fails"
+  gh_rest '{"running":[],"failed":[]}'
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  eq '{}' "$(jq -c '.repos' "$PROJECT/cloud-github-state.json")" "読めたら数え直す"
+}
+
+# PR が 1 ページ（100 本）に収まらず、最後の PR が呼んだ時刻より新しければ、次のページも読む
+test_cloud_watch_github_reads_more_pull_pages_only_when_needed() {
+  open_project 2>/dev/null
+  coordinator_alive
+  echo '{"sessions":{}}' > "$PROJECT/cloud-github-state.json"
+  fire_record session_j 11 30
+  local pulls
+  pulls="$(jq -nc --arg old "$(iso_ago 40)" --arg new "$(iso_ago 10)" \
+    '[range(0; 120) | {number: (1000 + .), head: "tmp/x", created_at: $new}] + [{number: 84, head: "implflow/11", created_at: $new}, {number: 5, head: "tmp/y", created_at: $old}]')"
+  gh_rest '{"running":[],"failed":[],"pulls":'"$pulls"'}'
+  : > "$STUB_LOG"
+  cloud_once 2>/dev/null || ng "見回りが失敗"
+  eq 4 "$(gh_calls)" "2 ページ読んだときの gh の回数"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #11（o/r）の draft PR #84 ができて終わった"'
+}
+
+# 読む先の設定の値が違えば、見回らずに理由を出して失敗する。--once は読む先が github のときだけ
+test_cloud_watch_rejects_bad_config() {
+  open_project 2>/dev/null
+  set_cloud_watch NO_START_MIN=abc
+  fails cloud_once
+  [[ "$ERR" == *"NO_START_MIN= は 1 以上の整数: 'abc'"* ]] || ng "理由が違う: $ERR"
+  set_cloud_watch SOURCE=workers
+  fails cloud_once
+  [[ "$ERR" == *"--once は読む先が github のときだけ"* ]] || ng "理由が違う: $ERR"
+  fails node "$BIN/cloud-watch.mjs" "$PROJECT"
+  [[ "$ERR" == *"usage:"* ]] || ng "引数の誤りを出していない: $ERR"
+  eq 0 "$(gh_calls)" "gh の回数"
 }
 
 # --- message の引き継ぎ（prompt cache が切れた大きな thread は再開せず、新しい thread で続ける）
@@ -6407,6 +6642,6 @@ for name in $(declare -F | awk '{print $3}' | grep '^test_' | grep -- "${1:-}");
 done
 echo "bin: $COUNT 件中 $FAILED 件失敗"
 
-node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" "$HERE/question-view.test.mjs" || FAILED=$((FAILED + 1))
+node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" "$HERE/question-view.test.mjs" "$HERE/cloud-watch.test.mjs" || FAILED=$((FAILED + 1))
 
 [[ "$FAILED" -eq 0 ]]

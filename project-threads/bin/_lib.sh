@@ -449,8 +449,8 @@ CLOUD_HUB_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cloud-session-hub/config"
 # shellcheck disable=SC2034  # source する pr-watch が使う
 CLOUD_HUB_KEYCHAIN=cloud-session-hub
 
-# Workers の URL（末尾の / を除く）を REPLY に入れる。設定が無い・URL= の行が空なら失敗する。設定の無い Mac では、open は
-# 知らせの常駐を起動せず、pr-watch は Workers に書かない（設定を書くまで、これまでの動きを変えない）
+# Workers の URL（末尾の / を除く）を REPLY に入れる。設定が無い・URL= の行が空なら失敗する。読む先（下の cloud_watch_source）が
+# workers でも URL が無ければ、open は知らせの常駐を起動せず、pr-watch は Workers に書かない
 cloud_hub_url() {
   local line
   REPLY=""
@@ -460,6 +460,34 @@ cloud_hub_url() {
   done < "$CLOUD_HUB_CONFIG"
   REPLY="${REPLY%/}"
   [[ -n "$REPLY" ]]
+}
+
+# クラウドのセッションの知らせの常駐（bin/cloud-watch.mjs）が読む先を選ぶ手元の設定。「SOURCE=github|workers」の行（user が
+# 手で書く。無ければ github）。github はクラウドの自動実装が GitHub に残すラベルと PR を読み、Workers を使わない。
+# workers は上の Workers から出来事を受け、pr-watch もマージ・close を Workers に書く。読み方は cloud-watch/common.mjs と同じ
+# （# で始まる行は飛ばし、同じ名前が 2 回あれば後ろを使い、値の前後の空白を除く）
+CLOUD_WATCH_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/project-threads/cloud-watch.conf"
+
+# 読む先（github か workers）を REPLY に入れる。値が決めた形でなければ理由を stderr に出して失敗する
+cloud_watch_source() {
+  local line value=""
+  REPLY=github
+  if [[ -f "$CLOUD_WATCH_CONFIG" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line="${line#"${line%%[![:space:]]*}"}"
+      if [[ "$line" == SOURCE=* ]]; then value="${line#SOURCE=}"; fi
+    done < "$CLOUD_WATCH_CONFIG"
+  fi
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  case "$value" in
+    "") ;;
+    github | workers) REPLY="$value" ;;
+    *)
+      echo "${CLOUD_WATCH_CONFIG} の SOURCE= は github か workers: '${value}'" >&2
+      return 1
+      ;;
+  esac
 }
 
 coordinator_session_of() { # <project のフォルダ>

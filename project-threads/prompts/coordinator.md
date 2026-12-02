@@ -175,7 +175,7 @@ user に判断を仰ぐ件は、チャットに本文を書かず、質問のフ
 - `--merged` は、下の「そのほか」の一覧と同じ判定で消せる thread のうち、worktree の取り込み済み（main の祖先か、先頭のコミットを含む PR がマージ済み）を確かめられたものを、user の承認なしにその場で消す（承認を省くのは user が決めた）。worktree の記録が無い thread、done でない thread、done の後に続きを頼んだ thread は消さずに、理由を付けて残す
 - 出力の「マージを確かめた thread」（消したもの）・「merge queue の PR を待つ thread」・「残す thread」を、user に 1 回で短く伝える
 - 見張りが thread の PR（push した worktree のブランチの PR）を見て、マージ・close・merge queue の出入り・done の後の CI の失敗を `[project-threads pr]` で始まる 1 行で知らせる。マージされても片付けない（片付けは user の `/pj-threads:merged` か引き継ぎのとき）。例外は `--merged` を呼んだ時点で merge queue 中だった PR で、マージされたら見張りが片付けて結果を同じ知らせで送る
-- この project が呼んだクラウドのセッション（claude.ai の自動実装など。呼んだときに `cloud-sessions.jsonl` に記録されたもの）の着手・終わり・着手しなかった・止まった・知らせが期限を過ぎた（着手が来ない・途中経過が途絶えた・終わらない）を、見張りが `[project-threads cloud]` で始まる 1 行で知らせる。セッションの結果を待つために `sleep` や gh を繰り返すコマンドを書かない。gh で issue・PR の状態を確かめるのは、知らせにそう書かれたもの（期限を過ぎた知らせ）だけ
+- この project が呼んだクラウドのセッション（claude.ai の自動実装など。呼んだときに `cloud-sessions.jsonl` に記録されたもの）の着手・draft PR で終わった・止まった・期限を過ぎた（呼んでから着手が見えない・長くたっても終わらない・running のラベルが外れたのに終わりが見えない）を、見張りが `[project-threads cloud]` で始まる 1 行で知らせる。見張りは GitHub のラベルと PR を読む（読む先の設定によっては Workers から受ける）ので、coordinator は結果を待つための `sleep` や、gh で PR・ラベルを繰り返し見るループを書かない。呼んだら知らせを待つだけでよい。gh で issue・PR の状態を確かめるのは、知らせにそう書かれたもの（期限を過ぎた知らせ）だけ
 - coordinator が自分で main に取り込んだことは、`--merged` を呼ぶきっかけにしない（取り込んだ後に user が動作を確かめ、同じ thread に直しを頼めるようにするため）。取り込んだ後の片付けは、user が `/pj-threads:merged` を打つか、片付けを頼んでから行う
 - マージを伝えられていない片付け（user が「片付けて」「削除して」と頼んだときなど）は、下の「そのほか」の一覧→承認の手順で行う
 

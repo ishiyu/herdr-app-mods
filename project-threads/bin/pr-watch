@@ -24,8 +24,9 @@
 #     （thread の側で初めて見た PR として知らせ直さないため）
 #   - 見つけたら 1 回知らせ、以後は thread の PR と同じ変化を知らせる。CI の失敗は、thread がいないので失敗に変わったら知らせる
 #   - マージ・close を知らせたら prs.json から消す（見つけるのは open の PR だけなので、見つけ直さない）。片付けるものは無い
-#   - マージ・close は、Workers（cloud-session-hub。クラウドのセッションと issue の状態を集める）の設定があれば、その issue の表にも
-#     書く（post_to_hub）。thread の PR は指す issue を控えていないので書かない
+#   - マージ・close は、クラウドのセッションの知らせの読む先が workers（_lib.sh の cloud_watch_source）で、Workers（cloud-session-hub。
+#     クラウドのセッションと issue の状態を集める）の URL があれば、その issue の表にも書く（post_to_hub）。thread の PR は指す issue を
+#     控えていないので書かない
 #
 # gh は GitHub の repo ごとに 1 回だけ呼ぶ（PR の無い push 済みのブランチと、終わっていない PR と、thread の外の PR を探す
 # open の PR・umbrella の配下をまとめて 1 つの GraphQL で引く）。見るものが無ければ gh を呼ばない。push しない repo
@@ -475,7 +476,8 @@ if [[ "${OBS[PT]}" != "[]" ]]; then
 fi
 
 # thread の外の PR のマージ・close を、Workers（cloud-session-hub）の issue の表に書く（user が決めた。クラウドのセッションの
-# 状態の一覧で、issue が閉じたことまで見えるように）。Workers の設定が無い Mac では書かない。
+# 状態の一覧で、issue が閉じたことまで見えるように）。読む先が workers でない（既定の github）か、Workers の URL が無い Mac では書かない
+# （読む先を github にした Mac は Workers を知らない）。
 # 控えからはもう消したので、書けなかった本文（Workers に届かない・Keychain を読めない）は HUB_PENDING に残して次の呼び出しで
 # 書き直す。断られた本文（400・413。形が違う）は書き直しても通らないので、理由を出して捨てる。
 # トークンは引数に載せず（ps に出る）、curl の -H @- で stdin から渡す
@@ -513,7 +515,7 @@ post_to_hub() {
     rm -f "$HUB_PENDING"
   fi
 }
-if cloud_hub_url; then post_to_hub "$REPLY"; fi
+if cloud_watch_source && [[ "$REPLY" == workers ]] && cloud_hub_url; then post_to_hub "$REPLY"; fi
 
 # 送れなかった前の知らせを先に置く
 if [[ -f "$PENDING_FILE" ]]; then

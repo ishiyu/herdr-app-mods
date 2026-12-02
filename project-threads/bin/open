@@ -173,12 +173,20 @@ if ! hc run --bg --json --no-notify --cwd "$PROJECT_DIR" -- "$MOD_DIR/bin/watch"
   echo "報告の遅れの見張りを起動できないので、waiting の見込みを過ぎても coordinator に知らせません" >&2
 fi
 # クラウドのセッション（claude.ai の自動実装など）の知らせの常駐も、見張りと同じ理由でこの terminal の子として起動し、この
-# プロセスの PID を渡す。前に開いたときの常駐が残っていれば、新しい常駐が止める。Workers の設定が無い Mac では起動しない。
+# プロセスの PID を渡す。前に開いたときの常駐が残っていれば、新しい常駐が止める。読む先は手元の設定で選ぶ（_lib.sh の
+# cloud_watch_source。既定の github は設定が要らない）。読む先が workers で Workers の URL が無ければ起動しない。
 # 起動できなくても coordinator は開く（クラウドのセッションの着手・終わりを知らせないだけ）ので、理由を出して進む
-if cloud_hub_url; then
-  if ! hc run --bg --json --no-notify --cwd "$PROJECT_DIR" -- "$MOD_DIR/bin/cloud-watch.mjs" "$PROJECT_DIR" "$$" >/dev/null; then
-    echo "クラウドのセッションの知らせの常駐を起動できないので、着手・終わりを coordinator に知らせません" >&2
-  fi
+cloud_watch=false
+if ! cloud_watch_source; then
+  echo "クラウドのセッションの知らせの常駐の設定が読めないので、着手・終わりを coordinator に知らせません" >&2
+elif [[ "$REPLY" == workers ]] && ! cloud_hub_url; then
+  echo "読む先が workers だが Workers の URL（${CLOUD_HUB_CONFIG} の URL=）が無いので、クラウドのセッションの着手・終わりを coordinator に知らせません" >&2
+else
+  cloud_watch=true
+fi
+if [[ "$cloud_watch" == true ]] &&
+  ! hc run --bg --json --no-notify --cwd "$PROJECT_DIR" -- "$MOD_DIR/bin/cloud-watch.mjs" "$PROJECT_DIR" "$$" >/dev/null; then
+  echo "クラウドのセッションの知らせの常駐を起動できないので、着手・終わりを coordinator に知らせません" >&2
 fi
 
 # claude は全画面で描くので、終わると会話の表示ごと消え、claude が出す「claude --resume <id>」だけが残る（再開すると

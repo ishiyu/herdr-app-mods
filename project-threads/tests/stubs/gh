@@ -18,7 +18,12 @@
 #   gh-fails     あれば gh が失敗する
 #   gh-issue-title  gh issue view の応答（issue の題名）。無ければ「issue が無い」として失敗する
 #   gh-repo      gh repo view の応答（owner/name）。呼ばれた作業フォルダを gh-repo-cwd に書く
-# run.sh が source して関数として export する（理由は stubs/hc の先頭）
+#   gh-rest.json bin/cloud-watch.mjs（読む先が github）の REST（gh api [--paginate --slurp] repos/<repo>/…）の答え。repo は見ない。
+#                {"running": [11, …], "failed": [12, …], "pulls": [{"number": 80, "head": "implflow/11", "created_at": "<ISO>"}, …],
+#                 "events": {"12": [{"event": "labeled", "label": "auto-impl:failed", "created_at": "<ISO>"}, …]}}
+#                running・failed は issues?labels= の答え（番号のほかに、そのまま返すオブジェクトも置ける）。pulls は作られた新しい順に
+#                page・per_page で切って返す。--slurp なら本物と同じくページの配列で包む
+# run.sh が source して関数として export する（理由は stubs/hc の先頭）。PATH から実行しても同じに答える（bin/cloud-watch.mjs が使う）
 gh() (
   set -euo pipefail
   stub_log gh "$@"
@@ -84,6 +89,31 @@ gh() (
     "repo view")
       printf '%s\n' "$PWD" > "$STUB_STATE/gh-repo-cwd"
       stub_cat "$STUB_STATE/gh-repo"
+      ;;
+    "api --paginate" | "api repos/"*)
+      path="" slurp=false
+      for arg in "$@"; do
+        case "$arg" in
+          repos/*) path="$arg" ;;
+          --slurp) slurp=true ;;
+        esac
+      done
+      rest='{}'
+      if [[ -f "$STUB_STATE/gh-rest.json" ]]; then rest="$(stub_cat "$STUB_STATE/gh-rest.json")"; fi
+      jq -c --arg path "$path" --argjson slurp "$slurp" '
+        ($path | capture("^repos/[^/]+/[^/?]+/(?<rest>[^?]*)(\\?(?<q>.*))?$")) as $m
+        | ($m.q // "" | split("&") | map(select(. != "") | split("=") | {key: .[0], value: (.[1:] | join("="))}) | from_entries) as $q
+        | if $m.rest == "issues" then
+            (if $q.labels == "auto-impl:running" then .running elif $q.labels == "auto-impl:failed" then .failed else [] end) // []
+            | map(if type == "number" then {number: .} else . end)
+          elif $m.rest == "pulls" then
+            ($q.page // "1" | tonumber) as $p | ($q.per_page // "30" | tonumber) as $pp
+            | (.pulls // []) | sort_by(.created_at) | reverse | .[($p - 1) * $pp : $p * $pp]
+            | map({number, created_at, head: {ref: .head}})
+          elif ($m.rest | test("^issues/[0-9]+/events$")) then
+            (.events[$m.rest | split("/")[1]] // []) | map({event, created_at, label: {name: .label}})
+          else error("stub gh: 知らない REST " + $path) end
+        | if $slurp then [.] else . end' <<<"$rest"
       ;;
     *)
       echo "stub gh: 知らないコマンド $*" >&2
