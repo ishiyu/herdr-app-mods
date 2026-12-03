@@ -2,17 +2,36 @@
 # project を開く: 無ければ <repo>/.local/hc-projects/<name>/ を作り、右に thread の一覧の pane を開いて、
 # この terminal で coordinator の claude を起動する。herdr-app の terminal の中で実行する。
 #
-# usage: open <name> [--new]
-#   --new  前回の coordinator の会話を引き継がず、新しい会話で開く
+# usage: open <name> [--new] [--config-dir <絶対パス> | --config-dir default]
+#   --new         前回の coordinator の会話を引き継がず、新しい会話で開く
+#   --config-dir  この project の coordinator・thread を動かす Claude の設定フォルダ（アカウント）を project.json の
+#                 claudeConfigDir に書いてから開く。default で欄を消し、既定のアカウント（~/.claude）に戻す。
+#                 省くと project.json の値のまま開く
 # shellcheck disable=SC1010  # herdr-app の do はサブコマンドで、シェルの do ではない
 set -euo pipefail
 
-if [[ $# -lt 1 || $# -gt 2 || ! "$1" =~ ^[a-z0-9][a-z0-9-]*$ || ( $# -eq 2 && "$2" != "--new" ) ]]; then
-  echo "usage: $0 <name> [--new]  (name は小文字英数字とハイフン)" >&2
+usage() {
+  echo "usage: $0 <name> [--new] [--config-dir <絶対パス> | --config-dir default]  (name は小文字英数字とハイフン)" >&2
   exit 1
-fi
+}
+[[ $# -ge 1 && "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]] || usage
 NAME="$1"
-FRESH="${2:-}"
+shift
+FRESH=""
+CONFIG_DIR_GIVEN=false
+CONFIG_DIR_ARG=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --new) FRESH=--new; shift ;;
+    --config-dir)
+      [[ $# -ge 2 ]] || usage
+      CONFIG_DIR_GIVEN=true
+      CONFIG_DIR_ARG="$2"
+      shift 2
+      ;;
+    *) usage ;;
+  esac
+done
 
 # thread の報告は hc でこの terminal に届く。hc の外では届け先が無い
 if [[ -z "${HC_TERMINAL_ID:-}" ]]; then
@@ -25,6 +44,37 @@ MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$MOD_DIR/bin/_lib.sh"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 PROJECT_DIR="$REPO_ROOT/.local/hc-projects/$NAME"
+
+# coordinator を動かす Claude の設定フォルダ（アカウント）を、project の値（--config-dir で渡せば、その値）にそろえる。
+# coordinator は open を打った terminal の環境を受け継ぐので、terminal の CLAUDE_CONFIG_DIR に任せると、別のアカウントで
+# 開いたり、--continue で別のアカウントの会話を拾ったりする。値の無い project では外す（既定のアカウント）。~/.claude を
+# 明示して付けると、Claude Code が Keychain の認証の項目の名前を変え、ログインが見えなくなる（claude_config_dir_of）。
+# skill の一覧（with_kept_skills）と prompt の auto-memory の索引も、このフォルダから引くので、先にそろえる
+if [[ "$CONFIG_DIR_GIVEN" == true ]]; then
+  if [[ "$CONFIG_DIR_ARG" == default ]]; then
+    CLAUDE_DIR=""
+  elif [[ "$CONFIG_DIR_ARG" != /* || ! -d "$CONFIG_DIR_ARG" ]]; then
+    echo "--config-dir には、ある Claude の設定フォルダを絶対パスで渡してください: ${CONFIG_DIR_ARG}（まだ無ければ CLAUDE_CONFIG_DIR=<パス> claude auth login でログインすると作られます）" >&2
+    exit 1
+  elif [[ -d "$HOME/.claude" && "$(cd "$CONFIG_DIR_ARG" && pwd -P)" == "$(cd "$HOME/.claude" && pwd -P)" ]]; then
+    echo "--config-dir に既定の設定フォルダ（${HOME}/.claude）は渡せません。既定のアカウントに戻すときは --config-dir default を使ってください（明示して渡すと、Claude Code が Keychain の認証の項目の名前を変え、ログインが見えなくなります）" >&2
+    exit 1
+  else
+    # 値はそのまま書く。Claude Code は Keychain の項目の名前を渡されたパスの文字列から作るので、symlink を解いて書くと
+    # ログインしたときの名前と変わる
+    CLAUDE_DIR="$CONFIG_DIR_ARG"
+  fi
+elif [[ -f "$PROJECT_DIR/project.json" ]]; then
+  claude_config_dir_of "$PROJECT_DIR"
+  CLAUDE_DIR="$REPLY"
+else
+  CLAUDE_DIR=""
+fi
+if [[ -n "$CLAUDE_DIR" ]]; then
+  export CLAUDE_CONFIG_DIR="$CLAUDE_DIR"
+else
+  unset CLAUDE_CONFIG_DIR
+fi
 
 # coordinator の skill の一覧で説明を残す skill を 1 行に 1 つ書いたファイル（user が手で書く）。載せていない skill は名前だけに
 # する。coordinator は調べる作業を thread に任せ、説明を見て skill を選ぶことがほぼ無いのに、一覧の説明が毎回の入力に載る。
@@ -103,8 +153,11 @@ fi
 
 # coordinator.bin は、この coordinator が使う bin/ のフォルダ。一覧（mod の写しで動く）は回答欄の答えをここの answer で送る。
 # coordinator の prompt と同じ bin/ を使わせ、bin/ の直しを main に入れた時点で効かせる（写しの bin/ は置き直すまで古い）
+# claudeConfigDir は --config-dir を渡したときだけ書き換える。thread の起動（launch_thread）と、hc run で起動される見張りなどが読む
 recorded="$(jq --arg terminal "$HC_TERMINAL_ID" --arg pane "$LIST_PANE" --arg bin "$MOD_DIR/bin" \
-  '.coordinator.terminal = $terminal | .coordinator.bin = $bin | if $pane == "" then del(.listPane) else .listPane = $pane end' "$PROJECT_DIR/project.json")"
+  --argjson configGiven "$CONFIG_DIR_GIVEN" --arg config "$CLAUDE_DIR" \
+  '.coordinator.terminal = $terminal | .coordinator.bin = $bin | if $pane == "" then del(.listPane) else .listPane = $pane end
+   | if $configGiven | not then . elif $config == "" then del(.claudeConfigDir) else .claudeConfigDir = $config end' "$PROJECT_DIR/project.json")"
 printf '%s\n' "$recorded" > "$PROJECT_DIR/project.json"
 
 # cleanup は auto mode の判定に「取り消せない削除」として拒否される（一覧を出すだけの呼び出しも）ので許可に入れる。

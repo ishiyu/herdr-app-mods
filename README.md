@@ -168,6 +168,18 @@ claude.ai の connector（Datadog・Slack・Claude Docs など）は、使わな
 - 効くのは次に起動・再開する thread から。動いている thread は起動時の設定のまま。再開した会話では connector のツールは使えなくなるが、会話の冒頭に入った名前の一覧は履歴に残るので、入力が減るのは新しく起動した thread から
 - 切った project の thread と subagent は connector を使えない。coordinator は、使う作業を頼む前に `on` にするか user に聞く
 
+## project-threads の Claude のアカウント（設定フォルダ）
+
+1 台の Mac で 2 つの Claude アカウントを使い分けるときは、アカウントごとに Claude Code の設定フォルダを分け（`CLAUDE_CONFIG_DIR`）、project ごとにどちらで動かすかを決める。coordinator・thread・その Bash から起動する `claude -p`（`next-actions`・`cleanup` の要約）が同じアカウントで動き、費用と利用の上限もそのアカウントに付く。
+
+- 設定は `project.json` の `claudeConfigDir`（設定フォルダの絶対パス）。欄が無ければ既定のアカウント（`~/.claude`）
+- 決めるのは `bin/open <name> --config-dir <絶対パス>`（作るときも、既にある project でも）。既定のアカウントに戻すときは `--config-dir default`。省くと `project.json` の値のまま開く。フォルダは先に `CLAUDE_CONFIG_DIR=<パス> claude auth login` でログインして作っておく
+- `~/.claude` を `--config-dir` に渡すと断る。Claude Code は `CLAUDE_CONFIG_DIR` があると Keychain の認証の項目の名前をフォルダのパスから作るので、既定のフォルダを明示するとログインが見えなくなる。同じ理由で、値は渡したパスの文字列のまま書く（symlink を解かない）
+- `bin/open` は、値があれば `CLAUDE_CONFIG_DIR` を付け、無ければ外してから coordinator を起動する。open を打った terminal の環境（`cc-use` などで付けた値）には左右されない
+- thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）は、値があれば `hc run` の argv の頭に `env CLAUDE_CONFIG_DIR=<値>` を付ける。`hc run` は呼び出し元の環境変数を子に渡さないため。`env` は claude を exec するので、`hc get` の前面のプロセスは claude のまま。値が無ければ付けない
+- 会話の記録・auto-memory の索引・skill の一覧を読むスクリプト（`start`・`message`・`report`・`watch`・`cleanup`・`handoff`）は、起動するとまず `project.json` の値を `CLAUDE_CONFIG_DIR` に入れる。見張りと handoff の補助は `hc run` で起動され、coordinator の環境を受け取らないため
+- 変えた値が効くのは、開き直した coordinator と、次に起動・再開する thread から。動いている thread は前のアカウントのまま動く。前の coordinator の会話は前の設定フォルダの `projects/` にあるので、2 つのフォルダで `projects/` を共有していなければ `--new` で開く
+
 ## project-threads の thread の skill の一覧
 
 skill の一覧（名前と説明）は、会話の毎回の入力に載る。thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）では、user が説明を残すと決めた skill のほかは説明を外して名前だけにする（`--settings` の `skillOverrides` に `"name-only"` を渡す）。新しく足した skill は、何もしなくても名前だけで載る。coordinator は別の一覧で同じことをする（下の「project-threads の coordinator の skill の一覧と MCP」）。thread でも coordinator でもない会話は変えない。

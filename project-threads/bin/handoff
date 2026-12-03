@@ -44,6 +44,8 @@ source "$MOD_DIR/bin/_lib.sh"
 # 補助: 終わった thread を片付けながら coordinator のターンが終わるのを待ち、/clear と最初の入力を送る（--exit なら /exit を打つ）
 after_turn() { # <project のフォルダ> <coordinator の terminal> [--exit]
   local coordinator="$2" rc=0
+  # hc run で起動され、coordinator の環境を受け取らない。片付け（cleanup の要約の claude -p）も project のアカウントで動かす
+  use_claude_config_of "$1"
   # hc の terminal の中から送ると、本文が <hc from="..."> で囲まれて slash command にならない
   unset HC_TERMINAL_ID
   # 片付けは haiku の要約で 1 本十数秒かかるので、ターンの終わりを待つ間に回す。user が引き継ぎを頼んだことを承認とみなす（user が決めた）
@@ -227,6 +229,8 @@ if [[ "${1:-}" == "--exit" ]]; then
 fi
 [[ $# -eq 1 && -f "$1/project.json" ]] || usage
 PROJECT_DIR="$(cd "$1" && pwd)"
+# project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
+use_claude_config_of "$PROJECT_DIR"
 
 if [[ -z "${HC_TERMINAL_ID:-}" ]]; then
   echo "hc の terminal の中で実行してください（HC_TERMINAL_ID がありません）" >&2

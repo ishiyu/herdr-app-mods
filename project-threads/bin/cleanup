@@ -104,6 +104,8 @@ esac
 MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/_lib.sh
 source "$MOD_DIR/bin/_lib.sh"
+# project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
+use_claude_config_of "$PROJECT_DIR"
 DELETED_DIR="$PROJECT_DIR/threads/.deleted"
 # 一覧を出さずに消すのを防ぐため、一覧の「消せる」に載せた id をここに残す。消すのは 1 回だけに使う。
 # --deleted の一覧は別のファイルに残し、片付けの一覧と取り違えないようにする

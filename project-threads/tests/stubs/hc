@@ -8,7 +8,8 @@
 #   run-then-touch       hc run が terminal を作った後に、中身の名前（1 行に 1 つ）のファイルをこのフォルダに作る
 #                        （起動の後だけ hc get・hc ls を失敗させる）
 #   (どれも無いとき)     起動した claude（--session-id か --resume で会話の id を渡されたもの）は、状態を working と報告し、
-#                        会話の記録（$CLAUDE_CONFIG_DIR/projects/stub/<会話の id>.jsonl）に最初のメッセージと API への送信を書く
+#                        会話の記録（<claude の設定フォルダ>/projects/stub/<会話の id>.jsonl）に最初のメッセージと API への送信を書く。
+#                        設定フォルダは argv の頭の env が渡す CLAUDE_CONFIG_DIR、無ければ $STUB_CORE_CLAUDE_CONFIG_DIR
 #   run-dialog           あれば、起動した terminal が状態を報告せず、会話の記録も書かない（信頼確認のダイアログで止まった形）
 #   run-silent           あれば、起動した terminal が状態を報告しないが、会話の記録は書く（通知を出さずに動いている形）
 #   run-unrecorded       あれば、起動した terminal が状態を working と報告するが、会話の記録を書かない
@@ -71,6 +72,17 @@ hc() (
           *) shift ;;
         esac
       done
+      # env K=V ... で始まる argv は、本物では env が K=V を環境に入れて後ろのプログラムを exec するので、前面の argv は後ろの
+      # プログラムから始まる。起動した claude の設定フォルダ（会話の記録を書く場所）は、env が渡した CLAUDE_CONFIG_DIR か、
+      # 無ければ core の環境の値（テストでは setup の CLAUDE_CONFIG_DIR）。hc run は呼び出し元の環境変数を渡さない
+      config_dir="$STUB_CORE_CLAUDE_CONFIG_DIR"
+      if [[ "${argv[0]:-}" == env ]]; then
+        argv=("${argv[@]:1}")
+        while [[ "${argv[0]:-}" == *=* ]]; do
+          if [[ "${argv[0]}" == CLAUDE_CONFIG_DIR=* ]]; then config_dir="${argv[0]#CLAUDE_CONFIG_DIR=}"; fi
+          argv=("${argv[@]:1}")
+        done
+      fi
       read -r address < "$STUB_STATE/next-address"
       # open が起動する見張りは、thread の番号と重ならないようにする
       if [[ "${argv[0]}" == */bin/watch ]]; then address=t0w; fi
@@ -90,23 +102,23 @@ hc() (
         read -r cancels < "$STUB_STATE/run-cancels"
         # hc keys の送り直しが使う。残りの取り消しの回数と会話の記録
         echo $((cancels - 1)) > "$STUB_STATE/cancels-left-$address"
-        echo "$CLAUDE_CONFIG_DIR/projects/stub/$session.jsonl" > "$STUB_STATE/transcript-$address"
+        echo "$config_dir/projects/stub/$session.jsonl" > "$STUB_STATE/transcript-$address"
       fi
       if [[ -n "$session" && "$turn" != none ]]; then
-        mkdir -p "$CLAUDE_CONFIG_DIR/projects/stub"
+        mkdir -p "$config_dir/projects/stub"
         # 本物もメッセージの前にほかの行を書き、API への送信の前に、送る中身の行（1 行が数 MB になる）を書く
         stub_json_string "${argv[${#argv[@]} - 1]}"
         printf '{"type":"mode"}\n{"type":"user","message":{"role":"user","content":%s}}\n' "$REPLY" \
-          >> "$CLAUDE_CONFIG_DIR/projects/stub/$session.jsonl"
+          >> "$config_dir/projects/stub/$session.jsonl"
         if [[ -f "$STUB_STATE/skill-listing" ]]; then
           names=""
           IFS= read -r names < "$STUB_STATE/skill-listing" || true
           printf '{"type":"attachment","attachment":{"type":"skill_listing","names":%s}}\n' "$names" \
-            >> "$CLAUDE_CONFIG_DIR/projects/stub/$session.jsonl"
+            >> "$config_dir/projects/stub/$session.jsonl"
         fi
         if [[ "$turn" == started ]]; then
           printf '{"type":"api-request-blob","message":{"role":"user"}}\n{"type":"api-request"}\n' \
-            >> "$CLAUDE_CONFIG_DIR/projects/stub/$session.jsonl"
+            >> "$config_dir/projects/stub/$session.jsonl"
         fi
       fi
       stub_json_string "$cwd"

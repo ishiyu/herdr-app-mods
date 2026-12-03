@@ -118,6 +118,8 @@ if [[ ! -f "$DIR/thread.json" || "$(basename "$(dirname "$DIR")")" != "threads" 
 fi
 THREAD_ID="$(basename "$DIR")"
 PROJECT_DIR="$(dirname "$(dirname "$DIR")")"
+# project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
+use_claude_config_of "$PROJECT_DIR"
 
 NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 # 詳細は報告ごとに別のファイルへ写し、渡されたファイルにも前の報告の写しにも書かない。

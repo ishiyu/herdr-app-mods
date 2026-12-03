@@ -64,6 +64,8 @@ fi
 MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/_lib.sh
 source "$MOD_DIR/bin/_lib.sh"
+# project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
+use_claude_config_of "$PROJECT_DIR"
 NAME="$(jq -er '.name' "$PROJECT_DIR/project.json")"
 
 # repo 固有の決まりは元の checkout の .local にある（worktree には無い）ので、渡されたパスを元の checkout に直す。重ねない

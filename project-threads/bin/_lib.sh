@@ -140,6 +140,23 @@ repo_checkout_of() { # <フォルダ>
   printf '%s\n' "${common%/*}"
 }
 
+# project の Claude の設定フォルダ（project.json の claudeConfigDir。bin/open の --config-dir が書く）を REPLY に入れる。
+# 欄が無ければ空で、既定のアカウントを表す。既定のアカウントには CLAUDE_CONFIG_DIR を付けない。~/.claude を明示して付けても、
+# Claude Code は Keychain の認証の項目の名前を変え（変数があるとフォルダのパスから作る）、ログインが見えなくなる。
+# project.json を読めなければ失敗する
+claude_config_dir_of() { # <project のフォルダ>
+  REPLY="$(jq -r '.claudeConfigDir // empty' "$1/project.json")"
+}
+
+# project が設定フォルダを持つなら、このスクリプトと子の環境の CLAUDE_CONFIG_DIR にする。会話の記録（transcript_of）・
+# auto-memory の索引・skill の一覧を、project の claude が書くフォルダで引き、子の claude -p（cleanup の要約など）を同じ
+# アカウントで動かすため。見張り（watch）と handoff の補助は hc run で起動され、呼び出し元の環境変数を受け取らない。
+# 持たない project では環境に触れない（coordinator の環境は open が外し、hc run の子にはもともと無い）
+use_claude_config_of() { # <project のフォルダ>
+  claude_config_dir_of "$1" || return 1
+  if [[ -n "$REPLY" ]]; then export CLAUDE_CONFIG_DIR="$REPLY"; fi
+}
+
 # <フォルダ> を置いた repo の auto-memory（Claude Code が repo ごとに書き溜めるメモ）の索引のパスを返す。無ければ失敗する。
 # thread は起動で auto-memory を切る（launch_thread）ので、索引は prompt にパスを書いて、要る場面で読ませる。
 # Claude Code は索引の置き場を、元の checkout（worktree なら main の側）のパスの英数字以外を - にした名前のフォルダに作る
@@ -371,7 +388,9 @@ send_now_keeping_draft() { # <terminal> <本文>
 }
 
 # 会話の記録ファイルのパスを返す。無ければ失敗する。
-# 場所は作業フォルダから作る名前の規則に依存させず、会話の id で探す
+# 場所は作業フォルダから作る名前の規則に依存させず、会話の id で探す。
+# 設定フォルダは、ここと auto_memory_index_of・with_kept_skills のどれも CLAUDE_CONFIG_DIR から引く。project が設定フォルダを
+# 持つときは、呼び出すスクリプトが先に use_claude_config_of で入れておく
 transcript_of() { # <会話の id>
   local file
   for file in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do
@@ -769,8 +788,14 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   shift 7
   local settings address status notified="" screen transcript offset=0 progress=none received_at="" check_at=0 resent=0 reason="" i effort
   local running="" run_out=""
-  local connectors_off chrome_flag=--no-chrome
+  local connectors_off chrome_flag=--no-chrome config_env=()
   effort="$(thread_effort "$model")" || return 1
+  # project が Claude の設定フォルダ（アカウント）を持つなら、thread の claude に CLAUDE_CONFIG_DIR を渡す。hc run は呼び出し元の
+  # 環境変数を子に渡さず、CLI に渡すオプションも無いので、env で付けてから claude を exec させる。前面のプロセスは claude になり
+  # （hc get の foreground.argv は claude から始まる。t137 が実測）、terminals_of_session・is_claude_with の判定は変わらない。
+  # 持たない project では付けない（既定のアカウント）
+  claude_config_dir_of "${dir%/threads/*}" || return 1
+  if [[ -n "$REPLY" ]]; then config_env=(env "CLAUDE_CONFIG_DIR=$REPLY"); fi
   # Claude in Chrome は、ブラウザを使う thread（start・message の --chrome）のほかは切る。切らないと、使わない thread でも
   # system prompt の節・MCP の指示・遅延ツールの名前 20 件が毎回の入力に載る。user の既定（claudeInChromeDefaultEnabled）に
   # 左右されないよう、どちらの場合も明示して渡す。再開では、起動のときに切った会話にも --chrome で戻せる
@@ -812,7 +837,7 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   # --outlive-parent: hc の子は既定で親と一緒に終わる。coordinator を閉じても thread を残す。
   # defer-artifact は Artifact を遅延ロードにする Claude Code の plugin。coordinator 用の command がある plugin/ は渡さない
   if ! run_out="$(hc run --bg --json --outlive-parent --cwd "$dir" --label "$SESSION_LABEL=$session" -- \
-    claude --model "$model" --effort "$effort" "$chrome_flag" --permission-mode auto --disallowedTools "$UNUSED_TOOLS" --name "$display" \
+    ${config_env[@]+"${config_env[@]}"} claude --model "$model" --effort "$effort" "$chrome_flag" --permission-mode auto --disallowedTools "$UNUSED_TOOLS" --name "$display" \
     --append-system-prompt-file "$dir/system-prompt.md" --settings "$settings" --plugin-dir "${bin%/*}/defer-artifact" \
     "$@" "$message")" || ! address="$(jq -er '.address' <<<"$run_out")"; then
     stop_unconfirmed_launch "$session" "$run_out"

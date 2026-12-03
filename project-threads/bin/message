@@ -68,6 +68,8 @@ fi
 MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/_lib.sh
 source "$MOD_DIR/bin/_lib.sh"
+# project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
+use_claude_config_of "$PROJECT_DIR"
 META="$(jq -r '[.supersededBy // "", .kind // ""] | join("\u001f")' "$DIR/thread.json")"
 # 空になりうる欄を 1 行で読む。区切りは空白でない文字にする（タブは続くと 1 つにまとまる）
 IFS=$'\x1f' read -r SUCCESSOR KIND <<<"$META"

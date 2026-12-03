@@ -41,6 +41,13 @@ setup() {
   unset HC_TERMINAL_ID
   # 会話の記録は手元の claude のものを読ませない
   export CLAUDE_CONFIG_DIR="$T/claude-config"
+  # hc run の子（thread の claude）の設定フォルダ。本物の hc run は呼び出し元の環境変数を子に渡さないので、偽の hc は
+  # 呼び出し元の CLAUDE_CONFIG_DIR ではなくこれを使う（argv の頭の env で渡されたら、そちら）
+  export STUB_CORE_CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR"
+  # 設定フォルダを持たない project では、open は CLAUDE_CONFIG_DIR を外して $HOME/.claude を読む。open_project はこの HOME で
+  # 動かし、手元の ~/.claude を読ませない
+  mkdir -p "$T/home"
+  ln -s "$CLAUDE_CONFIG_DIR" "$T/home/.claude"
   # cleanup が消す Claude の一時フォルダ（scratchpad など）は、本物の /tmp/claude-<uid> ではなくここで探させる
   export CLAUDE_CODE_TMPDIR="$T/tmp"
   # thread の skill の一覧で説明を残す skill のファイルと、覚えた skill の名前のファイルは、手元のものを読み書きさせない
@@ -74,7 +81,7 @@ fails() { # <コマンド...>  失敗することを確かめ、stderr を $ERR 
 }
 
 open_project() {
-  (cd "$REPO" && HC_TERMINAL_ID=t100 "$BIN/open" demo "$@")
+  (cd "$REPO" && HC_TERMINAL_ID=t100 HOME="$T/home" "$BIN/open" demo "$@")
 }
 # open が作った project を、threadConnectors の欄ができる前に作った project（thread で claude.ai の connector を読み込む）にする
 drop_thread_connectors() {
@@ -295,6 +302,86 @@ test_open_fails_outside_hc() {
 test_open_rejects_bad_name() {
   fails open_project "Bad_Name"
   fails open_project demo --fresh
+  fails open_project --config-dir
+}
+
+# --- Claude の設定フォルダ（アカウント）
+
+# 設定フォルダを持たない project の coordinator は、open を打った terminal に CLAUDE_CONFIG_DIR があっても外して起動する
+# （既定のアカウント。~/.claude を明示して付けると Keychain の認証の項目の名前が変わり、ログインが見えなくなる）
+test_open_without_config_dir_unsets_it() {
+  [[ -n "$CLAUDE_CONFIG_DIR" ]] || ng "前提: terminal に CLAUDE_CONFIG_DIR がある"
+  open_project 2>/dev/null || ng "open が失敗"
+  eq "unset" "$(cat "$STUB_STATE/claude-config-dir")" "coordinator の CLAUDE_CONFIG_DIR"
+  eq "false" "$(jq -r 'has("claudeConfigDir")' "$PROJECT/project.json")" "project.json に欄を足さない"
+}
+
+# --config-dir で渡した設定フォルダを project.json に書き、coordinator に渡す。skill の一覧もそのフォルダから集める。
+# 開き直しでは project.json の値を使い、default で既定のアカウントに戻す
+test_open_with_config_dir_records_and_passes_it() {
+  local sub="$T/claude-sub"
+  skill_dir "$sub/skills/sub-only" "$CLAUDE_CONFIG_DIR/skills/main-only"
+  coordinator_skills_file ''
+  open_project --config-dir "$sub" 2>/dev/null || ng "open が失敗"
+  eq "$sub" "$(jq -r .claudeConfigDir "$PROJECT/project.json")" "project.json の claudeConfigDir"
+  eq "$sub" "$(cat "$STUB_STATE/claude-config-dir")" "coordinator の CLAUDE_CONFIG_DIR"
+  eq '{"sub-only":"name-only"}' "$(coordinator_skill_overrides)" "skill を集めるフォルダ"
+  # 開き直すときは terminal の環境によらず project の値
+  (unset CLAUDE_CONFIG_DIR && open_project 2>/dev/null) || ng "開き直しが失敗"
+  eq "$sub" "$(cat "$STUB_STATE/claude-config-dir")" "開き直した coordinator の CLAUDE_CONFIG_DIR"
+  [[ "$(jq -r 'index("--continue")' "$STUB_STATE/claude-args.json")" != "null" ]] || ng "開き直しに --continue が無い"
+  open_project --new --config-dir default 2>/dev/null || ng "default に戻す open が失敗"
+  eq "false" "$(jq -r 'has("claudeConfigDir")' "$PROJECT/project.json")" "default で欄を消す"
+  eq "unset" "$(cat "$STUB_STATE/claude-config-dir")" "default に戻した coordinator の CLAUDE_CONFIG_DIR"
+  eq '{"main-only":"name-only"}' "$(coordinator_skill_overrides)" "default に戻した後に skill を集めるフォルダ"
+}
+
+# 渡せない設定フォルダは、project を作らずに断る
+test_open_rejects_bad_config_dir() {
+  mkdir -p "$CLAUDE_CONFIG_DIR" "$T/claude-sub"
+  fails open_project --config-dir claude-sub
+  [[ "$ERR" == *"絶対パスで渡してください: claude-sub"* ]] || ng "相対パスの理由: $ERR"
+  fails open_project --config-dir "$T/nowhere"
+  [[ "$ERR" == *"絶対パスで渡してください: $T/nowhere"*"claude auth login"* ]] || ng "無いフォルダの理由: $ERR"
+  # 既定の設定フォルダ（$HOME/.claude。symlink を解いた先で比べる）
+  fails open_project --config-dir "$CLAUDE_CONFIG_DIR"
+  [[ "$ERR" == *"既定の設定フォルダ"*"--config-dir default"* ]] || ng "既定のフォルダの理由: $ERR"
+  [[ ! -e "$PROJECT" ]] || ng "断ったのに project を作った"
+}
+
+# 設定フォルダを持つ project の thread は、env で CLAUDE_CONFIG_DIR を付けて起動する（hc run は呼び出し元の環境を渡さない）。
+# 前面の argv は claude から始まり、start はそのフォルダの会話の記録でターンの始まりを確かめる
+test_start_passes_config_dir_to_thread() {
+  local sub="$T/claude-sub" session
+  mkdir -p "$sub"
+  open_project --config-dir "$sub" 2>/dev/null || ng "open が失敗"
+  # coordinator の Bash ではなく、環境の無いところから呼んでも project の値を使う
+  (unset CLAUDE_CONFIG_DIR && start_thread >/dev/null) || ng "start が失敗"
+  logged '"--","env","CLAUDE_CONFIG_DIR='"$sub"'","claude","--model"'
+  eq "claude" "$(jq -r '.foreground.argv[0]' "$STUB_STATE/get-t900.json")" "前面のプロセス"
+  session="$(jq -r .sessionId "$PROJECT/threads/t001/thread.json")"
+  [[ -f "$sub/projects/stub/$session.jsonl" ]] || ng "設定フォルダに会話の記録が無い"
+  [[ ! -e "$STUB_CORE_CLAUDE_CONFIG_DIR/projects/stub/$session.jsonl" ]] || ng "既定の設定フォルダに会話の記録がある"
+}
+
+# 持たない project の thread には付けない（これまでと同じ argv）
+test_start_without_config_dir_passes_nothing() {
+  open_project 2>/dev/null || ng "open が失敗"
+  start_thread >/dev/null || ng "start が失敗"
+  logged '"--","claude","--model"'
+  not_logged 'CLAUDE_CONFIG_DIR'
+}
+
+# thread の環境の外（hc run で起動される見張りなど）から呼んでも、会話の記録を project の設定フォルダで引く
+test_report_reads_transcript_in_project_config_dir() {
+  local sub="$T/claude-sub"
+  mkdir -p "$sub"
+  open_project --config-dir "$sub" 2>/dev/null || ng "open が失敗"
+  start_thread >/dev/null || ng "start が失敗"
+  coordinator_alive
+  CLAUDE_CONFIG_DIR="$sub" assistant_line 2 3061 91309
+  (unset CLAUDE_CONFIG_DIR && report_as t900 waiting "CI を待つ" --within 20 >/dev/null) || ng "report が失敗"
+  eq "94372" "$(jq -r .contextTokens "$PROJECT/threads/t001/status.json")" "status.json の contextTokens"
 }
 
 # --- start
