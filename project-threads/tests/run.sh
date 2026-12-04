@@ -682,6 +682,15 @@ test_prompts_ask_with_needs_you() {
     ng "thread の prompt に、質問は needs-you で報告する決まりが無い"
 }
 
+# 質問のファイルの見出しのうち、dot-claude の retrospective が回答済みの質問から読むもの（推奨の答え合わせ）と、一覧の回答欄が読むもの
+test_prompts_keep_question_headings() {
+  local prompt="$BIN/../prompts/coordinator.md" heading
+  for heading in '## 推奨が成り立つ条件' '## 決めないと何がいつ起きるか' '## その後に分かったこと' '### A: <案の名前>' '## 推奨'; do
+    grep -qxF "  $heading" "$prompt" || grep -qF "\`$heading\`" "$prompt" || ng "coordinator の prompt に見出し $heading が無い"
+  done
+  grep -qF '| 条件 | 確かめたか | 崩れたら推奨はどれに変わるか |' "$prompt" || ng "推奨が成り立つ条件の表の列が無い"
+}
+
 # user が thread の画面に直接入力しても（bin/message を通らなくても）、前の報告のラベルが残らない
 test_start_clears_report_label_on_each_prompt() {
   open_project 2>/dev/null
