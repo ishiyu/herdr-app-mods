@@ -76,6 +76,16 @@ test("recommendedOf: 記号で始まらない行・選択肢に無い記号・�
   assert.deepEqual(recommendedOf(null), []);
 });
 
+test("recommendedOf・sectionsOf: 「## 推奨」の前に「## 推奨が成り立つ条件」の表があっても、推奨は「## 推奨」から読み、表は別の節になる", () => {
+  const table = "| 条件 | 確かめたか | 崩れたら推奨はどれに変わるか |\n|---|---|---|\n| B: 英字で誤判定しない | 確かめていない | A |";
+  const text = `# 問い\n\n## 決めないと何がいつ起きるか\n\n急がない\n\n## 選択肢\n\n### A: 一\n- 得るもの: x\n\n### B: 二\n\n## 推奨が成り立つ条件\n\n${table}\n\n## 推奨\n\nB。理由\n`;
+  assert.deepEqual(recommendedOf(text), ["B"]);
+  const section = sectionsOf(text).find((s) => s.heading === "## 推奨が成り立つ条件");
+  assert.deepEqual(section, { heading: "## 推奨が成り立つ条件", level: 2, body: table });
+  // 表の行の「B:」は選択肢の見出しではないので、推奨の見出しの位置は「### B: 二」だけ
+  assert.deepEqual(choiceHeadingRanges(text, ["B"]).map((r) => text.slice(r.start, r.end)), ["B: 二"]);
+});
+
 test("choiceHeadingRanges: keys の選択肢の見出しの、記号から名前の終わりまでの位置を返す", () => {
   const text = "## 選択肢\n\n### A: 赤 ###\n- x\n### B：青\n### A: 重複\n";
   const slicesOf = (keys) => choiceHeadingRanges(text, keys).map((r) => text.slice(r.start, r.end));
