@@ -488,8 +488,8 @@ export default class ProjectThreads extends View {
             ? div().px(12).py(6).text_color(t.muted).child(error === null ? "読み込み中…" : "")
             // 「#」「##」の見出しは節ごとに分け、下に線を引いた枠で描く（TextView の見出しには線を引く手段が無い）。
             // 見出しと本文は別の TextView になるので、節をまたいだ選択はできない。
-            // 本文は一覧の 13px では長い質問が読みにくいので、一回り大きくする（見出しは TextView が本文の倍率で描くので一緒に大きくなる）
-            : v_flex().px(12).pt(4).pb(16).text_size(15).children(this.parsed.sections.map((s, i) => {
+            // 本文は一覧の 13px では長い質問が読みにくく、15px では実機で大きすぎたので 14px にする（見出しは TextView が本文の倍率で描くので一緒に変わる）
+            : v_flex().px(12).pt(4).pb(16).text_size(14).children(this.parsed.sections.map((s, i) => {
               const key = `${textId}-${i}`;
               return v_flex().flex_none()
                 .when(s.heading !== null, (el) => el.child(div().pt(i === 0 ? 0 : 22).pb(10)
