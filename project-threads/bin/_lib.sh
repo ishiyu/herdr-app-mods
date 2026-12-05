@@ -806,13 +806,17 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   # thread のフォルダは start が <project>/threads/<id> に作る
   connectors_off="$(jq '.threadConnectors == false' "${dir%/threads/*}/project.json")" || return 1
   # 入力を受けた時点で前の報告は済んだことになるので、terminal の報告のラベルを消す（bin/prompt-submitted。
-  # バックグラウンドの作業の終わりの知らせでは消さない）。
+  # バックグラウンドの作業の終わりの知らせでは消さない）。done の後の入力に thread が報告せずに返事だけで答えたら、
+  # ターンの終わりに done のラベルを付け直す（Stop の hook の bin/turn-stopped）。
   # auto-memory は切る。thread は auto-memory に書かず（学びは project memory に書く）、索引は要る場面でだけ読めばよいのに、
   # 切らないと索引（zumen-engine で約 10k トークン）が毎回の入力に載る。読む場面は prompt に書く（render_prompt の {auto_memory}）
   settings="$(jq -nc --arg report "Bash($bin/report *)" \
-    --arg clear "$(printf '%q' "$bin/prompt-submitted")" --argjson connectorsOff "$connectors_off" \
+    --arg clear "$(printf '%q' "$bin/prompt-submitted")" --arg restore "$(printf '%q' "$bin/turn-stopped")" \
+    --argjson connectorsOff "$connectors_off" \
     --arg otel "$(otel_resource_attributes "${dir%/threads/*}" "hc.thread=${dir##*/}")" \
-    '{permissions: {allow: [$report]}, hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: $clear}]}]}, autoMemoryEnabled: false,
+    '{permissions: {allow: [$report]},
+      hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: $clear}]}], Stop: [{hooks: [{type: "command", command: $restore}]}]},
+      autoMemoryEnabled: false,
       env: {OTEL_RESOURCE_ATTRIBUTES: $otel}}
       + if $connectorsOff then {disableClaudeAiConnectors: true} else {} end')"
   # --resume では記録に追記されるので、起動前の大きさより後ろだけを見る

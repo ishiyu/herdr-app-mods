@@ -720,6 +720,99 @@ test_start_clears_report_label_on_each_prompt() {
   logged '["hc","label","t900","report=","report.at="]'
 }
 
+# done の後の人の入力に、thread が報告せずにツールも使わずに返事だけしてターンを終えたら、done の報告のラベルを付け直す
+# （m-ai-player の t086。「coordinator に伝えた？」に答えただけで、一覧の待ちと cleanup の「done の後に追加の依頼」に残った）
+transcript_lines() { # <行の種類>...  human:<本文> / notice / tool / text の順に、会話の記録の行を出す
+  local kind
+  for kind in "$@"; do
+    case "$kind" in
+      human:*) jq -nc --arg t "${kind#human:}" '{type: "user", message: {role: "user", content: $t}}' ;;
+      notice) jq -nc '{type: "user", message: {role: "user", content: "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}}' ;;
+      tool) jq -nc '{type: "assistant", message: {content: [{type: "tool_use", name: "Bash", input: {command: "ls"}}]}}'
+        jq -nc '{type: "user", message: {content: [{type: "tool_result", content: "a"}]}}' ;;
+      meta) jq -nc '{type: "user", isMeta: true, message: {content: [{type: "text", text: "Caveat"}]}}' ;;
+      text) jq -nc '{type: "assistant", message: {content: [{type: "text", text: "はい"}]}}' ;;
+    esac
+  done
+}
+run_stop_hook() { # <会話の記録> [<最後の返事の文>]  Stop の hook を、claude が動かすときと同じく thread の terminal の環境で動かす
+  jq -nc --arg t "$1" --arg m "${2-はい}" \
+    '{hook_event_name: "Stop", transcript_path: $t, stop_hook_active: false, last_assistant_message: $m}' \
+    | HC_TERMINAL_ID=t900 bash -c "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.Stop[0].hooks[0].command' "$STUB_STATE/get-t900.json")"
+}
+report_label_at() {
+  jq -r '.labels["report.at"] // ""' "$STUB_STATE/get-t900.json"
+}
+test_stop_hook_restores_done_label_after_reply_only_turn() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  eq "1" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.Stop | length' "$STUB_STATE/get-t900.json")" "Stop の hook の数"
+  local transcript="$T/transcript.jsonl" at out
+  report_as t900 done "終わった" >/dev/null
+  at="$(jq -r .at "$PROJECT/threads/t001/status.json")"
+  # 報告したターン: ラベルがあるので何もしない
+  transcript_lines "human:brief" tool > "$transcript"
+  : > "$STUB_LOG"
+  out="$(run_stop_hook "$transcript")" || ng "報告したターンで hook が失敗"
+  not_logged '"label"'
+  eq "" "$out" "hook の stdout"
+  # 確認の質問に返事だけしたターン: 付け直す。間の isMeta の行は人の入力に数えない
+  hc label t900 report= report.at= >/dev/null
+  transcript_lines "human:brief" tool "human:coordinator に伝えた？" meta text > "$transcript"
+  out="$(run_stop_hook "$transcript")" || ng "返事だけのターンで hook が失敗"
+  eq "done" "$(jq -r '.labels.report // ""' "$STUB_STATE/get-t900.json")" "付け直した report"
+  eq "$at" "$(report_label_at)" "付け直した report.at（status.json の at）"
+  eq "" "$out" "付け直したときの hook の stdout"
+  # 人の入力の後にツールを使ったターン（続きの作業）: 付け直さない
+  hc label t900 report= report.at= >/dev/null
+  transcript_lines "human:brief" tool "human:README も直して" tool text > "$transcript"
+  : > "$STUB_LOG"
+  run_stop_hook "$transcript" || ng "ツールを使ったターンで hook が失敗"
+  not_logged '"label"'
+  eq "" "$(report_label_at)" "ツールを使ったターン"
+  # 続きの作業の後に届いたバックグラウンドの作業の終わりの知らせに返事だけしたターン: 知らせは人の入力に数えないので付け直さない
+  transcript_lines "human:brief" tool "human:README も直して" tool text notice text > "$transcript"
+  run_stop_hook "$transcript" || ng "知らせのターンで hook が失敗"
+  eq "" "$(report_label_at)" "知らせに返事だけしたターン"
+  # 人の入力が記録に無い: 付け直さない
+  transcript_lines tool text > "$transcript"
+  run_stop_hook "$transcript" || ng "人の入力の無い記録で hook が失敗"
+  eq "" "$(report_label_at)" "人の入力の無い記録"
+  # done 以外の報告には付け直さない
+  report_as t900 needs-you "どちらにしますか" >/dev/null
+  hc label t900 report= report.at= >/dev/null
+  transcript_lines "human:brief" tool "human:A で" text > "$transcript"
+  run_stop_hook "$transcript" || ng "needs-you の後で hook が失敗"
+  eq "" "$(report_label_at)" "needs-you の後の返事だけのターン"
+  # 記録を読めなければ付け直さずに失敗し、理由を stderr に出す
+  report_as t900 done "終わった" >/dev/null
+  hc label t900 report= report.at= >/dev/null
+  ERR="$(run_stop_hook "$T/no-such.jsonl" 2>&1 >/dev/null)" && ng "記録が無いのに成功した"
+  [[ "$ERR" == *"会話の記録"* ]] || ng "記録が無いときの理由: $ERR"
+  eq "" "$(report_label_at)" "記録が無いとき"
+  # hook が動いた時点で、そのターンの行（ツールの行から最後の返事まで）がまだ記録に書かれていない: 人の入力の後に何も無い記録を
+  # 返事だけと読まず、最後の返事が書かれるのを待ったうえで、付け直さずに失敗する（試験の thread で、ls を打ったターンを返事だけと
+  # 誤って付け直した）
+  transcript_lines "human:brief" tool "human:ls を打って" > "$transcript"
+  ERR="$(run_stop_hook "$transcript" "ファイルは 5 つ" 2>&1 >/dev/null)" && ng "最後の返事が記録に無いのに成功した"
+  [[ "$ERR" == *"最後の返事が会話の記録"* ]] || ng "最後の返事が無いときの理由: $ERR"
+  eq "" "$(report_label_at)" "最後の返事が記録に無いとき"
+  # 最後の返事が前のターンの返事と同じ文でも、今のターンの返事として数えない（人の入力の後の行だけを見る）
+  transcript_lines "human:brief" text "human:ls を打って" > "$transcript"
+  run_stop_hook "$transcript" >/dev/null 2>&1 && ng "前のターンの返事で成功した"
+  eq "" "$(report_label_at)" "前のターンの返事と同じ文のとき"
+  # 返事が複数の text の塊に分かれていても、最後の塊で書かれたと分かる
+  transcript_lines "human:brief" tool "human:伝えた？" text > "$transcript"
+  run_stop_hook "$transcript" "はい、伝えました。
+
+はい" || ng "返事が分かれたときに hook が失敗"
+  eq "$(jq -r .at "$PROJECT/threads/t001/status.json")" "$(report_label_at)" "返事が分かれたとき"
+  # 返事の文の無いターンは付け直さない
+  hc label t900 report= report.at= >/dev/null
+  run_stop_hook "$transcript" "" || ng "返事の文の無いターンで hook が失敗"
+  eq "" "$(report_label_at)" "返事の文の無いターン"
+}
+
 # thread は auto-memory を切るので、project を置いた repo の auto-memory の索引のパスを prompt に書く。
 # Claude Code は索引のフォルダの名前を、repo のパスの英数字以外を - にして作る（. や _ や = も）。
 # 索引が無い repo では、読む物が無いので、索引を読む指示の行ごと書かない

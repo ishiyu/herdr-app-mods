@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# thread の claude の Stop の hook（launch_thread が --settings で渡す）。done を報告した thread に人の入力が来て
+# （UserPromptSubmit の hook の bin/prompt-submitted が報告のラベルを消した）、thread が報告せずに返事だけでターンを終えたら、
+# 前の done の報告のラベルを付け直す。
+# 付け直さないと、「coordinator に伝えた？」のような確認の質問に答えただけの thread が、一覧で未報告（待ち）に出て、
+# cleanup でも「done の後に追加の依頼」として残る（m-ai-player の t086）。
+#
+# 返事だけのターンは、最後の人の入力の後に claude がツールを 1 回も使っていないことで見分ける（user の決定、2026-12-05）。
+# 続きの作業ならツールを使うので、付け直さずにラベルを消したままにする（報告の古い見出しで作業を隠さない）。
+# ツールで調べてから答えた確認の質問は消したままになる（安全側に外れる）。ツールを使わずに文だけで返した続きの依頼は done に
+# 戻る（選んだ案の受け入れた損）。
+# 付け直すのは done だけ。needs-you・blocked・waiting に付け直すと、user が答えた後に thread が文だけで聞き返したとき、
+# 古い質問の要約を出し直す。
+#
+# 人の入力は、記録の本体の user の行のうち、isMeta でなく、本文（文字列か text の塊）があり、バックグラウンドの作業の終わりの
+# 知らせ（<task-notification> で始まる。bin/prompt-submitted がラベルを消さない入力）でないもの。
+# 入力は claude が stdin に渡す JSON（transcript_path に会話の記録のパス、last_assistant_message にターンの最後の返事の文。
+# Claude Code 2.1.337 で実測）。
+# 中身はこのファイルにあるので、直すと動いている thread にも次のターンの終わりから効く
+set -euo pipefail
+
+# hook が動いた時点では、そのターンの行（ツールの行から最後の返事まで）がまだ記録に書かれていないことが多い（2.1.337 の実測で
+# 6 回中 5 回。約 0.1 秒で書かれる）。書かれる前に読むと、ツールを使ったターンを返事だけと誤る。最後の返事の文が記録に入るまで、
+# 0.05 秒おきにこの回数まで待つ
+FLUSH_POLLS=100
+
+input="$(cat)"
+transcript="$(jq -r '.transcript_path // empty' <<<"$input")"
+last_message="$(jq -r '.last_assistant_message // empty' <<<"$input")"
+got="$(hc get "$HC_TERMINAL_ID" --json)"
+# 報告したターンか、ラベルを消す入力の無かったターン
+if [[ -n "$(jq -r '.labels["report.at"] // empty' <<<"$got")" ]]; then
+  exit 0
+fi
+# thread のフォルダは terminal の起動フォルダ（bin/report と同じ）。報告がまだ無ければ付け直すものも無い
+dir="$(jq -er '.cwd' <<<"$got")"
+if [[ ! -f "$dir/status.json" || "$(jq -r '.status' "$dir/status.json")" != "done" ]]; then
+  exit 0
+fi
+# 返事の文の無いターン（取り消した・ツールだけで終えた）は、返事だけのターンと言えないので付け直さない
+if [[ -z "$last_message" ]]; then
+  exit 0
+fi
+if [[ -z "$transcript" || ! -f "$transcript" ]]; then
+  echo "会話の記録（${transcript:-hook の入力に transcript_path が無い}）を読めないので、done の報告のラベルを付け直していません" >&2
+  exit 1
+fi
+# 最後の人の入力から後について、ツールを使ったか（used）と、最後の返事の文が記録に入ったか（written）。
+# 人の入力が見つからなければ used は null（付け直さない）。返事が複数の text の塊に分かれていても、
+# last_assistant_message は最後の塊で終わる
+judge() {
+  jq -nc --arg last "$last_message" '
+    def prompt_text:
+      if (.message.content | type) == "string" then .message.content
+      else [.message.content[]? | select(.type == "text") | .text] | first
+      end;
+    reduce (inputs | select(.isSidechain != true)) as $line ({used: null, text: null};
+      if $line.type == "user" and $line.isMeta != true
+        and ($line | prompt_text) != null and (($line | prompt_text) | startswith("<task-notification>") | not) then
+        {used: false, text: null}
+      elif $line.type == "assistant" then
+        (if .used != null and any($line.message.content[]?; .type == "tool_use") then .used = true else . end)
+        | ([$line.message.content[]? | select(.type == "text") | .text] | last) as $text
+        | if $text != null then .text = $text else . end
+      else . end)
+    | .text as $text | {used, written: ($text != null and ($last | endswith($text)))}
+  ' "$transcript"
+}
+result="$(judge)"
+polls=0
+while [[ "$(jq -r '.written' <<<"$result")" != true ]]; do
+  if ((polls >= FLUSH_POLLS)); then
+    echo "最後の返事が会話の記録（${transcript}）に書かれないので、done の報告のラベルを付け直していません" >&2
+    exit 1
+  fi
+  sleep 0.05
+  polls=$((polls + 1))
+  result="$(judge)"
+done
+if [[ "$(jq -r '.used' <<<"$result")" != false ]]; then
+  exit 0
+fi
+hc label "$HC_TERMINAL_ID" report=done "report.at=$(jq -r '.at' "$dir/status.json")" >/dev/null
