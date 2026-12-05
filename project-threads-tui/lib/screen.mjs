@@ -29,10 +29,10 @@ const GROUP_COLOR = {
   "許可待ち": "blocked", "エラー": "blocked", "あなた待ち": "blocked", "行き詰まり": "blocked",
   "作業中": "working", "待機中": "working", "未報告": "idle", "報告済み": "done", "停止": "dim",
 };
-// 選んだ行（2 行とも）に幅いっぱい掛ける chalk の style。明るい黒（ANSI の 8 番）は多くの theme で地の色と文字の色の間の灰色に
-// なり、ほかの 16 色の背景より弱く出る。rex の theme で読めなければ "inverse"（反転）に替える。
-// どちらでも gray の文字は背景と同じ色になり得るので、選んだ行では gray を使わない（rowLines）
-export const SELECTED_STYLE = "bgBlackBright";
+// 選んだ行（2 行とも）に幅いっぱい掛ける chalk の style。背景色（明るい黒の bgBlackBright）は rex の theme で読みにくかったので、
+// theme の地の色と文字の色を入れ替えるだけの反転にしている。反転は 1 文字ずつ色を入れ替えるので、gray の文字はその区間だけ
+// 灰色の地に地の色の字となって帯がまだらになり読みにくい。そのため選んだ行では gray を使わない（rowLines）
+export const SELECTED_STYLE = "inverse";
 
 // 送るキー。⌘Enter は rex か macOS が取る見込みなので Ctrl+S を主にし、kitty keyboard protocol で ⌘（super）が届く terminal では ⌘Enter も受ける
 export function isSendKey(input, key) {
@@ -329,8 +329,8 @@ export class Screen {
     const text = note ? truncate(note, W - 4) : "";
     const lines = note ? [line1, `    ${question ? text : dim(text)}`] : [line1];
     if (!selected) return lines;
-    // 背景が行の途中で切れないよう、空白を足して W 桁にしてから行ごと包む（widthOf は色の印を数えない）。
-    // chalk は包んだ文字列の中の文字色・太字の終わりの印を背景の終わりと別に扱うので、背景は行末まで続く
+    // 反転が行の途中で切れないよう、空白を足して W 桁にしてから行ごと包む（widthOf は色の印を数えない）。
+    // chalk は包んだ文字列の中の文字色・太字の終わりの印を反転の終わりと別に扱うので、反転は行末まで続く
     return lines.map((l) => c[SELECTED_STYLE](l + " ".repeat(Math.max(0, W - widthOf(l)))));
   }
 
