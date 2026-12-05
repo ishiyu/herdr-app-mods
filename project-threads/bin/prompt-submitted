@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# thread の claude の UserPromptSubmit の hook（launch_thread が --settings で渡す）。入力を受けた時点で前の報告は済んだことになるので、
+# terminal の報告のラベル（report・report.at）を消す。消さないと、user が thread の画面に直接答えて、thread が報告せずにターンを
+# 終えたとき、一覧が前の報告の見出しと要約を出したままになり、cleanup も done の後の続きの依頼に気づかない。
+#
+# ただし、claude 自身がバックグラウンドで動かしたコマンドや subagent の終わりの知らせ（<task-notification> で始まる入力）では
+# 消さない。この入力でも hook は動く（Claude Code 2.1.337 で実測）が、人や coordinator からの続きの依頼ではない。消すと、
+# done を報告した後に知らせが届いた thread が、一覧で未報告（待ち）に出て、cleanup でも「done の後に追加の依頼」として残る
+# （m-ai-player の t084。coordinator が許可待ちで報告が届かず、報告の送り直しをバックグラウンドで回し、その終わりの知らせで消えた）。
+#
+# 入力は claude が stdin に渡す JSON（prompt に入力の本文）。stdout は claude への入力に足されるので、何も出さない。
+# 中身はこのファイルにあるので、直すと動いている thread にも次の入力から効く
+set -euo pipefail
+
+prompt="$(jq -r '.prompt // empty')"
+if [[ "$prompt" == "<task-notification>"* ]]; then
+  exit 0
+fi
+hc label "$HC_TERMINAL_ID" report= report.at= >/dev/null
