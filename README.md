@@ -24,6 +24,19 @@
 
 パネルを足すには、`common.js` を持つ mod フォルダを作り、`right-sidebar/main.js` の `PANELS` と `route` に行き先を足し、layout の `right-sidebar` の stack に子を足す。
 
+## project-threads の一覧を terminal で開く（project-threads-tui）
+
+[project-threads-tui](project-threads-tui/) は、project-threads の一覧（mod）と同じ情報を、terminal の中で動く画面（node と [Ink](https://github.com/vadimdemedes/ink)）として出すもの。rex（Superlogical の terminal）の pane に置く想定で作った。mod ではないので `~/.config/herdr-app/mods/` には置かず、この repo の中から直接動かす。どの thread をどの見出し・タブに入れるか、回答の 1 行の形、送信済みの印を出す条件は、mod と同じ `project-threads/state.js`・`answer.js`・`question-view.js` を import して使う（写しは作らない）。
+
+- 入れ方: `pnpm -C project-threads-tui install`（依存は `package.json` で版を固定し、`pnpm-lock.yaml` を git に入れる）。node 22 以上
+- 起動: `node project-threads-tui/main.mjs <project のフォルダ>`（1 project に 1 つ）。rex では、shell の pane で `project-threads-tui/open-in-rex.sh <project のフォルダ> [幅の割合（%）]` を打つと、その pane の右に開く（`rex split --focus=false`。打った shell の PATH を写す）
+- 出すもの: ヘッダ（project の名前・未回答の質問の数・thread の数・umbrella）、4 つのタブ（要対応・作業中・待ち・対応完了）と件数、見出しごとの行（id・質問／回答を送信済みの印・題名・モデル・context の大きさ・経過時間と、質問の一言か報告の要約）。質問（`question.md`）のある行で Enter を押すと質問の Markdown を開く（見出しは太字と下の線、推奨の選択肢は色と「推奨」の印、表は日本語の幅で桁をそろえる）
+- 回答欄: 質問を読んでいる間に選択肢の記号（`A`〜`Z`、小文字も可）を押すと、回答欄の先頭に `A。` を入れて回答欄へ移る。選択肢でない文字（日本語の確定など）を打つと、回答欄へ移ってそのまま入る。Enter は改行、`Ctrl+S` で送る（kitty keyboard protocol で ⌘ が届く terminal では ⌘Enter も）。`Tab` で質問と回答欄を行き来し、`Esc` で一覧に戻る。送るのは mod と同じく coordinator の `bin/answer`（`project.json` の `coordinator.bin`）で、1 行の形も同じ `<id> は <答え>（一覧の回答欄から）`。日本語の変換は terminal が受け持ち、TUI は回答欄のカーソルの位置に terminal のカーソルを置く（変換中の文字がそこに出る）
+- 一覧のキー: `↑↓`（`j` `k`）で行、`←→`（`h` `l`・`Tab`）か `1`〜`4` でタブ、`q` か `Ctrl+C` で終わる
+- 読み方: terminal の状態は `hc events --json` を子のプロセスとして 1 本流して受ける（周期的な `hc ls` はしない。hc には書き込まない）。threads/ のファイルは変わったものだけ読む。きっかけは hc の報告の時刻のラベル（`report.at`）の変化、threads/ の監視（`fs.watch`。macOS では FSEvents）、30 秒ごとの stat の見比べ（mtime・size・inode が変わったファイルだけ開く）。node はファイルを開くたびにセキュリティ製品に待たされうるため。初回は全部の thread を同時に 4 本ずつ読み、新しい thread から出す。`node project-threads-tui/main.mjs --measure-load [--concurrency N] <project のフォルダ>` で初回の読み込みの時間を測れる
+- mod にあって、まだ無いもの: 行を押して thread の画面を開く（`hc attach`）・タブで開く・停止、最後の報告のファイルを開く（質問が回答済みになった後は報告の要約だけを出す）、方針（自律的にやってよいこと・確認すること）の欄
+- テスト: `pnpm -C project-threads-tui test`（`node --test project-threads-tui/tests/*.test.mjs`）
+
 ## project-threads の「自律的にやってよいこと」「確認すること」
 
 coordinator と thread が user に聞かずに進めてよい操作と、進める前に user に確認する操作を、user が手でファイルに書く。全 project 共通と repo 固有のそれぞれに、coordinator 用と thread 用の 2 つがある。どれも `## 自律的にやってよいこと` と `## 確認すること` の 2 つの見出しの下に `- ` で 1 行ずつ書く Markdown で、無くても project は動く（書いていない操作は、これまでどおり破壊的・外向きなら確認する）。
