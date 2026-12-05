@@ -699,12 +699,25 @@ test_start_clears_report_label_on_each_prompt() {
   hooks="$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.UserPromptSubmit' "$STUB_STATE/get-t900.json")"
   eq "1" "$(jq -r 'length' <<<"$hooks")" "UserPromptSubmit の hook の数"
   : > "$STUB_LOG"
-  # claude が hook を動かすときと同じく、thread の terminal の環境でシェルに渡す
-  local out
-  out="$(HC_TERMINAL_ID=t900 bash -c "$(jq -r '.[0].hooks[0].command' <<<"$hooks")")" || ng "hook のコマンドが失敗"
+  # claude が hook を動かすときと同じく、thread の terminal の環境でシェルに渡し、入力を JSON で stdin に渡す
+  local out command
+  command="$(jq -r '.[0].hooks[0].command' <<<"$hooks")"
+  out="$(jq -nc '{hook_event_name: "UserPromptSubmit", prompt: "coodinator に伝えた？"}' \
+    | HC_TERMINAL_ID=t900 bash -c "$command")" || ng "hook のコマンドが失敗"
   logged '["hc","label","t900","report=","report.at="]'
   # stdout は claude への入力に足されるので、何も出さない
   eq "" "$out" "hook の stdout"
+  # claude 自身がバックグラウンドで動かしたコマンドの終わりの知らせでは消さない（done の後に届くと、一覧の待ちと cleanup の
+  # 「done の後に追加の依頼」に残る。m-ai-player の t084）。本文は Claude Code 2.1.337 で hook に届いた形
+  : > "$STUB_LOG"
+  out="$(jq -nc '{hook_event_name: "UserPromptSubmit", prompt: "<task-notification>\n<task-id>byxhj0zpr</task-id>\n<status>completed</status>\n<summary>Background command \"sleep\" completed (exit code 0)</summary>\n</task-notification>"}' \
+    | HC_TERMINAL_ID=t900 bash -c "$command")" || ng "知らせのときに hook のコマンドが失敗"
+  not_logged '"label"'
+  eq "" "$out" "知らせのときの hook の stdout"
+  # 知らせの名前を文の途中に含むだけの人の入力では消す
+  : > "$STUB_LOG"
+  jq -nc '{prompt: "さっきの <task-notification> は何？"}' | HC_TERMINAL_ID=t900 bash -c "$command" || ng "hook のコマンドが失敗"
+  logged '["hc","label","t900","report=","report.at="]'
 }
 
 # thread は auto-memory を切るので、project を置いた repo の auto-memory の索引のパスを prompt に書く。
