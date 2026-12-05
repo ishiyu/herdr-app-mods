@@ -29,6 +29,10 @@ const GROUP_COLOR = {
   "許可待ち": "blocked", "エラー": "blocked", "あなた待ち": "blocked", "行き詰まり": "blocked",
   "作業中": "working", "待機中": "working", "未報告": "idle", "報告済み": "done", "停止": "dim",
 };
+// 選んだ行（2 行とも）に幅いっぱい掛ける chalk の style。背景色（明るい黒の bgBlackBright）は rex の theme で読みにくかったので、
+// theme の地の色と文字の色を入れ替えるだけの反転にしている。反転は 1 文字ずつ色を入れ替えるので、gray の文字はその区間だけ
+// 灰色の地に地の色の字となって帯がまだらになり読みにくい。そのため選んだ行では gray を使わない（rowLines）
+export const SELECTED_STYLE = "inverse";
 
 // 送るキー。⌘Enter は rex か macOS が取る見込みなので Ctrl+S を主にし、kitty keyboard protocol で ⌘（super）が届く terminal では ⌘Enter も受ける
 export function isSendKey(input, key) {
@@ -315,15 +319,19 @@ export class Screen {
     const showMeta = titleWidth >= 12;
     if (!showMeta) titleWidth = W - widthOf(lead);
     const title = padEnd(thread.title ?? "", titleWidth);
-    const styledTitle = terminal === null ? c.gray(title) : selected ? c.bold(title) : title;
-    const line1 = (selected ? c.cyan.bold("›") : " ") + " " + c.gray(thread.id) + " "
+    const dim = selected ? (s) => s : c.gray;
+    const styledTitle = terminal === null ? dim(title) : selected ? c.bold(title) : title;
+    const line1 = (selected ? c.cyan.bold("›") : " ") + " " + dim(thread.id) + " "
       + (mark ? `${sent ? c.green.bold(mark) : c.red.bold(mark)} ` : "")
-      + styledTitle + (showMeta ? `  ${c.gray(meta)}` : "");
+      + styledTitle + (showMeta ? `  ${dim(meta)}` : "");
     // 質問があれば報告の要約より質問の一言を出す（mod と同じ）
     const note = question ? questionTitleOf(thread.question) : summary;
-    if (!note) return [line1];
-    const text = truncate(note, W - 4);
-    return [line1, `    ${question ? text : c.gray(text)}`];
+    const text = note ? truncate(note, W - 4) : "";
+    const lines = note ? [line1, `    ${question ? text : dim(text)}`] : [line1];
+    if (!selected) return lines;
+    // 反転が行の途中で切れないよう、空白を足して W 桁にしてから行ごと包む（widthOf は色の印を数えない）。
+    // chalk は包んだ文字列の中の文字色・太字の終わりの印を反転の終わりと別に扱うので、反転は行末まで続く
+    return lines.map((l) => c[SELECTED_STYLE](l + " ".repeat(Math.max(0, W - widthOf(l)))));
   }
 
   detailLines(row, W, height, now) {

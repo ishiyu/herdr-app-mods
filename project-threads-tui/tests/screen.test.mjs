@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Chalk } from "chalk";
-import { Screen, isSendKey } from "../lib/screen.mjs";
+import { Screen, isSendKey, SELECTED_STYLE } from "../lib/screen.mjs";
 import { widthOf } from "../lib/text.mjs";
 
 const P = "/repo/.local/hc-projects/p";
@@ -41,7 +41,9 @@ test("一覧: タブの件数・見出し・行（id・質問の印・題名・�
   assert.equal(lines[1], " 要対応(1)   作業中(1)   待ち(0)   対応完了(1) ");
   assert.equal(lines[2], "● あなた待ち 1");
   assert.match(lines[3], /^› t002 質問 質問のある thread +opus · 20m$/);
-  assert.equal(lines[4], "    t002 の質問: どちらにするか");
+  // 選んだ行の 2 行目は、背景を行末まで塗るために空白で W 桁まで埋める
+  assert.match(lines[4], /^    t002 の質問: どちらにするか +$/);
+  assert.equal(widthOf(lines[4]), 79);
   for (const l of lines) assert.ok(widthOf(l) <= 79, `幅を超えた: ${l}`);
 });
 
@@ -55,7 +57,114 @@ test("一覧: タブを移ると、そのタブの見出しと行を出す", () 
   s.key("4", key(), NOW);
   ({ lines } = text(s));
   assert.equal(lines[2], "● 報告済み 1");
-  assert.equal(lines[4], "    終わりました");
+  assert.match(lines[4], /^    終わりました +$/);
+});
+
+// 選んだ行の印（SELECTED_STYLE）を、色の印を解いて確かめる。chalk の level 0 では印が出ないので level 1（ANSI の 16 色）で描く
+const COLOR = new Chalk({ level: 1 });
+const [SEL_OPEN, SEL_CLOSE] = COLOR[SELECTED_STYLE]("x").split("x");
+const SGR = /\x1b\[[0-9;]*m/g;
+
+// 行の表示幅と、そのうち選んだ行の style が掛かっていない桁の数
+function painted(line) {
+  let on = false;
+  let width = 0;
+  let bare = 0;
+  let last = 0;
+  const count = (s) => {
+    const w = widthOf(s);
+    width += w;
+    if (!on) bare += w;
+  };
+  for (const m of line.matchAll(SGR)) {
+    count(line.slice(last, m.index));
+    if (m[0] === SEL_OPEN) on = true;
+    else if (m[0] === SEL_CLOSE || m[0] === "\x1b[0m") on = false;
+    last = m.index + m[0].length;
+  }
+  count(line.slice(last));
+  return { width, bare };
+}
+
+// 対応完了のタブに、日本語の長い題名の行・報告の要約のある行・停止した行（terminal が無い）を並べる
+function colorScreen() {
+  const s = new Screen({ project: P, chalk: COLOR });
+  s.loading = false;
+  s.setData({
+    threads: [
+      { id: "t010", title: "選んだ行の背景を幅いっぱいに塗って日本語の題名でも幅をそろえる", terminal: "b1", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:30:00Z", summary: "日本語の要約がここに入ります。長いので途中で切れることがあります" }, question: null },
+      { id: "t011", title: "二つ目の行", terminal: "b2", model: "sonnet", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:20:00Z", summary: "終わりました" }, question: null },
+      { id: "t012", title: "止まった thread の題名", terminal: "gone", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:10:00Z", summary: "止まる前の要約" }, question: null },
+    ],
+    terminals: [
+      { address: "b1", state: "live", status: "done", labels: { report: "done", "report.at": "2026-12-05T00:30:00Z" }, cwd: `${P}/threads/t010` },
+      { address: "b2", state: "live", status: "done", labels: { report: "done", "report.at": "2026-12-05T00:20:00Z" }, cwd: `${P}/threads/t011` },
+    ],
+  });
+  s.key("4", key(), NOW);
+  return s;
+}
+
+// 選んだ行は行ごと包むので、先頭が印になる。タブの行も選んだタブを反転で示すが、先頭はタブの色の印なので拾わない
+const selectedLines = (lines) => lines.filter((l) => l.startsWith(SEL_OPEN));
+
+test("選んだ行: 2 行とも、行の中の文字色・太字が終わっても印が切れず、幅いっぱい（W 桁）まで続く。日本語の題名でも幅がそろう", () => {
+  // 日本語（2 桁の文字）で切り詰める位置が奇数・偶数の両方になるよう、幅を 1 桁ずつ変える
+  for (let cols = 36; cols <= 81; cols++) {
+    for (const id of ["t010", "t011", "t012"]) {
+      const s = colorScreen();
+      s.selected = id;
+      const { lines } = s.render(cols, 24, NOW);
+      const sel = selectedLines(lines);
+      assert.equal(sel.length, 2, `${cols} 桁・${id}: 選んだ行の 2 行ともに印`);
+      for (const l of sel) assert.deepEqual(painted(l), { width: cols - 1, bare: 0 }, `${cols} 桁・${id}: ${JSON.stringify(l)}`);
+    }
+  }
+});
+
+test("選んだ行: 質問・送信済みの印（赤・緑の太字）と › の色が終わっても、反転は行末まで続く", () => {
+  const s = screen();
+  s.c = COLOR;
+  let sel = selectedLines(text(s).lines);
+  assert.equal(sel.length, 2);
+  assert.match(sel[0], /質問/);
+  for (const l of sel) assert.deepEqual(painted(l), { width: 79, bare: 0 }, JSON.stringify(l));
+  s.answerState = { id: "t002", kind: "sent", at: NOW, question: QUESTION };
+  sel = selectedLines(text(s).lines);
+  assert.match(sel[0], /回答を送信済み/);
+  for (const l of sel) assert.deepEqual(painted(l), { width: 79, bare: 0 }, JSON.stringify(l));
+});
+
+test("選んだ行: gray の文字色を使わない（反転すると gray の区間だけ灰色の地になり、帯がまだらで読みにくいため）。選んでいない行は gray のまま", () => {
+  const s = colorScreen();
+  const gray = COLOR.gray("x").split("x")[0];
+  for (const id of ["t010", "t012"]) {
+    s.selected = id;
+    const { lines } = s.render(80, 24, NOW);
+    for (const l of selectedLines(lines)) assert.ok(!l.includes(gray), `${id}: ${JSON.stringify(l)}`);
+    assert.ok(lines.some((l) => !l.includes(SEL_OPEN) && l.includes(gray) && l.includes("t011")), "選んでいない行の id は gray");
+  }
+});
+
+test("選んでいない行・見出し・足のヘルプには、選んだ行の印を付けない", () => {
+  const s = colorScreen();
+  const { lines } = s.render(80, 24, NOW);
+  const sel = selectedLines(lines);
+  assert.equal(sel.length, 2);
+  // 見出しの中は id の新しい順なので、最初は t011 を選んでいる
+  assert.match(sel[0], /t011/);
+  // タブの行（lines[1]）は、選んだタブを前から反転で示しているので除く
+  assert.match(lines[1], /対応完了/);
+  for (const l of lines.filter((x, i) => i !== 1 && !sel.includes(x))) {
+    assert.ok(!l.includes(SEL_OPEN), `印が付いた: ${JSON.stringify(l)}`);
+    // 選んでいない行は、空白で埋めず中身の幅のまま
+    if (/t010|t012|日本語の要約|止まる前の要約/.test(l)) assert.ok(!/ $/.test(l.replace(SGR, "")), `空白で埋めた: ${JSON.stringify(l)}`);
+  }
+  // 下へ選び直すと、印も移る
+  s.key("", key({ downArrow: true }), NOW);
+  const moved = selectedLines(s.render(80, 24, NOW).lines);
+  assert.equal(moved.length, 2);
+  assert.match(moved[0], /t010/);
 });
 
 test("一覧: 質問の無い行で Enter を押すと、開かずに一言を出す", () => {
