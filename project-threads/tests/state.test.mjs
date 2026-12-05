@@ -15,7 +15,7 @@ test("groupOf: 許可待ち・エラーは報告のラベルより優先する",
 });
 
 test("groupOf: 報告のラベルが残っている working は報告の見出しに入れる", () => {
-  // 入力のたびにラベルは消えるので、残っていれば報告の後に入力を受けていない。報告したターンで run_in_background の
+  // 入力のたびにラベルは消える（返事だけのターンでは done に付け直す）ので、残っていれば報告の後に続きの作業をしていない。報告したターンで run_in_background の
   // コマンドを起動したまま終えると、ターンを終えても working と出続ける（dot-claude の t037 は done の翌日まで作業中と出た）
   assert.equal(groupOf(live("working", { report: "done" })), "報告済み");
   assert.equal(groupOf(live("working", { report: "needs-you" })), "あなた待ち");

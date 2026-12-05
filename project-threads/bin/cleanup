@@ -594,7 +594,8 @@ judge_thread() { # <thread の id>
       blocked) add_problem "許可待ち" "許可待ち"; return ;;
       error) add_problem "エラー" "エラー"; return ;;
     esac
-    # message は送るときに報告のラベルを消す。ラベルの時刻が合わなければ、done の後に続きを頼まれている。
+    # message と thread の入力の hook は報告のラベルを消す（返事だけで答えたターンの後は Stop の hook が done に付け直す）。
+    # ラベルの時刻が合わなければ、done の後に続きを頼まれている。
     # 引き継いだ thread には送らないので見ない
     if [[ -z "$successor" && "$(jq -r '.labels["report.at"] // empty' <<<"$got")" != "$report_at" ]]; then
       add_problem "done の報告の後に追加の依頼を受けている" "done の後に追加の依頼"
