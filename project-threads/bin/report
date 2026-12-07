@@ -5,6 +5,8 @@
 # usage: report <done|blocked|needs-you|waiting> <要約> [--within <分>] [--detail-file <Markdown のファイル>]
 #   --within  waiting のときだけ必須。完了見込みまでの分数。過ぎても次の報告が無いと、watch が coordinator に知らせる
 #   --detail-file  done のときは必須。見出し「確認した根拠」「前提との食い違い」の欄が要る
+# 終了コード: 記録して送った・coordinator が動いていないので記録だけした 0、受け付けなかった 1、
+#   記録したが coordinator に送れなかった 3（送り直しは見張りが行う。thread が打ち直す必要は無い）
 set -euo pipefail
 
 # waiting でない報告（作業の区切り）を coordinator に送るとき、coordinator の context がこれ以上なら、報告を伝えた後に引き継ぎを
@@ -121,6 +123,31 @@ PROJECT_DIR="$(dirname "$(dirname "$DIR")")"
 # project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
 use_claude_config_of "$PROJECT_DIR"
 
+# 記録したが coordinator に送れなかった報告。bin/resend-reports が送り直す（形はそちらの冒頭）
+PENDING="$DIR/report-pending"
+send_failed_note() {
+  echo "報告は記録してあります（status.json・一覧のラベル・詳細の写し）。送れなかった報告は見張りが 1 分ごとに送り直し、coordinator の許可の確認や認証の待ちが解けると届きます。この report を打ち直したり、送り直しを繰り返すループを作ったりしないでください。報告はこれで済んでいるので、作業を続けるかターンを終えてください" >&2
+}
+# 送れずに終わった後、thread が同じ報告を打ち直したら、記録（status.json・ラベルの時刻・詳細の写し）はし直さず、送信だけをやり直す。
+# 打ち直すたびに写しが増え、status.json の時刻も変わると、一覧と cleanup が別の報告と見る（m-ai-player の t084 は 13 回打ち直した）。
+# 同じ報告とみなすのは、status・要約が同じで、詳細の中身が前の写しと同じ（どちらも詳細なしを含む）とき。waiting の見込みは前のまま
+if [[ -f "$PENDING" && -f "$DIR/status.json" ]]; then
+  { IFS= read -r RECORDED_STATUS; IFS= read -r RECORDED_SUMMARY; IFS= read -r RECORDED_DETAIL; IFS= read -r RECORDED_AT; } \
+    <<<"$(jq -r '.status, (.summary | gsub("\n"; " ")), .detail // "", .at' "$DIR/status.json")"
+  if [[ "$RECORDED_STATUS" == "$STATUS" && "$RECORDED_SUMMARY" == "${SUMMARY//$'\n'/ }" ]] &&
+    if [[ -n "$DETAIL_FILE" ]]; then [[ -n "$RECORDED_DETAIL" ]] && cmp -s "$DETAIL_FILE" "$RECORDED_DETAIL"; else [[ -z "$RECORDED_DETAIL" ]]; fi; then
+    # 打ち直す前に入力でラベルが消えていれば、前の記録の時刻で付け直す
+    hc label "$HC_TERMINAL_ID" "report=$STATUS" "report.at=$RECORDED_AT" >/dev/null
+    if "$MOD_DIR/bin/resend-reports" "$PROJECT_DIR" "$THREAD_ID" >/dev/null 2>&1; then
+      echo "同じ報告は記録済みなので記録はし直さず、送れていなかった報告を coordinator に送りました"
+      exit 0
+    fi
+    echo "同じ報告は記録済みなので記録はし直さず、送信だけをやり直しましたが、coordinator にはまだ送れませんでした。" >&2
+    send_failed_note
+    exit 3
+  fi
+fi
+
 NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 # 詳細は報告ごとに別のファイルへ写し、渡されたファイルにも前の報告の写しにも書かない。
 # report.md に写すと、ほかのファイルで報告したときに report.md に積み上げた前の報告が消える（pc-slow の t001）。
@@ -157,6 +184,8 @@ EXPECTED_AT=""
 if [[ -n "$WITHIN" ]]; then
   EXPECTED_AT="$(jq -nr --argjson now "$(date +%s)" --argjson within "$WITHIN" '$now + $within * 60 | todate')"
 fi
+# 前の報告が送れないまま残っていても、この報告で置き換わる。見張りに古い報告を後から送らせない
+rm -f "$PENDING"
 # 一覧の mod が書きかけを読まないよう、書き終えてから置き換える
 jq -n --arg status "$STATUS" --arg summary "$SUMMARY" --arg at "$NOW" --arg expectedAt "$EXPECTED_AT" --arg detail "$DETAIL" \
   --arg contextTokens "$CONTEXT_TOKENS" \
@@ -181,6 +210,9 @@ if [[ -n "$DETAIL" ]]; then
   NOTES="${NOTES:+${NOTES}、}詳細: $DETAIL"
 fi
 LINE="[thread $THREAD_ID $STATUS] $SUMMARY${NOTES:+ ($NOTES)}"
+# 送れなかったときに残す形。引き継ぎの提案は送る時点の coordinator の context で決めるので含めない。
+# report-pending は 1 報告 3 行なので、要約の改行は空白にする
+REPORT_LINE="${LINE//$'\n'/ }"
 COORDINATOR="$(jq -r '.coordinator.terminal // empty' "$PROJECT_DIR/project.json")"
 if [[ -n "$COORDINATOR" ]] && is_claude_with "$COORDINATOR" "$PROJECT_DIR/coordinator-prompt.md"; then
   # 作業の区切りで coordinator の会話が大きければ、user がその場にいるうちに引き継ぎを提案させる。
@@ -194,7 +226,16 @@ if [[ -n "$COORDINATOR" ]] && is_claude_with "$COORDINATOR" "$PROJECT_DIR/coordi
       PROPOSED=1
     fi
   fi
-  send_keeping_draft "$COORDINATOR" "$LINE" >/dev/null
+  # coordinator が許可の確認や認証のダイアログで止まっていると hc send は断る（hc の blocked）。記録は済んでいるので、
+  # 送信だけを report-pending に残して見張りに任せ、thread には打ち直さなくてよいことを伝える。
+  # 前は set -e で hc の終了コードのまま黙って終わり、thread は記録も失敗したとみて送り直しのループを作った（m-ai-player の t084）
+  if ! send_keeping_draft "$COORDINATOR" "$LINE" >/dev/null; then
+    printf '%s\n%s\n%s\n' "$NOW" "$HC_TERMINAL_ID" "$REPORT_LINE" > "$PENDING.tmp"
+    mv "$PENDING.tmp" "$PENDING"
+    echo "coordinator (${COORDINATOR}) に報告を送れませんでした（上の hc の出力が理由です。coordinator が許可の確認や認証のダイアログで止まっているときに起きます）。" >&2
+    send_failed_note
+    exit 3
+  fi
   if [[ -n "$PROPOSED" ]]; then
     mark_handoff_proposed "$PROJECT_DIR" "$COORDINATOR_SESSION" "$COORDINATOR_TOKENS"
   fi

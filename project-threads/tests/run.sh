@@ -2207,8 +2207,88 @@ test_report_fails_when_send_fails() {
   start_thread >/dev/null
   coordinator_alive
   touch "$STUB_STATE/send-fails"
-  fails report_as t900 done "終わった"
-  eq "done" "$(jq -r .status "$PROJECT/threads/t001/status.json")" "送れなくても記録は残る"
+  local dir="$PROJECT/threads/t001" rc=0 at
+  report_as t900 done "終わった" >/dev/null 2>"$T/err" || rc=$?
+  eq 3 "$rc" "送れなかったときの終了コード"
+  eq "done" "$(jq -r .status "$dir/status.json")" "送れなくても記録は残る"
+  at="$(jq -r .at "$dir/status.json")"
+  logged '["hc","label","t900","report=done","report.at='"$at"'"]'
+  # 記録は済んでいて、打ち直さなくてよいことを thread に伝える（t084 は記録も失敗したとみて送り直しのループを作った）
+  grep -qF "coordinator (t100) に報告を送れませんでした" "$T/err" || ng "送れなかったことが出ていない: $(cat "$T/err")"
+  grep -qF "報告は記録してあります（status.json・一覧のラベル・詳細の写し）。送れなかった報告は見張りが 1 分ごとに送り直し" "$T/err" ||
+    ng "記録が済んだことと送り直す者が出ていない: $(cat "$T/err")"
+  grep -qF "この report を打ち直したり、送り直しを繰り返すループを作ったりしないでください" "$T/err" || ng "打ち直さなくてよいことが出ていない: $(cat "$T/err")"
+  # 見張りが送り直す報告を残す。引き継ぎの提案は含めない（送る時点の coordinator の context で決める）
+  eq "$at"$'\n'"t900"$'\n'"[thread t001 done] 終わった$(detail_note)" "$(cat "$dir/report-pending")" "送れなかった報告"
+}
+
+# 送れずに終わった後に同じ報告を打ち直しても、記録（写し・status.json の時刻）は増やさず、送信だけをやり直す
+test_report_rerun_after_send_failure_only_resends() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  touch "$STUB_STATE/send-fails"
+  local dir="$PROJECT/threads/t001" rc=0 at reports
+  report_as t900 done "終わった" >/dev/null 2>&1 || rc=$?
+  eq 3 "$rc" "1 回目の終了コード"
+  at="$(jq -r .at "$dir/status.json")"
+  # 打ち直す前に user の入力でラベルが消えていた
+  hc label t900 report= report.at= >/dev/null
+  rc=0
+  report_as t900 done "終わった" >/dev/null 2>"$T/err" || rc=$?
+  eq 3 "$rc" "まだ送れないときの終了コード"
+  grep -qF "同じ報告は記録済みなので記録はし直さず、送信だけをやり直しましたが" "$T/err" || ng "記録をし直さなかったことが出ていない: $(cat "$T/err")"
+  eq "$at" "$(jq -r .at "$dir/status.json")" "status.json の時刻は前のまま"
+  eq "done $at" "$(jq -r '"\(.labels.report) \(.labels["report.at"])"' "$STUB_STATE/get-t900.json")" "ラベルは前の記録の時刻で付け直す"
+  reports=("$dir"/reports/*)
+  eq 1 "${#reports[@]}" "詳細の写しの数"
+  rm "$STUB_STATE/send-fails"
+  : > "$STUB_LOG"
+  report_as t900 done "終わった" > "$T/out" || ng "送れたのに失敗した"
+  grep -qF "同じ報告は記録済みなので記録はし直さず、送れていなかった報告を coordinator に送りました" "$T/out" || ng "送ったことが出ていない: $(cat "$T/out")"
+  logged '["hc","send","t100","<hc from=\"t900\">[thread t001 done] 終わった'"$(detail_note)"' [project-threads] この報告は '
+  logged '["send-from",""]'
+  [[ ! -e "$dir/report-pending" ]] || ng "送れたのに送れなかった報告が残っている"
+  reports=("$dir"/reports/*)
+  eq 1 "${#reports[@]}" "送れた後の詳細の写しの数"
+  eq "$at" "$(jq -r .at "$dir/status.json")" "送れた後の status.json の時刻"
+}
+
+# 中身の違う報告は、送れなかった報告があっても新しい報告として記録し、古い報告は送らない
+test_report_new_report_replaces_unsent_one() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  touch "$STUB_STATE/send-fails"
+  local dir="$PROJECT/threads/t001"
+  report_as t900 needs-you "案を選んでほしい" >/dev/null 2>&1 && ng "送れないのに成功した"
+  rm "$STUB_STATE/send-fails"
+  : > "$STUB_LOG"
+  report_as t900 needs-you "案を選んでほしい（B も足した）" >/dev/null || ng "report が失敗"
+  logged '["hc","send","t100","[thread t001 needs-you] 案を選んでほしい（B も足した）"]'
+  not_logged '<hc from='
+  [[ ! -e "$dir/report-pending" ]] || ng "置き換わった報告が残っている"
+}
+
+# 送れなかった報告は、その後の報告か引き継ぎで古くなっていたら送らずに消す
+test_resend_reports_drops_outdated_report() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  local dir="$PROJECT/threads/t001"
+  report_as t900 done "終わった" >/dev/null || ng "report が失敗"
+  printf '%s\n%s\n%s\n' "2000-01-01T00:00:00Z" t900 "[thread t001 done] 古い報告" > "$dir/report-pending"
+  : > "$STUB_LOG"
+  "$BIN/resend-reports" "$PROJECT" 2>"$T/err" || ng "resend-reports が失敗"
+  not_logged '"send"'
+  [[ ! -e "$dir/report-pending" ]] || ng "古い報告が残っている"
+  grep -qF "t001 の送れなかった報告は、その後の報告か引き継ぎで古くなったので送りません" "$T/err" || ng "理由が出ていない: $(cat "$T/err")"
+  # 引き継いだ thread（status.json が superseded）の報告も送らない
+  printf '%s\n%s\n%s\n' "$(jq -r .at "$dir/status.json")" t900 "[thread t001 done] 終わった" > "$dir/report-pending"
+  jq '.status = "superseded"' "$dir/status.json" > "$T/s.json" && cp "$T/s.json" "$dir/status.json"
+  "$BIN/resend-reports" "$PROJECT" 2>/dev/null || ng "resend-reports が失敗"
+  not_logged '"send"'
+  [[ ! -e "$dir/report-pending" ]] || ng "引き継いだ thread の報告が残っている"
 }
 
 test_report_rejects_bad_input() {
@@ -5140,6 +5220,50 @@ test_watch_retries_when_send_fails() {
   watch_once || ng "watch が失敗"
   logged 'thread の terminal: t900 見つからない。'
   [[ -f "$PROJECT/threads/t001/overdue-notified" ]] || ng "送れたのに印が無い"
+}
+
+# thread の報告を coordinator に送れなかったら（許可の確認などで止まっていた）、見張りが送れるまで送り直す。
+# thread が送ったときと同じく <hc from="<thread の terminal>"> で包み、後から送ったことを添える
+test_watch_resends_unsent_report() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  local dir="$PROJECT/threads/t001" reports
+  touch "$STUB_STATE/send-fails"
+  report_as t900 done "終わった" >/dev/null 2>&1 && ng "送れないのに成功した"
+  watch_once 2>"$T/err" || ng "送れなくても watch は止まらない"
+  [[ -f "$dir/report-pending" ]] || ng "送れていないのに送れなかった報告を消した"
+  grep -qF "report-pending に残し、見張りが次の周期で送り直します" "$T/err" || ng "送れなかったことが出ていない: $(cat "$T/err")"
+  rm "$STUB_STATE/send-fails"
+  : > "$STUB_LOG"
+  watch_once || ng "watch が失敗"
+  logged '["hc","send","t100","<hc from=\"t900\">[thread t001 done] 終わった'"$(detail_note)"' [project-threads] この報告は '
+  logged 'に記録したもので、coordinator が許可の確認などで止まっていて送れなかったため、後から送り直しました</hc>"]'
+  logged '["send-from",""]'
+  [[ ! -e "$dir/report-pending" ]] || ng "送れたのに送れなかった報告が残っている"
+  reports=("$dir"/reports/*)
+  eq 1 "${#reports[@]}" "送り直しで詳細の写しは増えない"
+  : > "$STUB_LOG"
+  watch_once || ng "watch が失敗"
+  not_logged '"send"'
+}
+
+# coordinator が動いていなければ送らずに残し、次に開いた coordinator の見張りが送る
+test_watch_keeps_unsent_report_while_coordinator_is_away() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  local dir="$PROJECT/threads/t001"
+  touch "$STUB_STATE/send-fails"
+  report_as t900 blocked "権限が無い" >/dev/null 2>&1 && ng "送れないのに成功した"
+  rm "$STUB_STATE/send-fails" "$STUB_STATE/get-t100.json"
+  : > "$STUB_LOG"
+  watch_once 2>/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  [[ -f "$dir/report-pending" ]] || ng "送っていないのに送れなかった報告を消した"
+  coordinator_alive
+  watch_once || ng "watch が失敗"
+  logged '["hc","send","t100","<hc from=\"t900\">[thread t001 blocked] 権限が無い [project-threads] この報告は '
 }
 
 # thread t001 の会話の記録の更新を <分> 分前にする

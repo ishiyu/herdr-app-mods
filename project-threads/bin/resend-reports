@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# thread の報告のうち、記録はしたが coordinator に送れなかったもの（threads/<id>/report-pending）を送り直す。
+# bin/report は status.json・ラベル・詳細の写しを書いてから送るので、coordinator が許可の確認や認証のダイアログで止まっていて
+# hc send が断っても、記録は済んでいる。送信だけをここでやり直し、記録（status.json・ラベル・写し）には触らない。
+# 見張り（bin/watch）が report-pending のある周期に呼ぶ。thread が同じ report を打ち直したときは bin/report が呼ぶ。
+# 見張りは起動したときのコードで動き続けるので、送り方を直したときに開き直さなくても効くよう、別のスクリプトにしている。
+#
+# report-pending は 3 行: 報告の時刻（status.json の at）・報告した thread の terminal・coordinator に送る 1 行。
+# status.json の at と違う（その後に次の報告をした）か、引き継ぎで superseded になった報告は、送らずに消す。
+# 本文は bin/message と同じく自分で <hc from="<thread の terminal>"> で包み、hc には包ませない（HC_TERMINAL_ID を外して送る）。
+# coordinator には、thread が自分で送ったときと同じ形で届く。
+#
+# usage: resend-reports <project のフォルダ> [<thread の id>]
+#   <thread の id>  その thread の分だけを送り直す。無ければ全 thread の分
+# 終了コード: 送った・送るものが無い 0、送れずに残した 1
+set -euo pipefail
+
+if [[ $# -lt 1 || $# -gt 2 || ! -f "$1/project.json" ]]; then
+  echo "usage: $0 <project のフォルダ> [<thread の id>]" >&2
+  exit 2
+fi
+PROJECT_DIR="$(cd "$1" && pwd)"
+MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=SCRIPTDIR/_lib.sh
+source "$MOD_DIR/bin/_lib.sh"
+
+PENDING_NAME=report-pending
+files=()
+if [[ $# -eq 2 ]]; then
+  if [[ -f "$PROJECT_DIR/threads/$2/$PENDING_NAME" ]]; then files+=("$PROJECT_DIR/threads/$2/$PENDING_NAME"); fi
+else
+  for file in "$PROJECT_DIR"/threads/t*/"$PENDING_NAME"; do
+    if [[ -f "$file" ]]; then files+=("$file"); fi
+  done
+fi
+[[ ${#files[@]} -gt 0 ]] || exit 0
+
+unset HC_TERMINAL_ID
+coordinator="$(jq -r '.coordinator.terminal // empty' "$PROJECT_DIR/project.json")"
+ready=""
+if [[ -n "$coordinator" ]] && is_claude_with "$coordinator" "$PROJECT_DIR/coordinator-prompt.md"; then ready=1; fi
+failed=0
+for file in "${files[@]}"; do
+  dir="${file%/*}"
+  id="${dir##*/}"
+  at="" terminal="" line=""
+  { IFS= read -r at; IFS= read -r terminal; IFS= read -r line; } < "$file" || true
+  current=""
+  if [[ -f "$dir/status.json" ]]; then
+    current="$(jq -r 'if .status == "superseded" then "" else .at // "" end' "$dir/status.json")" || current=""
+  fi
+  if [[ -z "$at" || -z "$terminal" || -z "$line" || "$at" != "$current" ]]; then
+    # 後の報告が coordinator に届いているか、届けるのはその報告の役目。古い報告を後から届けると、新しい報告と取り違える
+    rm -f "$file"
+    echo "$id の送れなかった報告は、その後の報告か引き継ぎで古くなったので送りません" >&2
+    continue
+  fi
+  if [[ -z "$ready" ]]; then
+    failed=1
+    continue
+  fi
+  recorded="$(jq -nr --arg t "$at" '$t | fromdateiso8601 | strflocaltime("%H:%M")')"
+  if send_keeping_draft "$coordinator" "<hc from=\"$terminal\">$line [project-threads] この報告は ${recorded} に記録したもので、coordinator が許可の確認などで止まっていて送れなかったため、後から送り直しました</hc>" >/dev/null; then
+    rm -f "$file"
+    echo "$id の報告（${recorded} に記録）を coordinator ($coordinator) に送りました"
+  else
+    failed=1
+  fi
+done
+if ((failed)); then
+  echo "送れなかった報告を coordinator に送れませんでした（coordinator が動いていないか、許可の確認などで止まっている）。report-pending に残し、見張りが次の周期で送り直します" >&2
+  exit 1
+fi

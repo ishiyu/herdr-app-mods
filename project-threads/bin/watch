@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # waiting を報告した thread が、完了見込みの時刻を過ぎても次の報告をしていなければ、coordinator に知らせる。
 # 一度も報告していない thread の会話の記録が STALL_MIN 分更新されていなければ、止まっているとみて同じく知らせる。
+# thread の報告のうち、記録したが coordinator に送れなかったもの（許可の確認などで止まっていた）を送り直す（check_pending_reports）。
 # coordinator の会話が止まっていれば、prompt cache が切れる前に、延ばす時間帯（既定は平日 9〜21 時）なら短い入力を送って cache を
 # 延ばし、時間帯の外で会話が大きければ知らせて、user に引き継ぎを提案させる（check_cache）。
 # open が coordinator の terminal の子として起動し、coordinator の claude の PID を渡す。見張りはこの PID のプロセスが
@@ -445,12 +446,27 @@ check_prs() {
   "$MOD_DIR/bin/pr-watch" "$PROJECT_DIR" || echo "thread の PR を見られませんでした（${PR_INTERVAL} 秒後に見直します）" >&2
 }
 
+# thread の報告のうち、記録したが coordinator に送れなかったもの（threads/<id>/report-pending。bin/report が残す）を送り直す。
+# 送り直しは bin/resend-reports に任せ、ここは残っているかをシェルの glob で見るだけにする（無い周期はプロセスを起動しない）。
+# 別のスクリプトにするのは、check_prs と同じく、送り方を直したときに見張りを起動し直さなくても効かせるため
+check_pending_reports() {
+  local file
+  for file in "$PROJECT_DIR"/threads/t*/report-pending; do
+    [[ -f "$file" ]] || continue
+    in_charge || return 0
+    # 送れなければ report-pending が残り、次の周期で送り直す。理由は resend-reports が stderr に出す
+    "$MOD_DIR/bin/resend-reports" "$PROJECT_DIR" >/dev/null || true
+    return 0
+  done
+}
+
 # terminal の題名を出す。名前の無い hc の子は、一覧（my-agents）で題名か program 名で出るので、題名が無いと「bash」になり、
 # 何の子か分からない。行頭の `<project>/` は、親の coordinator の行（`project:<project>`）の下では一覧が落とす
 printf '\e]0;%s/見張り 報告の遅れを知らせる\a' "${PROJECT_DIR##*/}"
 
 replace_previous_watch
 while in_charge; do
+  check_pending_reports
   check_overdue
   check_stalled
   check_cache
