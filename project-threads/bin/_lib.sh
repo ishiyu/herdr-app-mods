@@ -810,6 +810,8 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   # ターンの終わりに done のラベルを付け直す（Stop の hook の bin/turn-stopped）。
   # auto-memory は切る。thread は auto-memory に書かず（学びは project memory に書く）、索引は要る場面でだけ読めばよいのに、
   # 切らないと索引（zumen-engine で約 10k トークン）が毎回の入力に載る。読む場面は prompt に書く（render_prompt の {auto_memory}）
+  # 次の入力の候補（prompt suggestion）は切る。thread の入力は coordinator が送るので候補は使われないのに、ターンごとに
+  # 候補を作る呼び出しが走る（2026-11-30〜12-06 のテレメトリで thread 分が $45.92/7 日）。coordinator は user が打つので残す
   settings="$(jq -nc --arg report "Bash($bin/report *)" \
     --arg clear "$(printf '%q' "$bin/prompt-submitted")" --arg restore "$(printf '%q' "$bin/turn-stopped")" \
     --argjson connectorsOff "$connectors_off" \
@@ -817,6 +819,7 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
     '{permissions: {allow: [$report]},
       hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: $clear}]}], Stop: [{hooks: [{type: "command", command: $restore}]}]},
       autoMemoryEnabled: false,
+      promptSuggestionEnabled: false,
       env: {OTEL_RESOURCE_ATTRIBUTES: $otel}}
       + if $connectorsOff then {disableClaudeAiConnectors: true} else {} end')"
   # --resume では記録に追記されるので、起動前の大きさより後ろだけを見る

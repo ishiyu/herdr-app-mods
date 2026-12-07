@@ -177,6 +177,8 @@ test_open_creates_project_and_starts_coordinator() {
   [[ "$(jq -r 'index("--mcp-config")' "$args")" == "null" ]] || ng "coordinator に MCP を渡している"
   # coordinator は auto-memory の索引を読んで brief の「関係する memory」に挙げる
   eq "null" "$(jq -r '.[index("--settings") + 1] | fromjson | .autoMemoryEnabled' "$args")" "coordinator では auto-memory を切らない"
+  # coordinator は user が打つので、次の入力の候補を残す
+  eq "null" "$(jq -r '.[index("--settings") + 1] | fromjson | .promptSuggestionEnabled' "$args")" "coordinator では次の入力の候補を切らない"
   eq "true" "$(jq -r '.[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$args")" "coordinator で claude.ai の connector を切る"
   eq '{"OTEL_RESOURCE_ATTRIBUTES":"hc.project=demo,hc.role=coordinator"}' "$(jq -c '.[index("--settings") + 1] | fromjson | .env' "$args")" "coordinator のテレメトリの属性"
   eq "[\"Bash($BIN/start *)\",\"Bash($BIN/message *)\",\"Bash($BIN/relay *)\",\"Bash($BIN/relay-received *)\",\"Bash($BIN/projects *)\",\"Bash($BIN/describe *)\",\"Bash($BIN/cleanup *)\",\"Bash($BIN/handoff *)\",\"Bash($BIN/umbrella *)\",\"Bash($BIN/next-actions *)\",\"Bash($BIN/close-question *)\",\"Bash($BIN/ask *)\",\"Bash($BIN/connectors *)\",\"Bash($BIN/thread-count *)\",\"Bash($BIN/memory *)\"]" "$(jq -r '.[index("--settings") + 1] | fromjson | .permissions.allow | tojson' "$args")" "許可リスト"
@@ -413,6 +415,8 @@ DIR=$PROJECT/threads/t001" "$out" "start の出力"
   eq "[\"Bash($BIN/report *)\"]" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .permissions.allow | tojson' "$argv")" "許可リスト"
   # auto-memory の索引は毎回の入力に載せず、prompt にパスを書いて要る場面で読ませる
   eq "false" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .autoMemoryEnabled' "$argv")" "thread では auto-memory を切る"
+  # thread の入力は coordinator が送るので、次の入力の候補を作る呼び出しを走らせない
+  eq "false" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .promptSuggestionEnabled' "$argv")" "thread では次の入力の候補を切る"
   disallows_unused_tools "$(jq -c .foreground.argv "$argv")"
   # coordinator 用の command がある plugin/ は渡さない
   eq "$(cd "$BIN/.." && pwd)/defer-artifact" "$(plugin_dirs "$(jq -c .foreground.argv "$argv")")" "Artifact を遅延ロードにする plugin"
@@ -420,7 +424,7 @@ DIR=$PROJECT/threads/t001" "$out" "start の出力"
   chrome_flag_is --no-chrome "$(jq -c .foreground.argv "$argv")"
   # open が新しく作った project は threadConnectors が false なので、claude.ai の connector を切る
   eq "true" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$argv")" "新しい project の thread では claude.ai の connector を切る"
-  eq '["autoMemoryEnabled","disableClaudeAiConnectors","env","hooks","permissions"]' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | keys' "$argv")" "settings の欄"
+  eq '["autoMemoryEnabled","disableClaudeAiConnectors","env","hooks","permissions","promptSuggestionEnabled"]' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | keys' "$argv")" "settings の欄"
   # テレメトリの event に作業フォルダが付かないので、どの project のどの thread かを resource の属性で付ける
   eq '{"OTEL_RESOURCE_ATTRIBUTES":"hc.project=demo,hc.thread=t001"}' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | .env' "$argv")" "thread のテレメトリの属性"
   # coordinator で切る MCP（repo の .mcp.json など）は、thread では読む
@@ -435,7 +439,7 @@ test_start_disables_connectors_when_project_turns_them_off() {
   drop_thread_connectors
   start_thread >/dev/null || ng "start が失敗"
   eq "null" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$STUB_STATE/get-t900.json")" "欄の無い project では切らない"
-  eq '["autoMemoryEnabled","env","hooks","permissions"]' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | keys' "$STUB_STATE/get-t900.json")" "欄の無い project の settings の欄"
+  eq '["autoMemoryEnabled","env","hooks","permissions","promptSuggestionEnabled"]' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | keys' "$STUB_STATE/get-t900.json")" "欄の無い project の settings の欄"
   "$BIN/connectors" "$PROJECT" off >/dev/null || ng "connectors off が失敗"
   echo t901 > "$STUB_STATE/next-address"
   printf 'README を直す\n' > "$T/brief.md"
@@ -1214,7 +1218,7 @@ test_message_resumes_stopped_thread() {
   chrome_flag_is --no-chrome "$(jq -c .foreground.argv "$argv")"
   eq "false" "$(jq -r .chrome "$PROJECT/threads/t001/thread.json")" "thread.json の chrome"
   eq "null" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$argv")" "再開でも claude.ai の connector を切らない"
-  eq '["autoMemoryEnabled","env","hooks","permissions"]' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | keys' "$argv")" "再開の settings の欄"
+  eq '["autoMemoryEnabled","env","hooks","permissions","promptSuggestionEnabled"]' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | keys' "$argv")" "再開の settings の欄"
   eq "hc.project=demo,hc.thread=t001" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.OTEL_RESOURCE_ATTRIBUTES' "$argv")" "再開でもテレメトリの属性を付ける"
 }
 
