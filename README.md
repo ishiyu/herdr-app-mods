@@ -122,9 +122,9 @@ coordinator（opus）の prompt cache が切れると、次の入力で会話の
 - 閾値は `bin/watch` の `CACHE_NOTICE_IDLE_MIN`・`CACHE_NOTICE_LATEST_MIN`・`CACHE_NOTICE_MIN_TOKENS`、`bin/report` の `HANDOFF_PROPOSE_MIN_TOKENS`、`bin/_lib.sh` の `HANDOFF_PROPOSE_STEP_TOKENS`
 - 効くのは、SessionStart hook を渡した `open` で開き直した coordinator から（`--new` は要らない。知らせの本文が何をするかを伝えるので、前の prompt のままの会話でも動く）。開き直すと見張りも新しいコードに入れ替わる
 
-## project-threads の coordinator の prompt cache の延長
+## project-threads の coordinator・thread の prompt cache の延長
 
-決めた時間帯（既定は平日の 9:00〜21:00。祝日は考えない）は、coordinator の prompt cache が切れる前に、見張り（`bin/watch`）が coordinator に短い入力を送って cache を 1 時間延ばす。切れた後の最初の入力は会話の全体を書き直す（opus 5.5 は書き込みが読み込みの 40 倍で、150k の会話なら API 換算で約 $1.0）が、延ばす入力は読み込みが大半で約 $0.04 で済む。thread は対象にしない（`bin/message` の引き継ぎのまま）。
+決めた時間帯（既定は平日の 9:00〜21:00。祝日は考えない）は、coordinator の prompt cache が切れる前に、見張り（`bin/watch`）が coordinator に短い入力を送って cache を 1 時間延ばす。切れた後の最初の入力は会話の全体を書き直す（opus 5.5 は書き込みが読み込みの 40 倍で、150k の会話なら API 換算で約 $1.0）が、延ばす入力は読み込みが大半で約 $0.04 で済む。報告した thread も同じ時間帯に延ばす（下の「thread の延長」）。
 
 - 送る時刻: coordinator の最後の応答（`last_api_call_epoch`）から 50 分たち、55 分を過ぎる前。時間帯は送る時刻で見るので、9:00 より前に使われた会話も 9:00 を過ぎてから延ばし、21:00 を過ぎたら送らない
 - 本文は `[project-threads keepalive]` で始まり、ツールを呼ばず「.」だけを返すよう求める（対応を本文に書くので、prompt には行を足していない）。coordinator 自身の要求なので前置きは必ず同じで、statusline の cache の残りと my-agents の丸も延びた時刻を出す。画面と会話には 1 往復が残り、ターンが終わるので、見ていない coordinator では herdr-app の通知（toast と完了の音）が出うる（thread の報告のターンと同じ出方）
@@ -132,8 +132,19 @@ coordinator（opus）の prompt cache が切れると、次の入力で会話の
 - 送らないとき: coordinator が作業中・許可待ちなど待ちでない（作業中は要求のたびに延びる）、退避がある（入力欄の上の罫線のすぐ上の行の右端に、Claude Code 2.1.325 までは `› stashed`、2.1.326 からは `draft stashed`。Ctrl+S は前の退避を上書きするか取り出してしまう）、入力欄が人の打っている途中で変わり続ける、最後の要求の cache の寿命が 1h でない（利用枠を超えて usage credits を使う間は 5m で、もう切れている）、最後の応答が API のエラー（利用枠の上限など）、55 分を過ぎてから初めて見た（PC の sleep など。切れているかもしれない）。待ちでない・退避・入力欄が空でないときは周期ごとに見直す
 - 時間帯の中では、見張りの `[project-threads cache]` は送らない。時間帯の外と、止めたときは今までどおり送る。`bin/report` の作業の区切りの提案は時間帯によらない
 - 止め方・時間帯の変え方: `~/.config/project-threads/coordinator-keepalive.txt` に 1 行で書く。`1-5 09:00-21:00`（曜日 1=月〜7=日 の範囲と時刻の範囲。終わりの時刻は含まない）の形か、`off` で止める。`#` から後ろは読まない。ファイルが無ければ `1-5 09:00-21:00`。書式が違えば延ばさずに記録に `setting` と残す。設定は機会ごとに読み直すので、開き直さずに効く
-- 記録: project の `keepalive.log` に、cache が切れそうになった機会（会話と最後の応答の組）ごとに 1 行。タブ区切りで、時刻・project・`sent` か `skipped`・理由・最後の応答からの分・context・会話の id。`sent` の理由は、入力欄が空なら `-`、書きかけを退避して送ったら `stash`、候補だったら `suggestion`。`skipped` の理由は `outside-hours`・`late`・`draft`（入力欄が変わり続けたまま 55 分を過ぎた）・`stashed`・`working`・`blocked`・`ttl-5m`・`api-error`・`setting` など。55 分までに延ばせなかった機会は、最後に延ばせなかった理由で残す。数えるときは `awk -F'\t' '$3 == "skipped" { print $4 }' keepalive.log | sort | uniq -c`。扱っている機会は `keepalive-state` に置き、見張りが入れ替わっても同じ機会を 2 度記録しない
+- 記録: project の `keepalive.log` に、cache が切れそうになった機会（会話と最後の応答の組）ごとに 1 行。タブ区切りで、時刻・project・`sent` か `skipped`・理由・最後の応答からの分・context・会話の id・相手（`coordinator` か thread の id）。`sent` の理由は、入力欄が空なら `-`、書きかけを退避して送ったら `stash`、候補だったら `suggestion`。`skipped` の理由は `outside-hours`・`late`・`draft`（入力欄が変わり続けたまま 55 分を過ぎた）・`stashed`・`working`・`blocked`・`ttl-5m`・`api-error`・`setting` など。55 分までに延ばせなかった機会は、最後に延ばせなかった理由で残す。数えるときは `awk -F'\t' '$3 == "skipped" { print $4 }' keepalive.log | sort | uniq -c`。扱っている機会は `keepalive-state` に置き、見張りが入れ替わっても同じ機会を 2 度記録しない
 - 効くのは、`open` で開き直して見張りが新しいコードになった coordinator から（`--new` は要らない）
+
+### thread の延長
+
+thread に続きを頼む・質問の答えを送るときに cache が切れていると、受けたターンが会話の全体を書き直すか、context が大きければ `bin/message` が新しい thread に引き継ぐ（作業の文脈を失う）。見張りが `bin/thread-keepalive` を呼び、報告した thread にも coordinator と同じ時間帯・同じ時刻（最後の応答から 50〜55 分）に延ばす入力を送る。
+
+- 送る相手: needs-you・blocked・waiting を報告した thread は時間帯の終わりまで延ばし続ける。done を報告した thread は、報告から 60 分の間の機会（報告の直後の 1 回）だけ延ばす。報告していない thread と、引き継いだ thread（superseded）には送らない。決めた根拠は、直近 14 日の thread 479 本の記録をなぞって、送り方ごとに延ばす費用と、避けられた書き直し・引き継ぎを比べた結果（pj-mod の t155）
+- 本文は `[project-threads keepalive]` で始まり、ツールを呼ばず、report も打たず「.」だけを返すよう求める（thread の prompt にも同じ行がある）。この入力では、UserPromptSubmit の hook（`bin/prompt-submitted`）が報告のラベルを消さず、Stop の hook（`bin/turn-stopped`）が done の付け直しの判定で人の入力に数えないので、一覧の見出しと cleanup の判定は変わらない。延ばしたターンの間（数秒）だけ、thread は作業中と出る
+- 送らないとき: coordinator と同じもの（時間帯の外・55 分を過ぎた・cache の寿命が 1h でない・API のエラー・作業中や許可待ち・退避がある）に加え、thread の claude が動いていないとき、入力欄が空でないとき。thread の claude は次の入力の候補を切って起動するので、入力欄に中身があれば人の書きかけとみて、Ctrl+S で退避してまでは送らない。作業中・書きかけ・退避のときは周期ごとに見直す
+- 止め方: coordinator と同じ設定（`coordinator-keepalive.txt`）。thread だけを止める設定は無い
+- 記録: coordinator と同じ `keepalive.log` に、相手の列を thread の id にして残す。done の報告から 60 分を過ぎた機会は `skipped done`、claude が動いていない機会は `skipped not-running`。thread ごとの扱っている機会は `threads/<id>/keepalive-state`、次に見る時刻（epoch 秒）は `threads/<id>/keepalive-due` に置く。見張りは次に見る時刻を過ぎた thread があるときだけ補助を起動する
+- 効くのは、`open` で開き直して見張りが新しいコードになった coordinator の project から。hook と補助のスクリプトは、動いている thread にも次の入力から効く
 
 ## project-threads の coordinator の command
 

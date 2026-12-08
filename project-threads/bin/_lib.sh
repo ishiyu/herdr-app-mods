@@ -574,6 +574,22 @@ hours_cover() { # <時間帯> <曜日> <時刻>
   ((${days%-*} <= $2 && $2 <= ${days#*-} && 10#${from/:/} <= 10#$3 && 10#$3 < 10#${to/:/}))
 }
 
+# 会話の最後の要求の cache の寿命（cacheControl の最後の ttl。読めなければ unknown）と、最後の応答が API のエラーかを
+# 「<寿命> <true|false>」で出す。利用枠を超えて usage credits を使う間は寿命が 5m になり、延ばす入力を送る前に切れている。
+# 利用枠の上限などで断られている間は、送っても断られる
+last_request_cache_of() { # <会話の記録>
+  grep -E '"type":"(assistant|api-request)"' "$1" | tail -n 50 | jq -Rnr '
+    [inputs | fromjson? | select(type == "object" and (.isSidechain | not))] as $rows
+    | ([$rows[] | select(.type == "api-request")] | last | [.cacheControl[]?.value.ttl] | last) // "unknown"
+    | "\(.) \([$rows[] | select(.type == "assistant")] | last | .isApiErrorMessage == true)"'
+}
+
+# prompt cache を延ばした・延ばさなかったことを、project の keepalive.log に 1 行足す。列はタブ区切りで、時刻・project・
+# 結果（sent / skipped）・理由・最後の応答からの分・context・会話の id・相手（coordinator か thread の id）
+keepalive_log() { # <project のフォルダ> <結果> <理由> <分> <context> <会話の id> <相手>
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "${1##*/}" "$2" "$3" "$4" "$5" "$6" "$7" >> "$1/keepalive.log"
+}
+
 # 会話の記録の、先頭から <バイト数> より後ろで、最初のメッセージのターンがどこまで進んだかを REPLY に入れる。
 #   none      メッセージ（type が user の行）がまだ無い。記録のファイルが無いときも
 #   received  メッセージはあるが、その後に API への送信（api-request・api-request-shape）も応答（assistant）も無い

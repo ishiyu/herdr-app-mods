@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# 報告した thread の会話が止まっていれば、prompt cache が切れる前に、延ばす時間帯（_lib.sh の keepalive_hours。coordinator と
+# 同じ設定）なら短い入力を送って cache を延ばす。見張り（bin/watch の check_thread_cache）が、次に見る時刻を過ぎた thread を
+# 渡して呼ぶ。thread ごとに、次に見る時刻（epoch 秒）を threads/<id>/keepalive-due に書く。
+#
+# 延ばす理由: thread に続きを頼む・質問の答えを送るときに cache が切れていると、受けたターンが会話の全体を書き直す
+# （opus 5.5 で 200k なら約 1.4 ドル）。context が大きければ、bin/message は再開せずに新しい thread に引き継ぐ（引き継いだ thread は
+# 作業の文脈を失い、読み直しにも費用がかかる）。延ばす入力は読むだけで済む（200k で約 0.05 ドル）。
+#
+# 送る相手（2026-12 の t155 で、直近 14 日の 479 本の thread の記録をなぞって決めた。根拠は t155 の報告）:
+#   - needs-you・blocked・waiting を報告した thread: 延ばす時間帯の終わりまで延ばし続ける。答え・続きが来るのを待っている
+#   - done を報告した thread: 報告から DONE_KEEP_MIN 分の間だけ（1 回だけ）延ばす。done の後の続きの依頼は報告の直後に多く、
+#     延ばし続けると、続きの来ない大半の thread に払い続ける
+#   - 報告していない thread・引き継いだ thread（superseded）には送らない
+# 送らないとき（coordinator の keep_cache_warm と同じ考え方）:
+#   - 最後の応答から IDLE_MIN 分たっていない（まだ切れない）・LATEST_MIN 分を過ぎた（切れているかもしれない。送ると会話の全体を
+#     書き直す）
+#   - 最後の要求の cache の寿命が 1h でない（usage credits を使っている）・最後の応答が API のエラー
+#   - thread の claude が動いていない・作業中・許可待ち: 作業中なら要求のたびに延びる。ターンを終えてバックグラウンドの
+#     コマンドだけが動いている（hc に working と出る）ときも送らない
+#   - 入力欄が空でない・退避がある: coordinator と違い、Ctrl+S で退避してまでは送らない。thread の claude は次の入力の候補を
+#     切って起動する（launch_thread）ので、入力欄に中身があれば人の書きかけで、触らない
+# 送った入力では、thread の報告のラベルを消さない（bin/prompt-submitted）、done の付け直しの判定で人の入力に数えない
+# （bin/turn-stopped）。一覧の見出しと cleanup の判定を変えないため。
+# 機会（会話と最後の応答の組）ごとに、project の keepalive.log に 1 行残す（相手の列は thread の id）。
+#
+# 見張りは起動したときのコードで動き続けるので、送り方を直したときに開き直さなくても効くよう、別のスクリプトにしている。
+#
+# usage: thread-keepalive <project のフォルダ> <thread のフォルダ>...
+set -euo pipefail
+
+if [[ $# -lt 2 || ! -f "$1/project.json" ]]; then
+  echo "usage: $0 <project のフォルダ> <thread のフォルダ>..." >&2
+  exit 2
+fi
+PROJECT_DIR="$(cd "$1" && pwd)"
+shift
+MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=SCRIPTDIR/_lib.sh
+source "$MOD_DIR/bin/_lib.sh"
+use_claude_config_of "$PROJECT_DIR"
+# 本文を <hc from=…> で包ませない。hook（prompt-submitted・turn-stopped）は入力の先頭の目印で見分ける
+unset HC_TERMINAL_ID
+
+# watch の CACHE_NOTICE_IDLE_MIN・CACHE_NOTICE_LATEST_MIN と同じ。cache の寿命は最後の要求の開始から 1 時間で、応答の行の時刻は
+# 要求の開始より最大 4 分半ほど遅い（_lib.sh の last_api_call_epoch）
+IDLE_MIN=50
+LATEST_MIN=55
+# done の報告から延ばす分数。報告の直後の機会（最後の応答から 50〜55 分）は入り、その次（100 分過ぎ）は入らない
+DONE_KEEP_MIN=60
+# 会話の記録を読めないときに読み直すまでの秒数
+RETRY_SEC=300
+# 送る相手でない thread（報告の status が superseded など）を次に見るまでの秒数。報告の status はもう変わらない
+NEVER_SEC=$((30 * 86400))
+# 1 行で送る（複数行は貼り付けとして <pasted_content> に包まれる）。thread の指示より前に起動した thread にも通じるよう、
+# 対応を本文に書く。thread の指示の「ターンを終える前に必ず報告する」に当たらないよう、report を打たないことも書く
+KEEPALIVE_TEXT='[project-threads keepalive] 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。user や coordinator の依頼ではありません。ツールを呼ばず、report も打たず、返事は「.」の 1 文字だけにしてターンを終えてください'
+DUE_NAME=keepalive-due
+# いま扱っている機会。「<会話の id> <最後の応答の epoch 秒> <状態>」の 1 行で、状態は decided（記録に残した）か
+# waiting-<理由>（送れずに次の周期で見直す）
+STATE_NAME=keepalive-state
+
+NOW="$(date +%s)"
+HOURS="" HOURS_OK=1
+if keepalive_hours; then HOURS="$REPLY"; else HOURS_OK=""; fi
+
+due_at() { # <thread のフォルダ> <epoch 秒>
+  printf '%s\n' "$2" > "$1/$DUE_NAME"
+}
+
+# この機会の状態を REPLY に入れる。記録が別の機会のものなら空
+state_of() { # <thread のフォルダ> <会話の id> <最後の応答の epoch 秒>
+  local session="" last=""
+  REPLY=""
+  if [[ -f "$1/$STATE_NAME" ]]; then read -r session last REPLY < "$1/$STATE_NAME" || true; fi
+  [[ "$session $last" == "$2 $3" ]] || REPLY=""
+}
+
+# この機会を記録に 1 行足して済ませ、IDLE_MIN 分後に見直す（新しい応答があれば、その応答から数える）
+decided() { # <thread のフォルダ> <会話の id> <最後の応答の epoch 秒> <結果> <理由> <分> <context>
+  keepalive_log "$PROJECT_DIR" "$4" "$5" "$6" "$7" "$2" "${1##*/}"
+  printf '%s %s decided\n' "$2" "$3" > "$1/$STATE_NAME"
+  due_at "$1" $((NOW + IDLE_MIN * 60))
+}
+
+# いま送れない理由を残し、次の周期で見直す。LATEST_MIN 分を過ぎても送れなければ、この理由で記録に残す
+waiting() { # <thread のフォルダ> <会話の id> <最後の応答の epoch 秒> <理由>
+  printf '%s %s waiting-%s\n' "$2" "$3" "$4" > "$1/$STATE_NAME"
+  due_at "$1" "$NOW"
+}
+
+# 呼び出し側が || で呼ぶので set -e は効かない。失敗は 1 つずつ確かめる
+keep_thread_warm() { # <thread のフォルダ>
+  local dir="$1" meta status at_epoch session terminal transcript last tokens idle state weekday hhmm request got rc screen
+  # 空になりうる欄があるので、read が続けてまとめないタブ以外の区切り（US）で並べる
+  meta="$(jq -rs '[.[0].status // "", (.[0].at // "" | try fromdateiso8601 catch 0), .[1].sessionId // "", .[1].terminal // ""]
+    | map(tostring) | join("\u001f")' "$dir/status.json" "$dir/thread.json")" || return 1
+  IFS=$'\x1f' read -r status at_epoch session terminal <<<"$meta"
+  case "$status" in
+    needs-you | blocked | waiting | done) ;;
+    *)
+      due_at "$dir" $((NOW + NEVER_SEC))
+      return 0
+      ;;
+  esac
+  if [[ -z "$session" || -z "$terminal" ]] || ! transcript="$(transcript_of "$session")" ||
+    ! last="$(last_api_call_epoch "$session")" || ! tokens="$(context_tokens_of "$session")"; then
+    due_at "$dir" $((NOW + RETRY_SEC))
+    return 0
+  fi
+  if ((NOW - last < IDLE_MIN * 60)); then
+    due_at "$dir" $((last + IDLE_MIN * 60))
+    return 0
+  fi
+  idle=$(((NOW - last) / 60))
+  state_of "$dir" "$session" "$last"
+  state="$REPLY"
+  if [[ "$state" == decided ]]; then
+    due_at "$dir" $((NOW + IDLE_MIN * 60))
+    return 0
+  fi
+  if [[ -z "$HOURS_OK" ]]; then
+    decided "$dir" "$session" "$last" skipped setting "$idle" "$tokens"
+    return 0
+  fi
+  # off なら記録に残さない（coordinator と同じ）
+  if [[ -z "$HOURS" ]]; then
+    due_at "$dir" $((NOW + IDLE_MIN * 60))
+    return 0
+  fi
+  # 機会を逃した後に初めて見た機会は、逃した時刻（最後の応答から IDLE_MIN 分）で時間帯を見る
+  if ((idle >= LATEST_MIN)); then
+    read -r weekday hhmm <<<"$(date -r $((last + IDLE_MIN * 60)) '+%u %H%M')"
+  else
+    read -r weekday hhmm <<<"$(date -r "$NOW" '+%u %H%M')"
+  fi
+  if ! hours_cover "$HOURS" "$weekday" "$hhmm"; then
+    decided "$dir" "$session" "$last" skipped outside-hours "$idle" "$tokens"
+    return 0
+  fi
+  if ((idle >= LATEST_MIN)); then
+    if [[ "$state" == waiting-* ]]; then state="${state#waiting-}"; else state=late; fi
+    decided "$dir" "$session" "$last" skipped "$state" "$idle" "$tokens"
+    return 0
+  fi
+  if [[ "$status" == "done" ]] && ((NOW - at_epoch > DONE_KEEP_MIN * 60)); then
+    decided "$dir" "$session" "$last" skipped "done" "$idle" "$tokens"
+    return 0
+  fi
+  request="$(last_request_cache_of "$transcript")" || return 1
+  if [[ "$request" != "1h "* ]]; then
+    decided "$dir" "$session" "$last" skipped "ttl-${request%% *}" "$idle" "$tokens"
+    return 0
+  fi
+  if [[ "$request" == *" true" ]]; then
+    decided "$dir" "$session" "$last" skipped api-error "$idle" "$tokens"
+    return 0
+  fi
+  rc=0
+  got="$(hc get "$terminal" --json 2>/dev/null)" || rc=$?
+  if ((rc == 3)) || { ((rc == 0)) && ! jq -e --arg prompt "$dir/system-prompt.md" "$CLAUDE_WITH_JQ" <<<"$got" >/dev/null; }; then
+    decided "$dir" "$session" "$last" skipped not-running "$idle" "$tokens"
+    return 0
+  fi
+  if ((rc != 0)); then
+    waiting "$dir" "$session" "$last" hc
+    return 0
+  fi
+  state="$(jq -r '.status.state // "unknown"' <<<"$got")" || return 1
+  if [[ "$state" != idle && "$state" != "done" ]]; then
+    waiting "$dir" "$session" "$last" "$state"
+    return 0
+  fi
+  if ! screen="$(hc read "$terminal" --lines 0)" || ! input_box_of "$screen"; then
+    waiting "$dir" "$session" "$last" screen
+    return 0
+  fi
+  if input_box_stashed "$screen"; then
+    waiting "$dir" "$session" "$last" stashed
+    return 0
+  fi
+  if ! input_box_is_empty "$REPLY"; then
+    waiting "$dir" "$session" "$last" draft
+    return 0
+  fi
+  if ! hc send "$terminal" "$KEEPALIVE_TEXT" >/dev/null; then
+    waiting "$dir" "$session" "$last" send-failed
+    return 0
+  fi
+  decided "$dir" "$session" "$last" sent - "$idle" "$tokens"
+}
+
+failed=0
+for dir in "$@"; do
+  if ! keep_thread_warm "$dir"; then
+    echo "${dir##*/} の prompt cache を延ばすかを決められませんでした（次の周期で見直します）" >&2
+    due_at "$dir" "$NOW" || true
+    failed=1
+  fi
+done
+exit "$failed"
