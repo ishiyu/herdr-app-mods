@@ -6650,6 +6650,262 @@ test_keepalive_stops_by_setting() {
   [[ "$ERR" == *"coordinator-keepalive.txt）の書式が違う"* ]] || ng "書式の違いを出さない: $ERR"
 }
 
+# --- thread の prompt cache の延長（報告した thread の会話が止まって cache が切れる前に、見張りが短い入力を送る。bin/thread-keepalive）
+
+THREAD_KEEPALIVE_SENT='"send","t900","[project-threads keepalive] 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。user や coordinator の依頼ではありません。ツールを呼ばず、report も打たず、返事は「.」の 1 文字だけにしてターンを終えてください"]'
+# thread t001 の最後の報告を、<分> 分前の <status> にする
+thread_reported() { # <status> <分>
+  jq -n --arg status "$1" --argjson m "$2" '{status: $status, summary: "要約", at: (now - $m * 60 | floor | todate)}' \
+    > "$PROJECT/threads/t001/status.json"
+}
+# thread t001 が <分> 分前に、context <トークン数> で応答した形にする（要求の cache の寿命は 1h）
+thread_answered_ago() { # <分> <トークン数>
+  transcript_line_ago t001 "$1" '{"type":"api-request","timestamp":"{at}","cacheControl":[{"path":["messages",4,"content",0],"value":{"type":"ephemeral","ttl":"1h"}}]}'
+  answered_ago t001 "$1" "$2"
+}
+# 延ばす時間帯の中で、<報告の分> 分前に <status> を報告した t001 の claude（terminal t900）が、51 分前に応答して待っていて、
+# 入力欄が空の形にする
+thread_keepalive_due() { # <status> <報告の分>
+  keepalive_hours_are "$KEEPALIVE_ALWAYS"
+  start_thread >/dev/null
+  set_status t900 idle
+  thread_reported "$1" "$2"
+  thread_answered_ago 51 180000
+  claude_screen "" > "$STUB_STATE/read-screen"
+}
+# 延長の記録の各行の、相手・結果・理由・最後の応答からの分・context
+thread_keepalive_records() {
+  [[ ! -f "$PROJECT/keepalive.log" ]] || awk -F'\t' '{print $8, $3, $4, $5, $6}' "$PROJECT/keepalive.log"
+}
+thread_keepalive_state() {
+  awk '{print $3}' "$PROJECT/threads/t001/keepalive-state"
+}
+# 補助が書いた、t001 を次に見る時刻と今の差（秒）
+thread_keepalive_due_in() {
+  echo $(($(cat "$PROJECT/threads/t001/keepalive-due") - $(date +%s)))
+}
+
+# needs-you・blocked・waiting の thread には、報告からどれだけたっていても、最後の応答から 50 分たったら延ばす入力を 1 回送る。
+# 本文は hc に <hc from=…> で包ませない（hook が先頭の目印で見分ける）
+test_thread_keepalive_sends_to_thread_waiting_for_answer() {
+  open_project 2>/dev/null
+  thread_keepalive_due needs-you 300
+  : > "$STUB_LOG"
+  HC_TERMINAL_ID=t0w watch_once >/dev/null || ng "watch が失敗"
+  logged "$THREAD_KEEPALIVE_SENT"
+  logged '["send-from",""]'
+  not_logged '"keys"'
+  eq "t001 sent - 51 180000" "$(thread_keepalive_records)" "延長の記録"
+  # 次に見るのは 50 分後。それまでの周期は補助を起動せず、thread の terminal も見ない
+  local due
+  due="$(thread_keepalive_due_in)"
+  ((due > 2990 && due <= 3000)) || ng "次に見るまでの秒数: $due"
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"t900"'
+  # 補助が呼ばれ直しても、同じ機会には 2 度送らない
+  rm "$PROJECT/threads/t001/keepalive-due"
+  "$BIN/thread-keepalive" "$PROJECT" "$PROJECT/threads/t001" || ng "補助が失敗"
+  not_logged '"send"'
+  eq "t001 sent - 51 180000" "$(thread_keepalive_records)" "延長の記録"
+}
+
+test_thread_keepalive_sends_to_blocked_and_waiting_threads() {
+  open_project 2>/dev/null
+  thread_keepalive_due blocked 51
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  logged "$THREAD_KEEPALIVE_SENT"
+  # 次の機会（別の応答）。同じ秒の応答だと同じ機会になるので、時刻をずらす
+  thread_reported waiting 600
+  thread_answered_ago 50 190000
+  rm "$PROJECT/threads/t001/keepalive-due"
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  logged "$THREAD_KEEPALIVE_SENT"
+  eq "t001 sent - 51 180000
+t001 sent - 50 190000" "$(thread_keepalive_records)" "延長の記録"
+}
+
+# done の thread は、報告から 60 分の間の機会（報告の直後の 1 回）だけ延ばす。続きの来ない done の thread に払い続けない
+test_thread_keepalive_extends_done_thread_only_after_report() {
+  open_project 2>/dev/null
+  thread_keepalive_due done 52
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  logged "$THREAD_KEEPALIVE_SENT"
+  # 次の機会（延ばした入力への応答から 50 分）には、報告から 60 分を過ぎている
+  thread_reported done 103
+  thread_answered_ago 50 181000
+  rm "$PROJECT/threads/t001/keepalive-due"
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  eq "t001 sent - 51 180000
+t001 skipped done 50 181000" "$(thread_keepalive_records)" "延長の記録"
+}
+
+# 作業中（要求のたびに延びる。バックグラウンドのコマンドだけが動いている間も working と出る）・許可待ちの thread には送らない。
+# 待ちに戻れば送る
+test_thread_keepalive_waits_for_idle_thread() {
+  open_project 2>/dev/null
+  thread_keepalive_due needs-you 51
+  set_status t900 working
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  eq "waiting-working" "$(thread_keepalive_state)" "送れなかった理由"
+  # 次の周期で見直す
+  (($(thread_keepalive_due_in) <= 0)) || ng "次の周期で見直さない"
+  set_status t900 blocked
+  watch_once >/dev/null || ng "watch が失敗"
+  eq "waiting-blocked" "$(thread_keepalive_state)" "送れなかった理由"
+  not_logged '"send"'
+  eq "" "$(thread_keepalive_records)" "延長の記録"
+  set_status t900 done
+  watch_once >/dev/null || ng "watch が失敗"
+  logged "$THREAD_KEEPALIVE_SENT"
+}
+
+# 入力欄の書きかけと退避には触らない（Ctrl+S を押さない）。thread の claude は入力の候補を切って起動するので、中身は人の書きかけ。
+# 空になれば送る。55 分までに空にならなければ、その理由で記録に残す
+test_thread_keepalive_leaves_draft_alone() {
+  open_project 2>/dev/null
+  thread_keepalive_due needs-you 51
+  claude_screen "書きかけ" > "$STUB_STATE/read-screen"
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  watch_once >/dev/null || ng "watch が失敗"
+  eq "waiting-draft" "$(thread_keepalive_state)" "送れなかった理由"
+  claude_screen "" "                                  draft stashed" > "$STUB_STATE/read-screen"
+  watch_once >/dev/null || ng "watch が失敗"
+  eq "waiting-stashed" "$(thread_keepalive_state)" "送れなかった理由"
+  not_logged '"send"'
+  not_logged '"keys"'
+  claude_screen "" > "$STUB_STATE/read-screen"
+  watch_once >/dev/null || ng "watch が失敗"
+  logged "$THREAD_KEEPALIVE_SENT"
+  not_logged '"keys"'
+}
+
+# 55 分までに送れなかった機会は、最後に送れなかった理由で記録に残す
+test_thread_keepalive_records_why_it_could_not_send() {
+  open_project 2>/dev/null
+  keepalive_hours_are "$KEEPALIVE_ALWAYS"
+  start_thread >/dev/null
+  set_status t900 idle
+  thread_reported needs-you 60
+  thread_answered_ago 56 190000
+  claude_screen "書きかけ" > "$STUB_STATE/read-screen"
+  local session last
+  session="$(jq -r .sessionId "$PROJECT/threads/t001/thread.json")"
+  last="$(source "$BIN/_lib.sh" && last_api_call_epoch "$session")"
+  echo "$session $last waiting-draft" > "$PROJECT/threads/t001/keepalive-state"
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  eq "t001 skipped draft 56 190000" "$(thread_keepalive_records)" "延長の記録"
+}
+
+# 報告していない thread（作業中か、止まっていれば stalled の知らせが拾う）と、引き継いだ thread には送らない。
+# 引き継いだ thread は報告がもう変わらないので、補助を当分起動しない
+test_thread_keepalive_skips_unreported_and_superseded_threads() {
+  open_project 2>/dev/null
+  keepalive_hours_are "$KEEPALIVE_ALWAYS"
+  start_thread >/dev/null
+  set_status t900 idle
+  thread_answered_ago 51 180000
+  claude_screen "" > "$STUB_STATE/read-screen"
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  [[ ! -e "$PROJECT/threads/t001/keepalive-due" ]] || ng "報告していない thread を見た"
+  thread_reported superseded 51
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  (($(thread_keepalive_due_in) > 29 * 86400)) || ng "引き継いだ thread を当分見ないことにしていない"
+  eq "" "$(thread_keepalive_records)" "延長の記録"
+}
+
+# 最後の応答から 50 分たつまでは送らず、50 分たつ時刻に見直す。55 分を過ぎて初めて見た機会は送らずに記録に残す
+test_thread_keepalive_sends_only_between_50_and_55_minutes() {
+  open_project 2>/dev/null
+  keepalive_hours_are "$KEEPALIVE_ALWAYS"
+  start_thread >/dev/null
+  set_status t900 idle
+  thread_reported needs-you 60
+  claude_screen "" > "$STUB_STATE/read-screen"
+  thread_answered_ago 56 190000
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  eq "t001 skipped late 56 190000" "$(thread_keepalive_records)" "延長の記録"
+  thread_answered_ago 49 180000
+  rm "$PROJECT/threads/t001/keepalive-due"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  local due
+  due="$(thread_keepalive_due_in)"
+  ((due > 0 && due <= 60)) || ng "50 分たつ時刻に見直さない: $due"
+  eq "t001 skipped late 56 190000" "$(thread_keepalive_records)" "延長の記録"
+}
+
+# 時間帯の外では延ばさずに記録に残し、off では延ばさず記録もしない（coordinator と同じ設定）
+test_thread_keepalive_follows_hours_setting() {
+  open_project 2>/dev/null
+  thread_keepalive_due needs-you 51
+  keepalive_hours_are "$KEEPALIVE_NEVER"
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  eq "t001 skipped outside-hours 51 180000" "$(thread_keepalive_records)" "延長の記録"
+  rm "$PROJECT/keepalive.log" "$PROJECT/threads/t001/keepalive-due" "$PROJECT/threads/t001/keepalive-state"
+  keepalive_hours_are off
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  [[ ! -e "$PROJECT/keepalive.log" ]] || ng "止めたのに記録した"
+}
+
+# thread の claude が動いていない（terminal が無い・前面が claude でない）なら送らない。cache の寿命が 1h でない・最後の応答が
+# API のエラーのときも送らない
+test_thread_keepalive_skips_stopped_claude_and_short_ttl() {
+  open_project 2>/dev/null
+  thread_keepalive_due needs-you 51
+  rm "$STUB_STATE/get-t900.json"
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  eq "t001 skipped not-running 51 180000" "$(thread_keepalive_records)" "延長の記録"
+  transcript_line_ago t001 50 '{"type":"api-request","timestamp":"{at}","cacheControl":[{"path":["messages",4,"content",0],"value":{"type":"ephemeral","ttl":"5m"}}]}'
+  answered_ago t001 50 190000
+  rm "$PROJECT/threads/t001/keepalive-due"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  eq "t001 skipped ttl-5m 50 190000" "$(thread_keepalive_records | tail -n 1)" "延長の記録"
+}
+
+# 延ばす入力では、報告のラベルを消さず（UserPromptSubmit の hook）、done の付け直しの判定で人の入力に数えない（Stop の hook）。
+# 数えると、続きの作業でラベルが消えたままの done の thread が、延ばす入力に「.」だけを返したターンで done に戻る
+test_thread_keepalive_prompt_keeps_report_label() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  local command transcript="$T/transcript.jsonl" text
+  text="[project-threads keepalive] 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。"
+  command="$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.UserPromptSubmit[0].hooks[0].command' "$STUB_STATE/get-t900.json")"
+  : > "$STUB_LOG"
+  jq -nc --arg p "$text" '{hook_event_name: "UserPromptSubmit", prompt: $p}' | HC_TERMINAL_ID=t900 bash -c "$command" || ng "hook が失敗"
+  not_logged '"label"'
+  report_as t900 done "終わった" >/dev/null
+  hc label t900 report= report.at= >/dev/null
+  transcript_lines "human:brief" tool "human:README も直して" tool text "human:$text" text > "$transcript"
+  run_stop_hook "$transcript" || ng "延ばす入力のターンで hook が失敗"
+  eq "" "$(report_label_at)" "延ばす入力に返事だけしたターン"
+}
+
+test_thread_prompt_tells_how_to_answer_keepalive() {
+  grep -qF '`[project-threads keepalive]` で始まる入力は、見張りが prompt cache を延ばすために送ったもので、依頼ではない。ツールを呼ばず、報告もせず、「.」だけを返してターンを終える' \
+    "$BIN/../prompts/thread.md" || ng "thread の prompt に延ばす入力への答え方が無い"
+}
+
 # --- umbrella
 
 # open を通さずに project のフォルダを作る（open は coordinator の起動まで動くので重い）

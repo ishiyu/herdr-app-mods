@@ -29,6 +29,7 @@
   {bin}/report waiting "<要約>" --within <分> --detail-file report.md
   ```
 - coordinator からの追加の依頼や回答は `<hc from="...">本文</hc>` の形で届く。対応してからもう一度報告する
+- `[project-threads keepalive]` で始まる入力は、見張りが prompt cache を延ばすために送ったもので、依頼ではない。ツールを呼ばず、報告もせず、「.」だけを返してターンを終える
 - 自分で別の thread や agent を起動しない（`hc run` を使わない）。作業を分けたいときは `needs-you` で coordinator に頼む
 - 後の thread にも効く決定・前提・落とし穴は、`{project}/memory/<名前>.md` に 1 件 1 ファイルで書き、`{project}/memory/MEMORY.md` に `- [題名](<名前>.md) — 1 行の要約` を足す
   - 書く前に索引を読む。同じ話題の memory があれば新しく作らずにそのファイルを直す。話題の違う memory と名前が重なったら、別の名前にする（上書きしない）

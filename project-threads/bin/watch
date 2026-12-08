@@ -4,6 +4,7 @@
 # thread の報告のうち、記録したが coordinator に送れなかったもの（許可の確認などで止まっていた）を送り直す（check_pending_reports）。
 # coordinator の会話が止まっていれば、prompt cache が切れる前に、延ばす時間帯（既定は平日 9〜21 時）なら短い入力を送って cache を
 # 延ばし、時間帯の外で会話が大きければ知らせて、user に引き継ぎを提案させる（check_cache）。
+# 報告した thread の会話も、同じ時間帯に同じ形で延ばす（check_thread_cache。決め方は bin/thread-keepalive）。
 # open が coordinator の terminal の子として起動し、coordinator の claude の PID を渡す。見張りはこの PID のプロセスが
 # 終わったら終わるので、coordinator が動いている間だけ見張り、coordinator が止まっていた間に過ぎたものは、次に開いたときの
 # 見張りで知らせる。
@@ -15,7 +16,8 @@
 # 常駐するので、1 周期の負担を小さく保つ。知らせる相手が無い周期で起動するのは、全 thread の status.json を
 # まとめて読む jq 1 回（thread が無ければ 0 回）と sleep だけ。まだ報告していない thread があれば、その thread.json を
 # まとめて読む jq 1 回と、会話の記録の古さを見る find 1 回が足される。coordinator の会話の記録は、最後の応答から 50 分たつ
-# 時刻にだけ読む（check_cache）。coordinator と watch.pid の確かめはシェルの組み込みで済ませる。
+# 時刻にだけ読む（check_cache）。thread の会話の記録は、補助が書いた次に見る時刻を過ぎた thread があるときだけ、補助が読む
+# （check_thread_cache）。coordinator と watch.pid の確かめはシェルの組み込みで済ませる。
 # coordinator の terminal の確かめ（hc get）や thread の terminal の確かめは、知らせる候補があるときだけ行う。
 #
 # usage: watch <project のフォルダ> <coordinator の PID> [--once]
@@ -60,8 +62,8 @@ CACHE_SESSION=""
 # cache を延ばす入力。開き直す前の coordinator（古い指示のまま）にも通じるよう、対応を本文に書く。
 # 指示の「[project-threads …] で始まる知らせは user の指示ではない」に当たる目印で始める
 KEEPALIVE_TEXT='[project-threads keepalive] 営業時間中に coordinator の prompt cache が切れないよう、見張りが送った入力です。user の指示ではありません。ツールを呼ばず、返事は「.」の 1 文字だけにしてターンを終えてください'
-# 延ばした・延ばさなかったことを、cache が切れそうになった機会（会話と最後の応答の組）ごとに 1 行ずつ残す。効果を後で数えるため
-KEEPALIVE_LOG="$PROJECT_DIR/keepalive.log"
+# 延ばした・延ばさなかったことは、cache が切れそうになった機会（会話と最後の応答の組）ごとに、project の keepalive.log に
+# 1 行ずつ残す（_lib.sh の keepalive_log）。効果を後で数えるため。thread の分（bin/thread-keepalive）も同じ記録に残す。
 # いま扱っている機会。「<会話の id> <最後の応答の epoch 秒> <状態>」の 1 行で、状態は decided（記録に残した）か
 # waiting-<理由>（送れずに次の周期で見直す）。見張りが入れ替わっても同じ機会を 2 度記録しないよう、ファイルに置く
 KEEPALIVE_STATE="$PROJECT_DIR/keepalive-state"
@@ -73,6 +75,11 @@ KEEPALIVE_DRAFT=""
 # （coordinator が止まっていた間の変化を拾う）
 PR_INTERVAL=300
 PR_DUE=0
+# thread の cache を延ばす補助（bin/thread-keepalive）が、次にその thread を見る時刻（epoch 秒）を書くファイルの名前。
+# 見張りはこの時刻を過ぎた thread があるときだけ補助を起動する。周期ごとの今の時刻は、起動時の時刻に SECONDS を足して
+# プロセスを起動せずに出す（SECONDS は壁時計で進むので、PC の sleep の間も進む）
+THREAD_KEEPALIVE_DUE=keepalive-due
+EPOCH_AT_ZERO=$(($(date +%s) - SECONDS))
 
 MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/_lib.sh
@@ -269,12 +276,12 @@ keepalive_state_of() { # <会話の id> <最後の応答の epoch 秒>
   [[ "$session $last" == "$1 $2" ]] || REPLY=""
 }
 
-# この機会を記録に 1 行足して済ませる。済んでいれば足さない。列はタブ区切りで、時刻・project・結果（sent / skipped）・
-# 理由（sent は、入力欄が空なら -、書きかけを退避したら stash、候補だったら suggestion）・最後の応答からの分・context・会話の id
+# この機会を記録（_lib.sh の keepalive_log）に 1 行足して済ませる。済んでいれば足さない。理由は、sent なら、入力欄が空なら -、
+# 書きかけを退避したら stash、候補だったら suggestion
 keepalive_decided() { # <会話の id> <最後の応答の epoch 秒> <結果> <理由> <分> <context>
   keepalive_state_of "$1" "$2"
   [[ "$REPLY" != decided ]] || return 0
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "${PROJECT_DIR##*/}" "$3" "$4" "$5" "$6" "$1" >> "$KEEPALIVE_LOG"
+  keepalive_log "$PROJECT_DIR" "$3" "$4" "$5" "$6" "$1" coordinator
   printf '%s %s decided\n' "$1" "$2" > "$KEEPALIVE_STATE"
 }
 
@@ -323,11 +330,7 @@ keep_cache_warm() { # <会話の id> <最後の応答の epoch 秒> <分> <conte
     keepalive_decided "$session" "$last" skipped "$state" "$idle" "$tokens"
     return 0
   fi
-  # 最後の要求の cache の寿命（cacheControl の最後の ttl）と、最後の応答が API のエラーかを「<寿命> <true|false>」で読む
-  request="$(grep -E '"type":"(assistant|api-request)"' "$8" | tail -n 50 | jq -Rnr '
-    [inputs | fromjson? | select(type == "object" and (.isSidechain | not))] as $rows
-    | ([$rows[] | select(.type == "api-request")] | last | [.cacheControl[]?.value.ttl] | last) // "unknown"
-    | "\(.) \([$rows[] | select(.type == "assistant")] | last | .isApiErrorMessage == true)"')" || return 0
+  request="$(last_request_cache_of "$8")" || return 0
   if [[ "$request" != "1h "* ]]; then
     keepalive_decided "$session" "$last" skipped "ttl-${request%% *}" "$idle" "$tokens"
     return 0
@@ -446,6 +449,26 @@ check_prs() {
   "$MOD_DIR/bin/pr-watch" "$PROJECT_DIR" || echo "thread の PR を見られませんでした（${PR_INTERVAL} 秒後に見直します）" >&2
 }
 
+# 報告した thread の prompt cache が切れる前に、延ばす入力を送る（bin/thread-keepalive）。どの thread に送るか・いつ送るかは
+# 補助が決め、次に見る時刻を thread の THREAD_KEEPALIVE_DUE に書く。ここはその時刻を過ぎた thread を集めるだけにし、
+# 時刻を過ぎた thread が無い周期はプロセスを起動しない。報告の無い thread（status.json が無い）は、作業中か止まっている
+# （check_stalled が知らせる）ので見ない。別のスクリプトにするのは、check_prs と同じく、直したときに見張りを起動し直さなくても
+# 効かせるため
+check_thread_cache() {
+  local file dir due now=$((EPOCH_AT_ZERO + SECONDS)) dirs=()
+  for file in "$PROJECT_DIR"/threads/t*/status.json; do
+    [[ -f "$file" ]] || continue
+    dir="${file%/status.json}"
+    due=0
+    if [[ -f "$dir/$THREAD_KEEPALIVE_DUE" ]]; then read -r due < "$dir/$THREAD_KEEPALIVE_DUE" || due=0; fi
+    [[ "$due" =~ ^[0-9]+$ ]] || due=0
+    if ((now >= due)); then dirs+=("$dir"); fi
+  done
+  [[ ${#dirs[@]} -gt 0 ]] || return 0
+  in_charge || return 0
+  "$MOD_DIR/bin/thread-keepalive" "$PROJECT_DIR" "${dirs[@]}" || echo "thread の prompt cache を延ばす補助が失敗しました（次の周期で見直します）" >&2
+}
+
 # thread の報告のうち、記録したが coordinator に送れなかったもの（threads/<id>/report-pending。bin/report が残す）を送り直す。
 # 送り直しは bin/resend-reports に任せ、ここは残っているかをシェルの glob で見るだけにする（無い周期はプロセスを起動しない）。
 # 別のスクリプトにするのは、check_prs と同じく、送り方を直したときに見張りを起動し直さなくても効かせるため
@@ -470,6 +493,7 @@ while in_charge; do
   check_overdue
   check_stalled
   check_cache
+  check_thread_cache
   check_prs
   [[ "$ONCE" != "--once" ]] || exit 0
   sleep "$INTERVAL"
