@@ -6,9 +6,11 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { readTextFile, watchFolder, exec } from "herdr";
 import { countsOf, bandsOf, graphOf, waitingOn, labelOf, bodyFileOf, CARD_W, CARD_H } from "./umbrella-model.js";
 
-// 詳細の欄を右に並べる幅。これより狭い pane では、詳細を図と入れ替えて出す
-const SIDE_DETAIL_MIN = 900;
-const DETAIL_W = 400;
+// 詳細の欄の幅。境目のドラッグで変え、localStorage に覚える。既定は、本文の表やコードブロックが折り返さずに読める程度にする
+const DETAIL_W = 560, DETAIL_MIN = 320, DETAIL_MAX = 1400;
+// 詳細の欄を並べても、図と一覧に残す幅。pane がこれと詳細の幅の和より狭ければ、詳細を図と入れ替えて出す
+const MAIN_MIN = 360;
+const WIDTH_KEY = "umbrella.detailWidth";
 
 export class UmbrellaOverview {
   constructor(project) {
@@ -22,6 +24,20 @@ export class UmbrellaOverview {
     // 詳細の本文。{ key, text, error }
     this.body = null;
     this.width = null;
+    this.detailWidth = Number(localStorage.getItem(WIDTH_KEY)) || DETAIL_W;
+    // 境目をドラッグしている間の { x: 押した位置, width: 押したときの幅 }
+    this.drag = null;
+  }
+
+  // pane の幅が分かっていれば、図と一覧に MAIN_MIN を残す
+  clampDetail(w) {
+    const max = this.width === null ? DETAIL_MAX : Math.min(DETAIL_MAX, this.width - MAIN_MIN);
+    return Math.round(Math.max(DETAIL_MIN, Math.min(max, w)));
+  }
+
+  endDrag() {
+    this.drag = null;
+    localStorage.setItem(WIDTH_KEY, String(this.detailWidth));
   }
 
   start(cx) {
@@ -142,7 +158,24 @@ export class UmbrellaOverview {
         .when(it.active?.length > 0, (e) => e.child(div().min_w(0).truncate().text_color(t.dim).child(it.active.join(" · ")))))
       .child(div().truncate().text_size(12.5).child(it.title))
       .when(height === null && it.state === "OPEN" && waits.length > 0, (e) => e.child(this.depLine("待ち", waits, t, `${idPrefix}-w-${it.key}`)))
-      .when(height === null && it.state === "OPEN" && it.stackedOn?.length > 0, (e) => e.child(this.depLine("積む", it.stackedOn, t, `${idPrefix}-s-${it.key}`)));
+      .when(height === null && it.state === "OPEN" && it.stackedOn?.length > 0, (e) => e.child(this.depLine("積む", it.stackedOn, t, `${idPrefix}-s-${it.key}`)))
+      // 依存の図のカードは帯に入っていないので、どの機能の issue かを親の番号と題名で出す
+      .when(height !== null, (e) => e.child(this.parentLine(it, t, `${idPrefix}-p-${it.key}`)));
+  }
+
+  // 親が umbrella なら「umbrella 直下」、木の外（依存の先として取っただけ）なら「木の外」。
+  // 親の題名は devflow の段の接頭辞（Feature: など）を落として短くする。別の repo の親は labelOf が repo 名を付ける
+  parentLine(it, t, id) {
+    const s = this.status;
+    const muted = (text) => div().truncate().text_size(11).text_color(t.dim).child(text);
+    if (!it.inTree) return muted("umbrella の木の外");
+    if (it.parent === s.root) return muted("umbrella 直下");
+    const parent = s.issues[it.parent];
+    return h_flex().id(id).min_w(0).gap(4).items_center().text_size(11).text_color(t.muted).cursor_pointer()
+      .hover((x) => x.text_color(t.foreground))
+      .on_click((_e, cx) => { cx.stop_propagation(); this.select(it.parent, cx); })
+      .child(div().flex_none().child(`⤷ ${labelOf(s, it.parent)}`))
+      .child(div().min_w(0).truncate().child((parent?.title ?? "").replace(/^(Epic|Feature|Slice|Design|Research|Spike|Task|Dig):\s*/, "")));
   }
 
   bar(c, t) {
@@ -229,7 +262,7 @@ export class UmbrellaOverview {
     const body = this.body?.key === it.key ? this.body : null;
     const row = (label, child) => h_flex().gap(8).items_start().text_size(12)
       .child(div().flex_none().w(64).text_color(t.dim).child(label)).child(div().flex_1().min_w(0).child(child));
-    return v_flex().id("umbrella-detail").when(!narrow, (e) => e.w(DETAIL_W).flex_none().border_l(1).border_color(t.border))
+    return v_flex().id("umbrella-detail").when(!narrow, (e) => e.w(this.clampDetail(this.detailWidth)).flex_none())
       .when(narrow, (e) => e.flex_1()).min_h(0).px(12).py(8).gap(8).overflow_y_scrollbar()
       .child(h_flex().gap(8).items_center().text_size(12)
         .child(div().id("detail-close").flex_none().px(6).rounded(4).cursor_pointer().text_color(t.muted).hover((x) => x.bg(t.hover))
@@ -277,7 +310,16 @@ export class UmbrellaOverview {
         .when(this.watchError !== null, (e) => e.child(div().text_size(12).text_color(t.dim).child(`（${this.dir} を監視できないので、30 秒ごとに読み直します）`)));
     }
     const s = this.status, root = s.issues[s.root], c = countsOf(s);
-    const narrow = (this.width ?? SIDE_DETAIL_MIN) < SIDE_DETAIL_MIN;
+    const narrow = this.width !== null && this.width < DETAIL_MIN + MAIN_MIN;
+    // 詳細の欄の左の境目。押してから離すまで、pane のどこにポインタがあっても幅を追わせる（on_window_mouse_move）。
+    // 離したことは、境目の外で離しても届く move の pressed_button の無さで見る
+    const handle = div().id("detail-resize").flex_none().w(6).h_full().cursor_col_resize()
+      .bg(this.drag !== null ? t.accent : t.border).hover((x) => x.bg(t.accent))
+      .on_mouse_down("left", (e, cx) => {
+        cx.stop_propagation();
+        this.drag = { x: e.position.x, width: this.clampDetail(this.detailWidth) };
+        cx.notify();
+      });
     const tabButton = (view, label) => div().id(`view-${view}`).px(8).h(22).flex().items_center().rounded(5).cursor_pointer()
       .when(this.view === view, (e) => e.bg(t.raised).text_color(t.foreground)).when(this.view !== view, (e) => e.text_color(t.muted))
       .hover((x) => x.text_color(t.foreground)).on_click((_e, cx) => { this.view = view; cx.notify(); }).child(label);
@@ -297,8 +339,17 @@ export class UmbrellaOverview {
       .child(this.selected !== null && narrow
         ? this.detailView(t, true)
         : h_flex().flex_1().min_h(0).items_stretch()
+          .when(this.drag !== null, (e) => e
+            .on_window_mouse_move((ev, cx) => {
+              if (this.drag === null) return;
+              if (ev.pressed_button !== "left") { this.endDrag(); cx.notify(); return; }
+              // 境目を左へ引くと詳細が広がる
+              this.detailWidth = this.clampDetail(this.drag.width - (ev.position.x - this.drag.x));
+              cx.notify();
+            })
+            .on_mouse_up("left", (_e, cx) => { this.endDrag(); cx.notify(); }))
           .child(v_flex().flex_1().min_w(0).min_h(0).child(main))
-          .when(this.selected !== null, (e) => e.child(this.detailView(t, false))));
+          .when(this.selected !== null, (e) => e.child(handle).child(this.detailView(t, false))));
   }
 }
 
