@@ -181,14 +181,14 @@ test_open_creates_project_and_starts_coordinator() {
   eq "null" "$(jq -r '.[index("--settings") + 1] | fromjson | .promptSuggestionEnabled' "$args")" "coordinator では次の入力の候補を切らない"
   eq "true" "$(jq -r '.[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$args")" "coordinator で claude.ai の connector を切る"
   eq '{"OTEL_RESOURCE_ATTRIBUTES":"hc.project=demo,hc.role=coordinator"}' "$(jq -c '.[index("--settings") + 1] | fromjson | .env' "$args")" "coordinator のテレメトリの属性"
-  eq "[\"Bash($BIN/start *)\",\"Bash($BIN/message *)\",\"Bash($BIN/relay *)\",\"Bash($BIN/relay-received *)\",\"Bash($BIN/projects *)\",\"Bash($BIN/describe *)\",\"Bash($BIN/cleanup *)\",\"Bash($BIN/handoff *)\",\"Bash($BIN/umbrella *)\",\"Bash($BIN/next-actions *)\",\"Bash($BIN/close-question *)\",\"Bash($BIN/ask *)\",\"Bash($BIN/connectors *)\",\"Bash($BIN/thread-count *)\",\"Bash($BIN/memory *)\"]" "$(jq -r '.[index("--settings") + 1] | fromjson | .permissions.allow | tojson' "$args")" "許可リスト"
+  eq "[\"Bash($BIN/start *)\",\"Bash($BIN/message *)\",\"Bash($BIN/relay *)\",\"Bash($BIN/relay-received *)\",\"Bash($BIN/projects *)\",\"Bash($BIN/describe *)\",\"Bash($BIN/cleanup *)\",\"Bash($BIN/handoff *)\",\"Bash($BIN/umbrella *)\",\"Bash($BIN/next-actions *)\",\"Bash($BIN/close-question *)\",\"Bash($BIN/ask *)\",\"Bash($BIN/connectors *)\",\"Bash($BIN/thread-count *)\",\"Bash($BIN/memory *)\",\"Bash($BIN/overview *)\"]" "$(jq -r '.[index("--settings") + 1] | fromjson | .permissions.allow | tojson' "$args")" "許可リスト"
   eq "null" "$(jq -r 'index("--continue")' "$args")" "初回は --continue を付けない"
   eq "$PROJECT/coordinator-plugin
 $(cd "$BIN/.." && pwd)/defer-artifact" "$(plugin_dirs "$(cat "$args")")" "/pj-threads:clear などの plugin と Artifact を遅延ロードにする plugin"
   # command の本文のパスは許可（Bash(<bin>/handoff *) など）に前方一致する絶対パスでないと、実行のたびに確認が出る
   local plugin="$PROJECT/coordinator-plugin"
   eq "pj-threads" "$(jq -r .name "$plugin/.claude-plugin/plugin.json")" "展開した plugin の名前（command の名前空間）"
-  eq "clear.md dashboard-thread-count.md exit.md merged.md relay.md umbrella.md" "$(ls "$plugin/commands" | tr '\n' ' ' | xargs)" "展開した command"
+  eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md umbrella.md" "$(ls "$plugin/commands" | tr '\n' ' ' | xargs)" "展開した command"
   grep -qF "$BIN/thread-count $PROJECT [日数]" "$plugin/commands/dashboard-thread-count.md" ||
     ng "dashboard-thread-count の command の {bin} と {project} が置き換わっていない"
   grep -qF '$ARGUMENTS' "$plugin/commands/dashboard-thread-count.md" || ng "dashboard-thread-count の command の引数が展開で消えた"
@@ -6062,7 +6062,7 @@ test_memory_long_lists_over_limit_summaries() {
 test_plugin_commands_are_named_pj_threads() {
   local plugin="$BIN/../plugin"
   eq "pj-threads" "$(jq -r .name "$plugin/.claude-plugin/plugin.json")" "plugin の名前"
-  eq "clear.md dashboard-thread-count.md exit.md merged.md relay.md umbrella.md" "$(ls "$BIN/../prompts/commands" | tr '\n' ' ' | xargs)" "command の雛形"
+  eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md umbrella.md" "$(ls "$BIN/../prompts/commands" | tr '\n' ' ' | xargs)" "command の雛形"
   ! grep -rqE 'pj-(handoff|umb)' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../../README.md" || ng "古い command の名前が残っている"
   # 引き継ぎの command は clear と exit に分けた。前の名前は別名としても残さない
   ! grep -rqF 'pj-threads:handoff' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../templates" "$BIN/../../README.md" || ng "/pj-threads:handoff が残っている"
@@ -6915,6 +6915,46 @@ make_project() { # [project.json に足す jq の式]
   echo "ishiyu/demo" > "$STUB_STATE/gh-repo"
 }
 
+# overview: 子の無い umbrella を 1 回の GraphQL で取る応答。make_project の project の名前は demo
+overview_project() {
+  make_project
+  jq '.umbrella = "ishiyu/demo#5"' "$PROJECT/project.json" > "$T/p.json" && mv "$T/p.json" "$PROJECT/project.json"
+  echo "ishiyu/demo" > "$STUB_STATE/gh-repo"
+  jq -nc '{data: {a0: {issue: {number: 5, title: "通知を届ける", state: "OPEN", stateReason: null, url: "u5", body: "本文",
+    repository: {nameWithOwner: "ishiyu/demo"}, assignees: {nodes: []}, labels: {nodes: []}, blockedBy: {nodes: []},
+    closedByPullRequestsReferences: {nodes: []}, subIssues: {totalCount: 0, nodes: []}}}}}' > "$STUB_STATE/gh-umbrella-tree.json"
+}
+
+test_overview_fetches_and_opens_tab() {
+  overview_project
+  local out
+  # 取得は node が gh を起こすので、偽物の記録の fd 9 が届かない（cloud-watch.mjs のテストと同じ）
+  out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
+  eq "ishiyu/demo#5" "$(jq -r .umbrella "$PROJECT/umbrella/status.json")" "status.json の umbrella"
+  eq "本文" "$(cat "$PROJECT/umbrella/bodies/ishiyu__demo__5.md")" "本文の写し"
+  logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"project-threads\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
+  not_logged '"tab.select"'
+  [[ "$out" == *"完了 0・着手中 0・未着手 0"* && "$out" == *"タブ「進み具合 · demo」に開きました"* ]] || ng "出力: $out"
+}
+
+test_overview_selects_open_tab() {
+  overview_project
+  # 同じ名前でも terminal のあるタブ（user が手で付けた名前）は選ばない
+  echo '{"spaces":[{"tabs":[{"id":"tbT","name":"進み具合 · demo","terminals":[{"terminal":"t1"}]},{"id":"tbM","name":"進み具合 · demo","terminals":[]}]}]}' > "$STUB_STATE/ls.json"
+  STUB_LOG_FD9='' "$BIN/overview" "$PROJECT" >/dev/null || ng "overview が失敗した"
+  logged '["herdr-app","do","tab.select","--id","tbM"]'
+  not_logged '"tab.new"'
+}
+
+test_overview_stops_without_umbrella() {
+  make_project
+  local out
+  if out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT" 2>&1)"; then ng "umbrella が無いのに成功した"; fi
+  [[ "$out" == *"umbrella が登録されていません"* ]] || ng "理由: $out"
+  not_logged '"herdr-app","do","tab'
+  [[ ! -e "$PROJECT/umbrella" ]] || ng "取得していないのに umbrella/ を作った"
+}
+
 test_umbrella_registers_issue_of_project_repo() {
   make_project
   echo "通知を届ける" > "$STUB_STATE/gh-issue-title"
@@ -7228,6 +7268,6 @@ for name in $(declare -F | awk '{print $3}' | grep '^test_' | grep -- "${1:-}");
 done
 echo "bin: $COUNT 件中 $FAILED 件失敗"
 
-node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" "$HERE/question-view.test.mjs" "$HERE/cloud-watch.test.mjs" || FAILED=$((FAILED + 1))
+node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" "$HERE/question-view.test.mjs" "$HERE/cloud-watch.test.mjs" "$HERE/umbrella.test.mjs" || FAILED=$((FAILED + 1))
 
 [[ "$FAILED" -eq 0 ]]

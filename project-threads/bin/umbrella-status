@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# project の umbrella（project の作業をまとめる親 issue）の配下を GitHub から取り、<project>/umbrella/status.json に書く。
+# coordinator が /pj-threads:overview で呼ぶ（bin/overview の中）。GitHub は読むだけ。本体は umbrella-status.mjs
+#
+# usage: umbrella-status <project のフォルダ>
+set -euo pipefail
+
+if [[ $# -ne 1 || ! -f "$1/project.json" ]]; then
+  echo "usage: $0 <project のフォルダ>" >&2
+  exit 1
+fi
+exec node "$(dirname "${BASH_SOURCE[0]}")/umbrella-status.mjs" "$1"

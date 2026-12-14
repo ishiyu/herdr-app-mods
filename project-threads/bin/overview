@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# project の umbrella の配下の進み具合を GitHub から取り直し（bin/umbrella-status）、一覧の mod を props { view: "umbrella" } で
+# 新しいタブに開く。開いていればそのタブを選ぶ。coordinator が /pj-threads:overview で呼ぶ。GitHub は読むだけ。
+# pane は <project>/umbrella/ を監視して描き直すので、開いたままなら取り直すだけで新しい結果が出る。
+#
+# usage: overview <project のフォルダ>
+set -euo pipefail
+
+if [[ $# -ne 1 || ! -f "$1/project.json" ]]; then
+  echo "usage: $0 <project のフォルダ>" >&2
+  exit 1
+fi
+PROJECT_DIR="$(cd "$1" && pwd)"
+HERE="$(dirname "${BASH_SOURCE[0]}")"
+
+"$HERE/umbrella-status" "$PROJECT_DIR"
+
+# タブは名前で見つける（herdr-app ls はタブの props を出さない）。mod だけのタブは terminal を持たないので、
+# 同じ名前の terminal のタブ（user が手で付けた名前）と取り違えない
+TAB_NAME="進み具合 · $(jq -r '.name' "$PROJECT_DIR/project.json")"
+TAB_ID="$(herdr-app ls | jq -r --arg name "$TAB_NAME" \
+  'first(.spaces[].tabs[] | select(.name == $name and (.terminals | length) == 0) | .id) // empty')"
+if [[ -n "$TAB_ID" ]]; then
+  herdr-app do tab.select --id "$TAB_ID" >/dev/null
+  echo "開いていたタブ「${TAB_NAME}」を選びました"
+else
+  herdr-app do tab.new --name "$TAB_NAME" --mod project-threads \
+    --props "$(jq -nc --arg project "$PROJECT_DIR" '{project: $project, view: "umbrella"}')" >/dev/null
+  echo "タブ「${TAB_NAME}」に開きました"
+fi

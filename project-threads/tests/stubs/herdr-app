@@ -11,7 +11,7 @@ herdr-app() (
   case "$1 ${2:-}" in
     "ls ") stub_cat "$STUB_STATE/ls.json" ;;
     "do pane.split") echo '{"pane":"pLIST"}' ;;
-    "do pane.focus") echo '{"ok":true}' ;;
+    "do pane.focus" | "do tab.select" | "do tab.new") echo '{"ok":true}' ;;
     "do pane.close")
       if [[ ! -f "$STUB_STATE/close-ok" ]]; then
         echo '{"error":"no such pane"}'

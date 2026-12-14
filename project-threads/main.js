@@ -1,6 +1,7 @@
 // project の thread の一覧。bin/open が coordinator の右の pane に props { project: <project のフォルダ> } で開く。
 // thread の記録（threads/<id>/thread.json・status.json・question.md）と hc の terminal の状態を合わせて、選んだタブの thread を見出しごとに並べる。
 // 行を押すと、thread の質問か最後の報告をこの pane の中で開く（あなた待ち・行き詰まり・terminal の無い行）か、thread の画面を重ねて開く（ほかの行）。
+// props に view: "umbrella" があれば、一覧ではなく umbrella の配下の進み具合（umbrella-view.js）を描く。bin/overview が新しいタブに開く。
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
@@ -9,6 +10,7 @@ import * as fs from "fs/promises";
 import { GROUPS, TABS, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
 import { choicesOf, withChoice, answerLine, answerStateFor, submitNewlineAt, isSendingFor, answerDraftFor } from "./answer.js";
 import { sectionsOf, inlineCodeRanges, recommendedOf, choiceHeadingRanges } from "./question-view.js";
+import { UmbrellaOverview } from "./umbrella-view.js";
 
 // 回答欄の答えを送る bin/answer の待ちの上限。hc send は coordinator の入力欄に人の書きかけがあると最大 60 秒待つので、余裕を足す
 const ANSWER_TIMEOUT_MS = 150000;
@@ -31,6 +33,12 @@ const COLOR = {
 export default class ProjectThreads extends View {
   init(_props, cx) {
     this.project = props()?.project ?? null;
+    // 進み具合の pane は一覧の監視やタイマーを使わない（terminal の変化で threads/ を読み直す必要が無い）
+    if (props()?.view === "umbrella" && this.project) {
+      this.overview = new UmbrellaOverview(this.project);
+      this.overview.start(cx);
+      return;
+    }
     this.threads = [];
     this.error = null;
     this.signature = null;
@@ -260,6 +268,7 @@ export default class ProjectThreads extends View {
     const t = theme();
     const frame = () => v_flex().size_full().min_h(0).bg(t.surface).text_size(13).text_color(t.foreground);
     if (!this.project) return frame().p(12).text_color(t.muted).child("props に project（project のフォルダ）がありません");
+    if (this.overview) return this.overview.render(cx, t);
 
     // thread の起動・報告・追加の依頼はどれも terminal の増減かラベルの変化を伴うので、それをきっかけに読み直す
     const all = terminals();
