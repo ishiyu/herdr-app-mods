@@ -157,7 +157,7 @@ coordinator の prompt は会話の初回から毎回の入力に載る。まれ
 - `/pj-threads:overview` は、project の umbrella の配下の進み具合を図で見せる。coordinator が `bin/overview <project のフォルダ>` を打ち、`bin/umbrella-status`（本体は `bin/umbrella-status.mjs`、node）が GitHub の GraphQL で umbrella の木を段ごとに取り（深さ 3 まで。別の repo の子も含む）、`<project>/umbrella/status.json` と本文の写し（`umbrella/bodies/`）を書く。続けて一覧の mod を `props {project, view: "umbrella"}` で「進み具合 · <name>」のタブに開く（同じ名前の mod だけのタブがあれば選ぶ）。タブの pane は GitHub を呼ばず、`umbrella/` を監視して描き直す（30 秒ごとにも読み直す）。取り直すのは command を打ったときだけ
   - 状態: 閉じた issue は完了、開いた issue のうち、閉じる PR が開いているか merged、同じ repo の開いた PR の branch 名か題名に番号がある、project を置いた checkout のローカルの branch 名に番号がある、のどれかなら着手中、ほかは未着手。数えるのは子の無い issue だけ
   - 待ち（Blocked by）は GitHub の issue の依存関係・本文の `## Blocked by` の `- #N`・`## 依存` の `依存: #N`、積む（Stacked on）は本文の `## Stacked on` の `- #N`（plugin devflow の書き方）
-  - 「一覧」は umbrella の子ごとの帯に、完了を番号だけの小さな印、未完了をカード（状態・着手の根拠・待ち先・積む先）で並べる。「依存の図」は未完了の issue どうしの依存を左から右へ段に並べ、待ちを実線、積むを点線の矢印で描く（`window.paint_path`）。issue を押すと pane の中に詳細（依存・本文）を出す
+  - 「一覧」は umbrella の子ごとの帯に、完了を番号だけの小さな印、未完了をカード（状態・着手の根拠・待ち先・積む先）で並べる。「依存の図」は未完了の issue どうしの依存を左から右へ段に並べ、待ちを実線、積むを点線の矢印で描く（`window.paint_path`）。図のカードには親の番号と題名（umbrella の子なら「umbrella 直下」）を出し、押すと親の詳細へ移る。issue を押すと pane の右に詳細（依存・本文）を出し、その幅は境目のドラッグで変えられる（`localStorage` に覚える。既定 560px、320〜1400px で、図と一覧に 360px を残す）
 - `/pj-threads:dashboard-thread-count [日数]` は、全 project（`bin/projects` と同じ探し方）の thread の起動本数を、JST の日ごと × project ごとの表（既定は今日までの 14 日。片付けた `.deleted` の thread も数える）と、直近 7 日の 1 日平均（今日を含む・除く）・今日の途中の本数・期間で最大の日・model の内数・引き継ぎで起動した本数で返す。数えるのは `bin/thread-count <project のフォルダ> [日数]`（`thread.json` の `startedAt`）で、coordinator は出力をそのまま示す。prompt には載せず、command の一覧から選ばせる
 
 ## project-threads の回送

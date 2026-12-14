@@ -157,7 +157,8 @@ export function bandsOf(status) {
 
 // ---- 依存の図の配置 ----
 
-export const CARD_W = 230, CARD_H = 58, GAP_X = 90, GAP_Y = 18, PAD = 20;
+// カードは 3 行（番号と状態・題名・親）
+export const CARD_W = 250, CARD_H = 76, GAP_X = 90, GAP_Y = 18, PAD = 20;
 
 // 依存の図。未完了の issue どうしの依存（待ち: 待ち先 → 待つ側、積む: 積む先 → 積む側）だけを辺にし、
 // 辺のある issue を左から右へ段に並べる。段は開いた待ち先・積む先を辿った最長の段数。
