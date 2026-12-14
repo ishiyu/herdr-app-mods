@@ -178,11 +178,11 @@ SETTINGS="$(jq -nc --arg start "Bash($MOD_DIR/bin/start *)" --arg message "Bash(
   --arg handoff "Bash($MOD_DIR/bin/handoff *)" --arg umbrella "Bash($MOD_DIR/bin/umbrella *)" \
   --arg nextActions "Bash($MOD_DIR/bin/next-actions *)" --arg closeQuestion "Bash($MOD_DIR/bin/close-question *)" \
   --arg threadCount "Bash($MOD_DIR/bin/thread-count *)" --arg memory "Bash($MOD_DIR/bin/memory *)" \
-  --arg ask "Bash($MOD_DIR/bin/ask *)" \
+  --arg ask "Bash($MOD_DIR/bin/ask *)" --arg overview "Bash($MOD_DIR/bin/overview *)" \
   --arg session "jq -r .session_id > $SESSION_FILE.tmp && mv $SESSION_FILE.tmp $SESSION_FILE" \
   --argjson skills "$SKILL_SETTINGS" \
   --arg otel "$(otel_resource_attributes "$PROJECT_DIR" hc.role=coordinator)" \
-  '{permissions: {allow: [$start, $message, $relay, $relayReceived, $projects, $describe, $cleanup, $handoff, $umbrella, $nextActions, $closeQuestion, $ask, $connectors, $threadCount, $memory]},
+  '{permissions: {allow: [$start, $message, $relay, $relayReceived, $projects, $describe, $cleanup, $handoff, $umbrella, $nextActions, $closeQuestion, $ask, $connectors, $threadCount, $memory, $overview]},
     hooks: {SessionStart: [{hooks: [{type: "command", command: $session}]}]},
     disableClaudeAiConnectors: true, env: {OTEL_RESOURCE_ATTRIBUTES: $otel}} + $skills')"
 # model と effort は --continue で開き直すときも渡す。claude は --continue で model は引き継ぐが effort は引き継がない
@@ -204,7 +204,7 @@ ARGS=(
   --name "project:$NAME"
   --append-system-prompt-file "$PROJECT_DIR/coordinator-prompt.md"
   --settings "$SETTINGS"
-  # /pj-threads:clear・/pj-threads:exit・/pj-threads:umbrella・/pj-threads:relay・/pj-threads:merged・/pj-threads:dashboard-thread-count の
+  # /pj-threads:clear・/pj-threads:exit・/pj-threads:umbrella・/pj-threads:overview・/pj-threads:relay・/pj-threads:merged・/pj-threads:dashboard-thread-count の
   # command だけの plugin（上で展開した）。
   # 言葉で頼まれたときと回送が届いたときは、coordinator が Skill ツールで同じ本文を読み込む
   --plugin-dir "$PLUGIN_DIR"

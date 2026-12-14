@@ -14,6 +14,7 @@
 #                表の OPEN の PR（u・o の別名）も返す。PR には "author"（無ければ me）・"closes"（closes する issue の番号の配列）・
 #                "draft" を足せる
 #   gh-umbrella.json  umbrella の sub-issue。[{"number": 10, "subIssues": [11, 12]}, ...]。無ければ []
+#   gh-umbrella-tree.json  bin/umbrella-status の GraphQL（-f query=… だけの呼び出し）の応答。あればそのまま返す
 #   gh-viewer    gh にログインしているアカウント。無ければ me
 #   gh-fails     あれば gh が失敗する
 #   gh-issue-title  gh issue view の応答（issue の題名）。無ければ「issue が無い」として失敗する
@@ -32,7 +33,13 @@ gh() (
     echo "gh: not logged in" >&2
     exit 1
   fi
+  # bin/umbrella-status の問い合わせ（-f query=… の 1 つだけ）には gh-umbrella-tree.json をそのまま返す
+  if [[ "$1 ${2:-} ${3:-}" == "api graphql -f" && "${4:-}" == query=* && -f "$STUB_STATE/gh-umbrella-tree.json" ]]; then
+    stub_cat "$STUB_STATE/gh-umbrella-tree.json"
+    return 0
+  fi
   case "$1 ${2:-}" in
+    "pr list") echo '[]' ;;
     "api graphql")
       oid="" q="" number="" vars="" prev="" umbrella=""
       for arg in "$@"; do
