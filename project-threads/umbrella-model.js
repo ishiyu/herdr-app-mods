@@ -60,7 +60,7 @@ export function activeEvidence(issue, { projectRepo, openPrs = [], branches = []
 // GitHub から取った木（nodes: 段ごとに取った issue の配列。根が先頭）を status.json の形にする。
 // nodes の各要素: { repo, number, title, state, stateReason, url, body, parent（鍵 | null）, depth, children（鍵の配列）,
 //   assignees, labels, closingPrs: [{ number, state, url }], blockedBy: [{ repo, number, title, state, url }] }
-// outside: 本文が指す、木の外の issue（{ repo, number, title, state, url }）
+// outside: 本文が指す、木の外の issue と PR（{ repo, number, title, state, url }。PR は pr: true と draft も持ち、state は MERGED もある）
 export function buildStatus({ umbrella, projectRepo, nodes, outside = [], openPrs = [], branches = [], fetchedAt }) {
   const issues = {};
   for (const n of nodes) {
@@ -73,7 +73,7 @@ export function buildStatus({ umbrella, projectRepo, nodes, outside = [], openPr
   }
   for (const o of outside) {
     const k = keyOf(o.repo, o.number);
-    if (!issues[k]) issues[k] = { key: k, repo: o.repo, number: o.number, title: o.title, state: o.state, url: o.url, inTree: false, children: [] };
+    if (!issues[k]) issues[k] = { key: k, repo: o.repo, number: o.number, title: o.title, state: o.state, url: o.url, inTree: false, children: [], ...(o.pr ? { pr: true, draft: o.draft } : {}) };
   }
   // GitHub の依存関係の先は、木の外でも題名と状態を持っているので登録する
   for (const n of nodes) {
@@ -112,6 +112,16 @@ export function missingRefs(nodes) {
   }
   return out;
 }
+
+// 本文のどの issue のどの節が key を指しているか。kind は REF_LABEL の鍵
+export function refsOf(nodes, key) {
+  return nodes.flatMap((n) => Object.entries(parseRefs(n.body))
+    .filter(([, nums]) => nums.some((num) => keyOf(n.repo, num) === key))
+    .map(([kind]) => ({ from: keyOf(n.repo, n.number), kind })));
+}
+
+// 引けなかった参照（status.unresolved）の種類の名前
+export const REF_LABEL = { blocked: "Blocked by", stacked: "Stacked on", depends: "依存", child: "子", github: "GitHub の依存関係", other: "閉じる PR など" };
 
 // ---- 表示のための集計（mod が使う） ----
 
@@ -211,11 +221,11 @@ export function graphOf(status) {
   return { nodes, lines, width, height, isolated };
 }
 
-// 表示用の番号。project を置いた repo の issue は #N、別の repo は repo 名#N
+// 表示用の番号。project を置いた repo の issue は #N、別の repo は repo 名#N。PR は前に PR を付ける
 export function labelOf(status, key) {
   const it = status.issues[key];
-  if (!it) return key;
-  return it.repo === status.projectRepo ? `#${it.number}` : `${it.repo.split("/")[1]}#${it.number}`;
+  const [repo, number] = it ? [it.repo, it.number] : key.split("#");
+  return `${it?.pr ? "PR " : ""}${repo === status.projectRepo ? "" : repo.split("/")[1]}#${number}`;
 }
 
 // 本文の写しのファイル名（<project>/umbrella/bodies/ の下）

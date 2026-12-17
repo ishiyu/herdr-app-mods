@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseRefs, mentions, activeEvidence, buildStatus, countsOf, bandsOf, graphOf, waitingOn, labelOf, missingRefs } from "../umbrella-model.js";
+import { parseRefs, mentions, activeEvidence, buildStatus, countsOf, bandsOf, graphOf, waitingOn, labelOf, missingRefs, refsOf } from "../umbrella-model.js";
 import { collect, write } from "../bin/umbrella-status.mjs";
 
 const R = "o/app";
@@ -82,18 +82,31 @@ test("missingRefs は木にも GitHub の依存関係の先にも無い番号だ
   assert.deepEqual(missingRefs([...nodes, { repo: R, number: 3, body: "## Stacked on\n- #8\n" }]), [{ repo: R, number: 8 }]);
 });
 
-// GraphQL の問い合わせの alias（a0, a1…）と issue の番号から、偽の応答を組む
+test("refsOf は番号を指している issue と節をすべて返し、別の repo の同じ番号には当てない", () => {
+  const body = "## Blocked by\n- #8\n## Stacked on\n- #8\n";
+  const nodes = [{ repo: R, number: 1, body }, { repo: R, number: 2, body: "## 依存\n依存: #8\n" }, { repo: "o/lib", number: 3, body }];
+  assert.deepEqual(refsOf(nodes, `${R}#8`), [{ from: `${R}#1`, kind: "blocked" }, { from: `${R}#1`, kind: "stacked" }, { from: `${R}#2`, kind: "depends" }]);
+});
+
+// gh api graphql は、応答に errors があると、応答を標準出力に出したうえで失敗の終了コードを返す
+const ghFailure = (message, stdout) => Object.assign(new Error(`gh api graphql が失敗しました: gh: ${message}`), { stdout });
+
+// GraphQL の問い合わせの alias（a0, a1…）と番号から、偽の応答を組む。db の pr: true は PR で、issue(number:) では引けない
 function fakeGh(db, calls) {
   return async (args) => {
     calls.push(args.slice(0, 2).join(" "));
     if (args[0] === "pr") return JSON.stringify([{ number: 50, title: "x", headRefName: "implflow/3" }]);
     const q = args[3];
     const data = {};
-    for (const m of q.matchAll(/a(\d+): repository\(owner:"([^"]+)", name:"([^"]+)"\)\{ issue\(number:(\d+)\)/g)) {
-      data[`a${m[1]}`] = { issue: db[`${m[2]}/${m[3]}#${m[4]}`] ?? null };
+    const errors = [];
+    for (const [, i, owner, name, field, number] of q.matchAll(/a(\d+): repository\(owner:"([^"]+)", name:"([^"]+)"\)\{ (issue|issueOrPullRequest)\(number:(\d+)\)/g)) {
+      const it = db[`${owner}/${name}#${number}`];
+      const got = it && !(field === "issue" && it.__typename === "PullRequest") ? it : null;
+      data[`a${i}`] = { [field]: got };
+      if (!got) errors.push({ type: "NOT_FOUND", path: [`a${i}`, field], message: `no #${number}` });
     }
-    const missing = Object.entries(data).filter(([, v]) => v.issue === null);
-    return JSON.stringify({ data, ...(missing.length ? { errors: missing.map(([k]) => ({ type: "NOT_FOUND", path: [k] })) } : {}) });
+    if (errors.length) throw ghFailure(errors[0].message, JSON.stringify({ data, errors }));
+    return JSON.stringify({ data });
   };
 }
 const gqlIssue = (repo, number, extra = {}) => ({
@@ -102,7 +115,7 @@ const gqlIssue = (repo, number, extra = {}) => ({
   subIssues: { totalCount: 0, nodes: [] }, ...extra,
 });
 
-test("collect は木を段ごとに取り、本文が指す木の外の issue を 1 回で取り、消えた子を飛ばす", async () => {
+test("collect は木を段ごとに取り、本文が指す木の外の issue を 1 回で取り、消えた子を引けない参照に残す", async () => {
   const sub = (...ns) => ({ totalCount: ns.length, nodes: ns.map((n) => ({ number: n, repository: { nameWithOwner: R } })) });
   const db = {
     [`${R}#1`]: gqlIssue(R, 1, { subIssues: sub(2, 3, 404) }),
@@ -118,12 +131,59 @@ test("collect は木を段ごとに取り、本文が指す木の外の issue �
   assert.equal(status.issues[`${R}#3`].progress, "active");
   assert.equal(bodies[`${R}#3`], "## Blocked by\n- #70\n");
   assert.equal(status.fetchedAt, "T");
+  assert.deepEqual(status.unresolved, [{ from: `${R}#1`, kind: "child", key: `${R}#404`, reason: "no #404" }]);
 });
 
-test("collect は根が無いときと NOT_FOUND 以外の誤りで止まる", async () => {
-  await assert.rejects(collect({ umbrella: `${R}#1`, projectRepo: R, gh: fakeGh({}, []), now: () => "T" }), /がありません/);
-  const broken = async () => JSON.stringify({ errors: [{ type: "RATE_LIMITED", message: "x" }] });
-  await assert.rejects(collect({ umbrella: `${R}#1`, projectRepo: R, gh: broken, now: () => "T" }), /GraphQL の誤り/);
+test("collect は本文が指す PR を状態つきで出し、開いている PR だけを待ちに数える。引けない番号は参照元と節を残して続ける", async () => {
+  const sub = (...ns) => ({ totalCount: ns.length, nodes: ns.map((n) => ({ number: n, repository: { nameWithOwner: R } })) });
+  const pr = (number, state) => ({ __typename: "PullRequest", number, title: `p${number}`, state, isDraft: false, url: `u${number}`, repository: { nameWithOwner: R } });
+  const db = {
+    [`${R}#1`]: gqlIssue(R, 1, { subIssues: sub(12, 13) }),
+    [`${R}#12`]: gqlIssue(R, 12, { body: "## Blocked by\n- #80 見た目の story（PR）\n- #999\n" }),
+    [`${R}#13`]: gqlIssue(R, 13, { body: "## Blocked by\n- #81\n## Stacked on\n- #999\n" }),
+    [`${R}#80`]: pr(80, "MERGED"), [`${R}#81`]: pr(81, "OPEN"),
+  };
+  const { status } = await collect({ umbrella: `${R}#1`, projectRepo: R, gh: fakeGh(db, []), now: () => "T" });
+  assert.deepEqual([status.issues[`${R}#80`].pr, status.issues[`${R}#80`].state], [true, "MERGED"]);
+  assert.equal(labelOf(status, `${R}#80`), "PR #80");
+  assert.deepEqual(waitingOn(status, status.issues[`${R}#12`]), []);
+  assert.deepEqual(waitingOn(status, status.issues[`${R}#13`]).map((b) => b.key), [`${R}#81`]);
+  assert.deepEqual(countsOf(status), { total: 2, done: 0, active: 0, todo: 2, waiting: 1 });
+  assert.deepEqual(graphOf(status).lines.map((l) => `${l.from}>${l.to}`), [`${R}#81>${R}#13`]);
+  assert.deepEqual(status.unresolved, [
+    { from: `${R}#12`, kind: "blocked", key: `${R}#999`, reason: "no #999" },
+    { from: `${R}#13`, kind: "stacked", key: `${R}#999`, reason: "no #999" },
+  ]);
+  assert.equal(labelOf(status, `${R}#999`), "#999");
+});
+
+test("collect は読めない repo の子と依存の先（null で返る）を引けない参照に残して続ける", async () => {
+  const root = gqlIssue(R, 1, { subIssues: { totalCount: 1, nodes: [null] }, blockedBy: { nodes: [null] } });
+  const errors = ["subIssues", "blockedBy"].map((f) => ({ type: "FORBIDDEN", path: ["a0", "issue", f, "nodes", 0], message: f }));
+  const gh = async (args) => {
+    if (args[0] === "pr") return "[]";
+    throw ghFailure("x", JSON.stringify({ data: { a0: { issue: root } }, errors }));
+  };
+  const { status } = await collect({ umbrella: `${R}#1`, projectRepo: R, gh, now: () => "T" });
+  assert.deepEqual(status.unresolved.map((u) => [u.kind, u.key]), [["child", null], ["github", null]]);
+  assert.deepEqual(status.truncated, []);
+});
+
+test("collect は根が無いときと、番号と関係の無い gh の失敗で止まる", async () => {
+  const run = (gh) => collect({ umbrella: `${R}#1`, projectRepo: R, gh, now: () => "T" });
+  await assert.rejects(run(fakeGh({}, [])), /がありません（no #1）/);
+  await assert.rejects(run(async () => JSON.stringify({ errors: [{ type: "RATE_LIMITED", message: "x" }] })), /GraphQL の誤り/);
+  const data = { a0: { issue: gqlIssue(R, 1) } };
+  const failures = {
+    通信: ["connection refused", ""],
+    認証: ["Bad credentials (HTTP 401)", JSON.stringify({ message: "Bad credentials", status: "401" })],
+    回数の上限: ["API rate limit exceeded", JSON.stringify({ errors: [{ type: "RATE_LIMITED", message: "x" }] })],
+    "番号の誤りに混ざった別の誤り": ["timeout", JSON.stringify({ data, errors: [{ type: "NOT_FOUND", path: ["a0", "issue"] }, { message: "timeout" }] })],
+    "誤りの無い応答での失敗": ["unknown", JSON.stringify({ data })],
+  };
+  for (const [name, [message, stdout]] of Object.entries(failures)) {
+    await assert.rejects(run(async () => { throw ghFailure(message, stdout); }), (e) => e.message.includes(message), name);
+  }
 });
 
 test("write は status.json を置き換え、本文を issue ごとに書いて、木から外れた本文を消す", async () => {

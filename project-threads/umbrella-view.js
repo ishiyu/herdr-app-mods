@@ -4,13 +4,15 @@
 import { div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { readTextFile, watchFolder, exec } from "herdr";
-import { countsOf, bandsOf, graphOf, waitingOn, labelOf, bodyFileOf, CARD_W, CARD_H } from "./umbrella-model.js";
+import { countsOf, bandsOf, graphOf, waitingOn, labelOf, bodyFileOf, REF_LABEL, CARD_W, CARD_H } from "./umbrella-model.js";
 
 // 詳細の欄の幅。境目のドラッグで変え、localStorage に覚える。既定は、本文の表やコードブロックが折り返さずに読める程度にする
 const DETAIL_W = 560, DETAIL_MIN = 320, DETAIL_MAX = 1400;
 // 詳細の欄を並べても、図と一覧に残す幅。pane がこれと詳細の幅の和より狭ければ、詳細を図と入れ替えて出す
 const MAIN_MIN = 360;
 const WIDTH_KEY = "umbrella.detailWidth";
+// 引けなかった参照を上の欄に並べる数。残りは件数だけ出す（詳細の「待ち」「積む先」「子」にも出る）
+const UNRESOLVED_SHOWN = 5;
 
 export class UmbrellaOverview {
   constructor(project) {
@@ -116,26 +118,31 @@ export class UmbrellaOverview {
 
   colorOf(it, t) {
     if (!it) return t.dim;
+    if (it.pr && it.state === "CLOSED") return t.dim;
     if (it.state !== "OPEN") return t.done;
+    if (it.pr) return t.working;
     if (it.progress === "active") return t.working;
     return waitingOn(this.status, it).length ? t.blocked : t.idle;
   }
 
   progressLabel(it) {
     if (!it) return "";
+    if (it.pr) return it.state === "MERGED" ? "マージ済み" : it.state === "CLOSED" ? "マージせずに閉じた" : it.draft ? "draft" : "open";
     if (it.state !== "OPEN") return it.stateReason === "NOT_PLANNED" ? "完了（not planned）" : "完了";
     if (it.progress === "active") return "着手中";
     return waitingOn(this.status, it).length ? "待ち" : "未着手";
   }
 
-  // 番号のチップ。押すとその issue の詳細を出す。閉じた issue は薄く ✓ を付ける
+  // 番号のチップ。押すとその issue の詳細を出す。閉じた issue は薄く ✓、マージせずに閉じた PR は ✕ を付ける。
+  // 引けなかった番号は詳細が無いので押せない
   ref(key, t, id) {
     const it = this.status.issues[key];
-    const closed = it && it.state !== "OPEN";
+    if (!it) return div().id(id).flex_none().px(5).text_color(t.blocked).child(`${labelOf(this.status, key)}（引けない）`);
+    const closed = it.state !== "OPEN";
     return div().id(id).flex_none().px(5).rounded(4).cursor_pointer().hover((s) => s.bg(t.hover))
       .text_color(closed ? t.dim : this.colorOf(it, t))
       .on_click((_e, cx) => { cx.stop_propagation(); this.select(key, cx); })
-      .child(`${labelOf(this.status, key)}${closed ? "✓" : ""}`);
+      .child(`${labelOf(this.status, key)}${!closed ? "" : it.pr && it.state === "CLOSED" ? "✕" : "✓"}`);
   }
 
   depLine(label, keys, t, idPrefix) {
@@ -185,6 +192,12 @@ export class UmbrellaOverview {
       .when(c.done > 0, (e) => e.child(seg(c.done, t.done)))
       .when(c.active > 0, (e) => e.child(seg(c.active, t.working)))
       .when(c.todo > 0, (e) => e.child(seg(c.todo, t.idle)));
+  }
+
+  unresolvedText(list) {
+    const s = this.status;
+    const shown = list.slice(0, UNRESOLVED_SHOWN).map((u) => `${labelOf(s, u.from)} の ${REF_LABEL[u.kind]} → ${u.key === null ? "番号は不明" : labelOf(s, u.key)}`);
+    return `引けない参照 ${list.length} 件: ${shown.join("、")}${list.length > shown.length ? `、ほか ${list.length - shown.length} 件` : ""}`;
   }
 
   countsText(c) {
@@ -291,7 +304,7 @@ export class UmbrellaOverview {
       .when(stackers.length > 0, (e) => e.child(row("積まれる", h_flex().flex_wrap().gap(2).children(stackers.map((k, i) => this.ref(k, t, `d-k-${i}`))))))
       .when(it.children.length > 0, (e) => e.child(row("子", h_flex().flex_wrap().gap(2).children(it.children.map((k, i) => this.ref(k, t, `d-c-${i}`))))))
       .child(div().pt(4).border_t(1).border_color(t.border).text_size(13)
-        .child(!it.inTree ? div().text_color(t.dim).child("木の外の issue は本文を取っていません（GitHub で開いて読みます）")
+        .child(!it.inTree ? div().text_color(t.dim).child("木の外の issue と PR は本文を取っていません（GitHub で開いて読みます）")
           : body === null || body.loading ? div().text_color(t.dim).child("読み込み中…")
           : body.error !== null ? div().text_color(t.blocked).child(body.error)
           : body.text.trim() === "" ? div().text_color(t.dim).child("本文はありません")
@@ -335,7 +348,8 @@ export class UmbrellaOverview {
         .child(this.bar(c, t))
         .child(h_flex().gap(12).text_size(12)
           .child(div().text_color(t.muted).child(this.countsText(c)))
-          .when((s.truncated ?? []).length > 0, (e) => e.child(div().text_color(t.blocked).child(`子が多すぎて一部を取れていない: ${s.truncated.join(", ")}`)))))
+          .when((s.truncated ?? []).length > 0, (e) => e.child(div().text_color(t.blocked).child(`子が多すぎて一部を取れていない: ${s.truncated.join(", ")}`))))
+        .when((s.unresolved ?? []).length > 0, (e) => e.child(div().text_size(12).text_color(t.blocked).child(this.unresolvedText(s.unresolved)))))
       .child(this.selected !== null && narrow
         ? this.detailView(t, true)
         : h_flex().flex_1().min_h(0).items_stretch()

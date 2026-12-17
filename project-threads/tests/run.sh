@@ -6946,6 +6946,31 @@ test_overview_selects_open_tab() {
   not_logged '"tab.new"'
 }
 
+# 本文が PR と無い番号を指していても（gh は失敗の終了コードを返す）、最後まで終わって引けない参照を出す
+test_overview_continues_with_pr_and_missing_refs() {
+  overview_project
+  jq -c '.data.a0.issue.body = "## Blocked by\n- #80\n- #999\n"' "$STUB_STATE/gh-umbrella-tree.json" > "$T/tree.json"
+  mv "$T/tree.json" "$STUB_STATE/gh-umbrella-tree.json"
+  jq -nc '{data: {a0: {issueOrPullRequest: {__typename: "PullRequest", number: 80, title: "見た目", state: "MERGED", isDraft: false, url: "u80",
+    repository: {nameWithOwner: "ishiyu/demo"}}}, a1: {issueOrPullRequest: null}},
+    errors: [{type: "NOT_FOUND", path: ["a1", "issueOrPullRequest"], message: "no 999"}]}' > "$STUB_STATE/gh-umbrella-refs.json"
+  local out
+  out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
+  [[ "$out" == *"引けない参照: ishiyu/demo#5 の Blocked by → ishiyu/demo#999（no 999）"* ]] || ng "出力: $out"
+  eq "true MERGED" "$(jq -r '.issues["ishiyu/demo#80"] | "\(.pr) \(.state)"' "$PROJECT/umbrella/status.json")" "PR の状態"
+}
+
+# 番号と関係の無い gh の失敗では止まり、前の取得を書き換えず、タブも開かない
+test_overview_stops_when_gh_fails() {
+  overview_project
+  echo '{"errors":[{"type":"RATE_LIMITED","message":"x"}]}' > "$STUB_STATE/gh-umbrella-tree.json"
+  local out
+  if out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT" 2>&1)"; then ng "gh が失敗したのに成功した"; fi
+  [[ "$out" == *"gh api graphql が失敗しました"* ]] || ng "理由: $out"
+  [[ ! -e "$PROJECT/umbrella" ]] || ng "取得に失敗したのに umbrella/ を作った"
+  not_logged '"herdr-app","do","tab'
+}
+
 test_overview_stops_without_umbrella() {
   make_project
   local out
