@@ -695,6 +695,15 @@ test_prompts_keep_question_headings() {
   grep -qF '| 条件 | 確かめたか | 崩れたら推奨はどれに変わるか |' "$prompt" || ng "推奨が成り立つ条件の表の列が無い"
 }
 
+# 質問のファイルの雛形は、user が何を聞かれているかを最初に読めるよう、聞きたいことと選択肢を先に、事実と根拠を後ろに置く
+test_prompts_question_section_order() {
+  local prompt="$BIN/../prompts/coordinator.md" actual expected
+  # 雛形のコードブロックの中の「  ## 」の行（「# <何を決めてほしいかを 1 行で>」の行から、閉じる「  ```」まで）
+  actual="$(awk '/^  # <何を決めてほしいかを 1 行で>$/ { on = 1 } on && /^  ```$/ { exit } on && /^  ## / { print }' "$prompt")"
+  expected="$(printf '  ## %s\n' '決まっていないこと（聞きたいこと）' '選択肢' '決めないと何がいつ起きるか' '元の計画との食い違い' '事実と根拠' '推奨が成り立つ条件' '推奨')"
+  eq "$expected" "$actual" "雛形の節の順番"
+}
+
 # user が thread の画面に直接入力しても（bin/message を通らなくても）、前の報告のラベルが残らない
 test_start_clears_report_label_on_each_prompt() {
   open_project 2>/dev/null
