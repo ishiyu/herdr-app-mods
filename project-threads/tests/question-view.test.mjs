@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sectionsOf, inlineCodeRanges, recommendedOf, choiceHeadingRanges } from "../question-view.js";
+import { choicesOf } from "../answer.js";
 
 test("sectionsOf: 「#」「##」の見出しで節に分け、「###」は本文に残す。本文の前後の空行は落とす", () => {
   const text = "# 題\n\n前書き\n\n## 選択肢\n\n### A: 赤\n- 得るもの: 目立つ\n\n## 推奨\n\nA。\n";
@@ -84,6 +85,32 @@ test("recommendedOf・sectionsOf: 「## 推奨」の前に「## 推奨が成り�
   assert.deepEqual(section, { heading: "## 推奨が成り立つ条件", level: 2, body: table });
   // 表の行の「B:」は選択肢の見出しではないので、推奨の見出しの位置は「### B: 二」だけ
   assert.deepEqual(choiceHeadingRanges(text, ["B"]).map((r) => text.slice(r.start, r.end)), ["B: 二"]);
+});
+
+// coordinator の prompt の雛形は、聞きたいことと選択肢を先に、事実と根拠を後ろに置く。回答済みの質問（questions/）には、
+// 事実と根拠から始まる前の順番のものが残る。一覧は節を見出しの名前で読むので、どちらの順番でも同じに読める
+test("choicesOf・recommendedOf・sectionsOf: 雛形の新しい順番と前の順番の質問を、同じ選択肢・推奨・節に読む", () => {
+  const table = "| 条件 | 確かめたか | 崩れたら推奨はどれに変わるか |\n|---|---|---|\n| B: 速い | 確かめた | A |";
+  const sections = {
+    unsettled: ["## 決まっていないこと（聞きたいこと）", "どちらで直すか"],
+    oldUnsettled: ["## 決まっていないこと", "どちらで直すか"],
+    choices: ["## 選択肢", "### A: 一\n- 得るもの: x\n\n### B: 二\n- 得るもの: y"],
+    deadline: ["## 決めないと何がいつ起きるか", "急がない"],
+    drift: ["## 元の計画との食い違い", "なし"],
+    facts: ["## 事実と根拠", "- A は遅い"],
+    conditions: ["## 推奨が成り立つ条件", table],
+    recommendation: ["## 推奨", "B。速い"],
+  };
+  const doc = (keys) => `# 問い\n\n${keys.map((k) => `${sections[k][0]}\n\n${sections[k][1]}`).join("\n\n")}\n`;
+  const fresh = doc(["unsettled", "choices", "deadline", "drift", "facts", "conditions", "recommendation"]);
+  const old = doc(["facts", "drift", "oldUnsettled", "deadline", "choices", "conditions", "recommendation"]);
+  for (const text of [fresh, old]) {
+    assert.deepEqual(choicesOf(text), [{ key: "A", name: "一" }, { key: "B", name: "二" }]);
+    assert.deepEqual(recommendedOf(text), ["B"]);
+    assert.deepEqual(choiceHeadingRanges(text, ["B"]).map((r) => text.slice(r.start, r.end)), ["B: 二"]);
+    assert.equal(sectionsOf(text).find((s) => s.heading === "## 推奨が成り立つ条件").body, table);
+  }
+  assert.deepEqual(sectionsOf(fresh).map((s) => s.heading), ["# 問い", ...["unsettled", "choices", "deadline", "drift", "facts", "conditions", "recommendation"].map((k) => sections[k][0])]);
 });
 
 test("choiceHeadingRanges: keys の選択肢の見出しの、記号から名前の終わりまでの位置を返す", () => {
