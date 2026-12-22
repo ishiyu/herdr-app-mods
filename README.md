@@ -117,7 +117,9 @@ thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submit
 
 - `bin/prompt-submitted` は、入力を受けた時点の会話の記録の大きさ（バイト数）を thread のフォルダの `input-transcript-size` に書く。`report` は、記録のその位置より後ろに人の入力（`bin/turn-stopped` と同じ user の行と、`queued_command`）が無ければ、印とラベルを置かない。`status.json`・詳細の写し・coordinator への送信はこれまでどおり行う
 - `input-transcript-size` が無い（この版より前の hook が動いた）・会話の記録が読めないときは、これまでどおり印を置く
+- 印を置かなかった報告は、thread のフォルダの `report-unmarked.log` に 1 件 1 行（時刻・終了コード（いつも 1）・理由のタブ区切り。理由は報告の status、印を置く前と置いた後のどちらで見たか、`input-transcript-size` の値、その時点の会話の記録の大きさ）で残る。直近の 50 件だけを持つ。thread には出さない（出すと thread が報告を打ち直す）。続きの依頼を送っていない thread に行が増えていたら、入力の hook が記録の書き込みより前に動くという前提が Claude Code の版で崩れている。全 thread の分は `tail -n 5 .local/hc-projects/<name>/threads/*/report-unmarked.log` で読める
 - 作業中に送った質問に thread が同じターンの中で返事だけで答えると、印が付かず、Stop の hook も付け直さない（`queued_command` を人の入力に数えないため）。一覧では未報告に出て、`cleanup` は残す
+- 順番待ちに入れた入力を取り下げると（入力の hook は動いたが、入力が会話の記録に渡らない）、次の人の入力が記録に書かれるまで報告の印が付かず、一覧では未報告に出て、`cleanup` は残す
 - `cleanup` は、terminal が無い・止まっている thread でも、`input-id` があれば印で続きの依頼を見分けて残す。`input-id` の無い thread（入力で印を消す版より前に報告した）は、terminal が動いているときだけ見る
 
 ## project-threads の報告の印の版の入れ替え

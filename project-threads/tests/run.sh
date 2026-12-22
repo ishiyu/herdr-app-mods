@@ -1112,9 +1112,15 @@ test_report_does_not_mark_before_queued_input_reaches_transcript() {
     /bin/mv "$@"
   }
   export -f mv
-  report_as t900 done "C が済んだ" >/dev/null || ng "report が失敗"
+  local seen
+  seen="input-transcript-size $(cat "$dir/input-transcript-size")、会話の記録 $(wc -c < "$transcript" | tr -d ' ') バイト（${transcript}）"
+  report_as t900 done "C が済んだ" >/dev/null 2>"$T/err" || ng "report が失敗"
   unset -f mv
   [[ ! -e "$dir/marked-once" ]] || ng "続きが渡る前に報告の印を一度置いた"
+  # 印を置かなかったことは、前提が崩れたときに気づけるよう thread のフォルダに残し、thread には出さない（出すと打ち直す）
+  [[ "$(cat "$dir/report-unmarked.log")" == 20[0-9][0-9]-*$'\t1\t'"done の報告の印を置く前に見て置かなかった: "*"（${seen}）" ]] ||
+    ng "印を置かなかったことが残っていない: $(cat "$dir/report-unmarked.log" 2>&1)"
+  [[ "$(cat "$T/err")" != *"印"* ]] || ng "印を置かなかったことを thread に出した: $(cat "$T/err")"
   eq "C が済んだ" "$(jq -r .summary "$dir/status.json")" "status.json の要約"
   logged '[thread t001 done] C が済んだ'
   eq "" "$(report_mark_at)" "続きが渡る前の報告の印"
@@ -1147,6 +1153,7 @@ test_report_marks_after_last_input_reaches_transcript() {
   transcript_lines tool "queued:D もして" tool >> "$transcript"
   report_as t900 done "D も済んだ" >/dev/null || ng "report が失敗"
   eq "$(jq -r .at "$dir/status.json")" "$(report_mark_at)" "渡った入力の後の報告の印"
+  [[ ! -e "$dir/report-unmarked.log" ]] || ng "印を置いた報告を置かなかったと残した: $(cat "$dir/report-unmarked.log")"
   # 人の入力でない行だけが後ろにある
   queue_prompt "E もして"
   {
@@ -1157,10 +1164,14 @@ test_report_marks_after_last_input_reaches_transcript() {
   } >> "$transcript"
   report_as t900 needs-you "どちらにしますか" >/dev/null || ng "report が失敗"
   eq "" "$(report_mark_at)" "人の入力でない行だけのときの報告の印"
+  eq 1 "$(wc -l < "$dir/report-unmarked.log" | tr -d ' ')" "印を置かなかった報告の行の数"
+  [[ "$(cat "$dir/report-unmarked.log")" == *$'\t1\tneeds-you の報告の印を置く前に見て'* ]] ||
+    ng "done 以外の報告の status: $(cat "$dir/report-unmarked.log")"
   # 画像を添えた入力（本文が塊の配列）が渡った
   jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: [{type: "text", text: "E もして"}, {type: "image"}], commandMode: "prompt"}}' >> "$transcript"
   report_as t900 needs-you "どちらにしますか" >/dev/null || ng "report が失敗"
   eq "$(jq -r .at "$dir/status.json")" "$(report_mark_at)" "塊の配列の入力の後の報告の印"
+  eq 1 "$(wc -l < "$dir/report-unmarked.log" | tr -d ' ')" "印を置いた報告の後の行の数"
 }
 
 # 大きさのファイルが無い（この判定より前の版の hook が動いた）・会話の記録が読めないときは、前の版と同じく印を置く
@@ -1192,12 +1203,26 @@ test_report_rerun_does_not_mark_before_queued_input_reaches_transcript() {
   eq 3 "$rc" "1 回目の終了コード"
   eq "$(jq -r .at "$dir/status.json")" "$(report_mark_at)" "1 回目の報告の印"
   queue_prompt "D もして"
+  # まだ送れないときの案内は、置いていない印を記録したと言わない
+  rc=0
+  report_as t900 done "C が済んだ" >/dev/null 2>"$T/err" || rc=$?
+  eq 3 "$rc" "印を置かずに打ち直してまだ送れないときの終了コード"
+  grep -qF "報告は記録してあります（status.json・詳細の写し）。" "$T/err" || ng "記録したものの案内が無い: $(cat "$T/err")"
+  [[ "$(cat "$T/err")" != *"報告の印"* ]] || ng "置いていない印を記録したと出た: $(cat "$T/err")"
   rm "$STUB_STATE/send-fails"
   : > "$STUB_LOG"
   report_as t900 done "C が済んだ" >/dev/null || ng "打ち直しが失敗"
   logged '[thread t001 done] C が済んだ'
   eq "" "$(report_mark_at)" "打ち直した後の報告の印"
   not_logged '"report=done"'
+  # 打ち直しでない報告でも同じ
+  touch "$STUB_STATE/send-fails"
+  rc=0
+  report_as t900 waiting "D の CI を待つ" --within 10 >/dev/null 2>"$T/err" || rc=$?
+  eq 3 "$rc" "印を置かずに送れなかった報告の終了コード"
+  eq "" "$(report_mark_at)" "印を置かずに送れなかった報告の印"
+  grep -qF "報告は記録してあります（status.json・詳細の写し）。" "$T/err" || ng "記録したものの案内が無い: $(cat "$T/err")"
+  [[ "$(cat "$T/err")" != *"報告の印"* ]] || ng "置いていない印を記録したと出た: $(cat "$T/err")"
 }
 
 # 確かめてから印・ラベルを置くまでの間に入力の hook が動いたら、置いた後に見て消す
@@ -1221,6 +1246,8 @@ test_report_removes_mark_when_input_arrives_while_marking() {
   [[ -e "$RACE_DIR/raced" ]] || ng "入力を割り込ませられていない"
   eq "" "$(report_mark_at)" "印を置く間に入力が来たとき"
   not_logged '"report=done"'
+  [[ "$(cat "$RACE_DIR/report-unmarked.log")" == *$'\t1\tdone の報告の印を置いた後に見て置かなかった: '* ]] ||
+    ng "置いた後に消したことが残っていない: $(cat "$RACE_DIR/report-unmarked.log" 2>&1)"
   unset -f mv
   # ラベルを付ける直前に hook が大きさを書いた（hook は写しも消すが、その後に付けた写しが残る）
   submit_prompt "D もして"

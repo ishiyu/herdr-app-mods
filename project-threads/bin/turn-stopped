@@ -36,11 +36,10 @@ judge_in_background() {
   local reason code=0 log="$DIR/turn-stopped.log"
   reason="$("$0" --judge <<<"$input" 2>&1 >/dev/null)" || code=$?
   if ((code == 0)); then return 0; fi
-  {
-    if [[ -f "$log" ]]; then tail -n "$((FAILURES_KEPT - 1))" "$log"; fi
-    printf '%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$code" "$(printf '%s' "${reason:-理由の出力なし}" | tr '\n\t' '  ')"
-  } > "$log.tmp"
-  mv -f "$log.tmp" "$log"
+  # hook の本体は _lib.sh を読まずに終える（読む間もターンの終わりを延ばす）ので、後ろのプロセスで失敗を残すときに読む
+  # shellcheck source=SCRIPTDIR/_lib.sh
+  source "${BASH_SOURCE[0]%/*}/_lib.sh"
+  append_kept_line "$log" "$FAILURES_KEPT" "$code" "${reason:-理由の出力なし}"
 }
 
 if [[ "${1:-}" != --judge ]]; then

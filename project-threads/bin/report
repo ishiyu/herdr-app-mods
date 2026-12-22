@@ -126,8 +126,10 @@ SESSION="$(jq -r '.sessionId // empty' "$DIR/thread.json")"
 # 記録には実行中のツールの結果の後ろに渡る。渡る前の報告はその入力より前の作業のもので、続きの依頼が残っている。
 # 大きさのファイルが無い（この判定より前の版の hook が動いた）・会話の記録が読めないときは、前の版と同じく渡っているとみなす
 UNREADABLE_WARNED=""
+# まだ渡っていないとみたときの、見た値（report-unmarked.log の理由に書く）
+PENDING_SEEN=""
 input_pending() {
-  local size="" transcript rc=0
+  local size="" transcript transcript_size rc=0
   if [[ ! -f "$DIR/$INPUT_SIZE_FILE" ]]; then return 1; fi
   # 読む前に消された（再開した）ら、無いのと同じ
   { read -r size < "$DIR/$INPUT_SIZE_FILE"; } 2>/dev/null || return 1
@@ -135,7 +137,11 @@ input_pending() {
     human_input_after "$transcript" "$size" || rc=$?
     case "$rc" in
       0) return 1 ;;
-      1) return 0 ;;
+      1)
+        transcript_size="$(wc -c < "$transcript" 2>/dev/null | tr -d ' ')" || transcript_size="測れない"
+        PENDING_SEEN="${INPUT_SIZE_FILE} ${size}、会話の記録 ${transcript_size} バイト（${transcript}）"
+        return 0
+        ;;
     esac
   fi
   if [[ -z "$UNREADABLE_WARNED" ]]; then
@@ -144,14 +150,29 @@ input_pending() {
   fi
   return 1
 }
+# 印を置かなかった報告。前提（入力の hook は、その入力が会話の記録に書かれる前に動く）が Claude Code の版で崩れると、すべての
+# 報告で印が付かなくなるので、気づけるよう thread のフォルダに残す。thread には出さない（出すと thread が報告を打ち直す）
+UNMARKED_LOG=report-unmarked.log
+UNMARKED_KEPT=50
+UNMARKED=""
+skip_mark() { # <status> <いつ見たか>
+  UNMARKED=1
+  # 残せなくても報告は coordinator に届ける。残せなかったことを出すと、thread が報告を打ち直す
+  append_kept_line "$DIR/$UNMARKED_LOG" "$UNMARKED_KEPT" 1 \
+    "${1} の報告の印を${2}に見て置かなかった: 最後の入力の時点の大きさより後ろに人の入力が無い（${PENDING_SEEN}）" 2>/dev/null || true
+}
 # 報告の印と terminal の写しのラベルを置く。最後の入力がまだ会話の記録に渡っていなければ置かない。
 # 確かめてから置くまでの間に入力の hook が動いたら、置いた後に見て消す（hook は大きさを書いてから印とラベルを消すので、
 # それより後に動いた hook は自分で消す）
 mark_report() { # <status> <報告の時刻>
-  if input_pending; then return 0; fi
+  if input_pending; then
+    skip_mark "$1" 置く前
+    return 0
+  fi
   set_current_report "$DIR" "$1" "$2"
   if input_pending; then
     clear_current_report "$DIR"
+    skip_mark "$1" 置いた後
     return 0
   fi
   show_report_or_warn "$OWN_TERMINAL" "$1" "$2"
@@ -161,7 +182,9 @@ mark_report() { # <status> <報告の時刻>
 # 記録したが coordinator に送れなかった報告。bin/resend-reports が送り直す（形はそちらの冒頭）
 PENDING="$DIR/report-pending"
 send_failed_note() {
-  echo "報告は記録してあります（status.json・報告の印・詳細の写し）。送れなかった報告は見張りが 1 分ごとに送り直し、coordinator の許可の確認や認証の待ちが解けると届きます。この report を打ち直したり、送り直しを繰り返すループを作ったりしないでください。報告はこれで済んでいるので、作業を続けるかターンを終えてください" >&2
+  local kept="status.json・報告の印・詳細の写し"
+  if [[ -n "$UNMARKED" ]]; then kept="status.json・詳細の写し"; fi
+  echo "報告は記録してあります（${kept}）。送れなかった報告は見張りが 1 分ごとに送り直し、coordinator の許可の確認や認証の待ちが解けると届きます。この report を打ち直したり、送り直しを繰り返すループを作ったりしないでください。報告はこれで済んでいるので、作業を続けるかターンを終えてください" >&2
 }
 # 送れずに終わった後、thread が同じ報告を打ち直したら、記録（status.json・報告の印の時刻・詳細の写し）はし直さず、送信だけをやり直す。
 # 打ち直すたびに写しが増え、status.json の時刻も変わると、一覧と cleanup が別の報告と見る（m-ai-player の t084 は 13 回打ち直した）。
