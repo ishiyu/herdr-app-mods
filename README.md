@@ -99,6 +99,14 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 - 1 つ目の欄は、名前を「確認した根拠」に改める前の「確かめた根拠」も受け付ける。改める前の指示で起動した thread は、再開しても system prompt が起動時のままで古い名前を書くため。失敗の出力の雛形は新しい名前だけを出す
 - 欄を求める指示は prompt にあるので、新しく起動した thread と `bin/open <name> --new` で開いた coordinator にだけ効く。前に起動した thread も `report` の失敗の出力で欄を知って書き足せる。開き直していない coordinator は 2 欄を読まないが、詳細の写しはこれまでどおり届く
 
+## project-threads の done の後の入力と報告のラベル
+
+thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submitted`）が前の報告のラベルを消す。done の後の「coordinator に伝えた？」のような入力に、thread がツールを使わず返事だけで答えたら、Stop の hook（`bin/turn-stopped`）が done のラベルを付け直す。ツールを使ったターンと、done 以外の報告の後では付け直さない。
+
+- Stop の hook は入力を受け取ったらすぐ終え、判定は後ろのプロセスで行う。claude は hook が終わるまでターンを終えず、アカウントによっては最後の返事を hook が終わった後に会話の記録に書くため。付け直すまでの間（1 秒以内）、一覧では未報告に見える
+- 判定の間に次の入力が来ていたら付け直さない。`bin/prompt-submitted` が terminal のラベル `input.id` に付ける入力の id と、会話の記録にある最後の人の入力の id を比べて見分ける
+- 後ろのプロセスの失敗は、thread のフォルダの `turn-stopped.log` に 1 件 1 行（時刻・終了コード・理由のタブ区切り）で残る。直近の 50 件だけを持つ。失敗しなければファイルはできない。全 thread の分は `tail -n 5 .local/hc-projects/<name>/threads/*/turn-stopped.log` で読める
+
 ## project-threads のキャッシュ切れの引き継ぎ
 
 claude の prompt cache は、最後の要求から 1 時間で切れる。切れた会話に送ると、次の要求で会話全体を cache に書き直し、入力単価の 2 倍がかかる（300k の会話なら入力 600k トークン分）。起動直後の thread は約 80k なので、大きな会話は再開せず、最後の報告を材料に新しい thread で続けるほうが安い。
