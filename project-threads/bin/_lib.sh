@@ -16,6 +16,13 @@ RULES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/project-threads"
 # {thread_rules} の行を thread_rules_section に置き換える。写す物が無ければ {thread_rules} の行ごと書かない
 render_prompt() { # <元のファイル> <書き出し先> <bin のフォルダ> <project のフォルダ> [<repo>...]
   local text index line kept="" src="$1" dst="$2" bin="$3" project="$4" repos section sep="\`・\`"
+  local caller_lc_all="${LC_ALL-}"
+  # 置き換えと印を探すのは C の locale で行う。bash 3.2 の ${text//…/…} は UTF-8 の locale だと多バイトの字を見ながら比べ、
+  # prompt が長くなるほど大きく遅くなる。印はすべて ASCII なので、書き出すバイトは変わらない。
+  # 多バイトの字を 1 字として扱う関数（auto_memory_index_of の ${root//[^0-9A-Za-z]/-} など）は、$(…) の中で LC_ALL を呼び出し元の
+  # 値に代入し直してから呼ぶ。bash 3.2 は関数の呼び出しの前に付けた LC_ALL=<値> では locale を切り替えない。呼び出し元に LC_ALL が
+  # 無ければ空を代入し、空の LC_ALL は無いのと同じく LC_CTYPE・LANG に従う
+  local LC_ALL=C
   shift 4
   text="$(cat "$src")"
   text="${text//\{bin\}/$bin}"
@@ -28,7 +35,7 @@ render_prompt() { # <元のファイル> <書き出し先> <bin のフォルダ>
     text="${text//\{rules_repos\}/$repos}"
   fi
   if [[ "$text" == *"{thread_rules}"* ]]; then
-    section="$(thread_rules_section "$@")"
+    section="$(LC_ALL="$caller_lc_all"; thread_rules_section "$@")"
     kept=""
     while IFS= read -r line; do
       if [[ "$line" != *"{thread_rules}"* ]]; then
@@ -40,7 +47,7 @@ render_prompt() { # <元のファイル> <書き出し先> <bin のフォルダ>
     text="${kept%$'\n'}"
   fi
   if [[ "$text" == *"{auto_memory}"* ]]; then
-    if index="$(auto_memory_index_of "$project")"; then
+    if index="$(LC_ALL="$caller_lc_all"; auto_memory_index_of "$project")"; then
       text="${text//\{auto_memory\}/$index}"
     else
       kept=""

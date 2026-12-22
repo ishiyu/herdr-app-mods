@@ -1131,6 +1131,79 @@ test_auto_memory_index_of_worktree_is_main_checkouts() {
   eq "$index" "$(auto_memory_index_of "$wt/.local/hc-projects/demo")" "worktree に置いた project の索引"
 }
 
+# 書き出したファイルが、期待の行の並び（末尾に改行 1 つ）とバイト単位で同じか
+same_bytes() { # <ファイル> <何のファイルか> <期待の行...>
+  local file="$1" what="$2"
+  shift 2
+  printf '%s\n' "$@" > "$T/expected"
+  cmp -s "$T/expected" "$file" || ng "$what がバイト単位で違う:
+$(diff "$T/expected" "$file")"
+}
+
+# render_prompt は置き換えを C の locale で行うが、日本語を含む prompt の書き出しはバイト単位で変えない。多バイトの字を 1 字として
+# 扱う処理は呼び出し元の locale のまま動く: 索引のフォルダの名前は「日本語」を - 3 つにする（C なら 1 バイトごとで 9 つ）。
+# 決まりの全角の空白だけの行は空行に数える（C なら本文の行として写す）。呼び出しの後は LC_ALL が元に戻る。
+# runner の locale に頼らず UTF-8 を明示する（C で流すと、多バイトの字の扱いの違いが出ない）
+test_render_prompt_keeps_multibyte_prompt_bytes() {
+  REPO="$T/日本語repo"
+  PROJECT="$REPO/.local/hc-projects/demo"
+  git init -q --template= "$REPO"
+  mkdir -p "$PROJECT" "$XDG_CONFIG_HOME/project-threads" "$REPO/.local/hc-projects"
+  printf '%s\n' '## 確認すること' '- 一つ目' '　' '- 二つ目' > "$XDG_CONFIG_HOME/project-threads/thread-rules.md"
+  printf '%s\n' '## 自律的にやってよいこと' '- 日本語の行' > "$REPO/.local/hc-projects/repo-thread-rules.md"
+  local index
+  index="$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$T" | tr -c '0-9A-Za-z' '-')----repo/memory/MEMORY.md"
+  mkdir -p "${index%/*}"
+  : > "$index"
+  printf '%s\n' '# 日本語の見出し' '{bin} と {project} を使う。決まりは {rules_dir}（全角の括弧）' 'repo は `{rules_repos}` の分' \
+    '{thread_rules}' '索引は `{auto_memory}` を読む' > "$T/template.md"
+  local -a expected=(
+    '# 日本語の見出し'
+    "$T/ビン と $PROJECT を使う。決まりは $XDG_CONFIG_HOME/project-threads（全角の括弧）"
+    "repo は \`$REPO\`・\`$T/作業\` の分"
+    '' '## 決まり' '' '### 全 project 共通' '' '#### 確認すること' '' '- 一つ目' '' '- 二つ目' ''
+    "### repo 固有: $REPO" '' '#### 自律的にやってよいこと' '' '- 日本語の行'
+    "索引は \`$index\` を読む"
+  )
+  # shellcheck source=../bin/_lib.sh
+  source "$BIN/_lib.sh"
+  export LC_ALL=en_US.UTF-8
+  render_prompt "$T/template.md" "$T/set.md" "$T/ビン" "$PROJECT" "$REPO" "$T/作業"
+  eq en_US.UTF-8 "$LC_ALL" "render_prompt の後の LC_ALL"
+  same_bytes "$T/set.md" "LC_ALL が UTF-8 のときの prompt" "${expected[@]}"
+  unset LC_ALL
+  export LC_CTYPE=en_US.UTF-8
+  render_prompt "$T/template.md" "$T/unset.md" "$T/ビン" "$PROJECT" "$REPO" "$T/作業"
+  [[ -z "${LC_ALL+set}" ]] || ng "LC_ALL が無かったのに、render_prompt の後に [$LC_ALL] になった"
+  same_bytes "$T/unset.md" "LC_ALL が無く LC_CTYPE が UTF-8 のときの prompt" "${expected[@]}"
+}
+
+# open と start が書き出す実物の prompt（coordinator と thread）も、日本語を含む repo で、印を置き換えただけのバイト列になる。
+# 期待は、印をバイト列として置き換える perl で、元のファイルから作る
+test_open_and_start_write_multibyte_prompts_unchanged() {
+  REPO="$T/日本語repo"
+  PROJECT="$REPO/.local/hc-projects/demo"
+  git init -q --template= "$REPO"
+  local index
+  index="$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$T" | tr -c '0-9A-Za-z' '-')----repo/memory/MEMORY.md"
+  mkdir -p "${index%/*}"
+  : > "$index"
+  export LC_ALL=en_US.UTF-8
+  open_project 2>/dev/null || ng "open が失敗"
+  start_thread >/dev/null || ng "start が失敗"
+  local prompt want="$T/want.md"
+  # open が作る repo-thread-rules.md の見本は本文の無い欄だけなので、{thread_rules} の行ごと書かない。
+  # coordinator には repo を渡さないので {rules_repos} は空になる
+  for prompt in "coordinator.md $PROJECT/coordinator-prompt.md" "thread.md $PROJECT/threads/t001/system-prompt.md"; do
+    B="$BIN" P="$PROJECT" R="$XDG_CONFIG_HOME/project-threads" I="$index" REPOS="$([[ "$prompt" == thread.md* ]] && echo "$REPO")" \
+      perl -ne 'next if /\{thread_rules\}/;
+        s/\{bin\}/$ENV{B}/g; s/\{project\}/$ENV{P}/g; s/\{rules_dir\}/$ENV{R}/g; s/\{rules_repos\}/$ENV{REPOS}/g; s/\{auto_memory\}/$ENV{I}/g;
+        print' "$BIN/../prompts/${prompt%% *}" > "$want"
+    cmp -s "$want" "${prompt#* }" || ng "${prompt%% *} から書き出した prompt が違う:
+$(diff "$want" "${prompt#* }")"
+  done
+}
+
 # thread 用の決まり（全 project 共通と repo 固有）は、thread がファイルを読まずに済むよう、start が prompt の末尾に写す。
 # 説明のコメント・ファイルの題名・空の欄は写さず、欄の見出しは prompt の節の下に置くので 2 段下げる。coordinator 用は写さない
 test_start_embeds_thread_rules() {
