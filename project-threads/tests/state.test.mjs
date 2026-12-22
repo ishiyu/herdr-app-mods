@@ -127,6 +127,18 @@ test("signatureOf: project の thread の terminal だけを数え、増減と�
   assert.equal(signatureOf("/p", [{ address: "t9", state: "live" }]), "[]");
 });
 
+test("signatureOf: threads/ の監視が止まっていても、報告・入力・done の付け直しによる写しのラベルの変化で読み直す", () => {
+  // どれも terminal の状態が変わらないまま起きうる（返事だけのターンの done は、ターンが終わった後に付け直される）
+  const labeled = (at) => ({ ...live("done"), labels: at === null ? {} : { report: "done", "report.at": at } });
+  const signature = (at) => signatureOf("/p", [labeled(at)]);
+  assert.notEqual(signature(null), signature("2026-11-10T01:00:00Z"));
+  // 同じ status を続けて報告した
+  assert.notEqual(signature("2026-11-10T01:00:00Z"), signature("2026-11-10T02:00:00Z"));
+  // きっかけにするだけで、見出しと要約は報告の印で決める
+  const thread = { id: "t001", terminal: "t7", report: { status: "done", at: "2026-11-10T01:00:00Z", summary: "直した" }, question: null, current: null };
+  assert.deepEqual(rowsOf([thread], [labeled("2026-11-10T01:00:00Z")]).map((r) => [r.group, r.summary]), [["未報告", ""]]);
+});
+
 test("unreadThreadIds: thread.json を読む前の thread の terminal だけを返す", () => {
   const started = { address: "t64", state: "live", status: "working", cwd: "/p/threads/t001" };
   // bin/start が terminal の状態の報告を待ってから thread.json を書くので、その報告で読み直した時点では記録が無い

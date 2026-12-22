@@ -2202,7 +2202,8 @@ test_report_records_and_tells_coordinator() {
   [[ ! -e "$dir/status.json.tmp" ]] || ng "書きかけのファイルが残っている"
 }
 
-# 一覧は報告の印の変化で読み直す。status.json より先に印を置くと、新しい印と前の報告を読み、要約が空のまま残る
+# 一覧は報告の印の変化と、terminal の写しのラベルの変化で読み直す。status.json より先に印を置くと、新しい印と前の報告を読み、
+# 要約が空のまま残る。印より先にラベルを変えると、監視が止まっている一覧は前の印を読んだまま残る
 test_report_puts_mark_after_status_json() {
   open_project 2>/dev/null
   start_thread >/dev/null
@@ -2211,10 +2212,18 @@ test_report_puts_mark_after_status_json() {
     if [[ "${*: -1}" == */report-current ]]; then jq -r .summary "$RACE_DIR/status.json" > "$RACE_DIR/summary-when-marked"; fi
     /bin/mv "$@"
   }
-  export -f mv
+  eval "real_$(declare -f hc)"
+  hc() {
+    if [[ "$1" == label ]]; then { cat "$RACE_DIR/report-current" || echo 印なし; } > "$RACE_DIR/mark-when-labeled" 2>/dev/null; fi
+    real_hc "$@"
+  }
+  export -f mv hc real_hc
   echo '{"status":"waiting","summary":"前の報告","at":"2026-01-01T00:00:00Z"}' > "$RACE_DIR/status.json"
   report_as t900 done "README を直した" >/dev/null || ng "report が失敗"
   eq "README を直した" "$(cat "$RACE_DIR/summary-when-marked")" "印を置く時点の status.json の要約"
+  eq "done $(jq -r .at "$RACE_DIR/status.json")" "$(cat "$RACE_DIR/mark-when-labeled")" "写しのラベルを付ける時点の報告の印"
+  submit_prompt "続き" || ng "入力の hook が失敗"
+  eq "印なし" "$(cat "$RACE_DIR/mark-when-labeled")" "入力で写しのラベルを消す時点の報告の印"
 }
 
 test_report_without_detail() {
@@ -2508,7 +2517,7 @@ test_report_fails_when_send_fails() {
   logged '["hc","label","t900","report=done","report.at='"$at"'"]'
   # 記録は済んでいて、打ち直さなくてよいことを thread に伝える（t084 は記録も失敗したとみて送り直しのループを作った）
   grep -qF "coordinator (t100) に報告を送れませんでした" "$T/err" || ng "送れなかったことが出ていない: $(cat "$T/err")"
-  grep -qF "報告は記録してあります（status.json・一覧のラベル・詳細の写し）。送れなかった報告は見張りが 1 分ごとに送り直し" "$T/err" ||
+  grep -qF "報告は記録してあります（status.json・報告の印・詳細の写し）。送れなかった報告は見張りが 1 分ごとに送り直し" "$T/err" ||
     ng "記録が済んだことと送り直す者が出ていない: $(cat "$T/err")"
   grep -qF "この report を打ち直したり、送り直しを繰り返すループを作ったりしないでください" "$T/err" || ng "打ち直さなくてよいことが出ていない: $(cat "$T/err")"
   # 見張りが送り直す報告を残す。引き継ぎの提案は含めない（送る時点の coordinator の context で決める）

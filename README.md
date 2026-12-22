@@ -105,7 +105,7 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 
 ## project-threads の done の後の入力と報告の印
 
-thread の最後の報告が、続きの依頼を受けないまま残っていることは、thread のフォルダの `report-current`（`<status> <報告の時刻>` の 1 行。報告の印）で表す。一覧・`cleanup`・`start` の「並行して動く thread」はこのファイルを読む。hc の terminal のラベル（`report`・`report.at`）は、thread のフォルダを見ない sidebar（`my-agents` の `kids.js`）のための写しで、判定には使わない。
+thread の最後の報告が、続きの依頼を受けないまま残っていることは、thread のフォルダの `report-current`（`<status> <報告の時刻>` の 1 行。報告の印）で表す。一覧・`cleanup`・`start` の「並行して動く thread」はこのファイルを読む。hc の terminal のラベル（`report`・`report.at`）は、thread のフォルダを見ない sidebar（`my-agents` の `kids.js`）のための写し。一覧の mod と `my-agents` の件数は、ラベルの時刻の変化を `threads/` を読み直すきっかけにも使う（`threads/` の監視が止まっても報告が遅れないように）が、判定には使わない。`bin/` は印のファイルを変えてからラベルを変える。
 
 印を hc のラベルだけで持っていた版（2026-12-22 まで）から入れ替えたときは、main に取り込んだ直後に 1 回だけ `project-threads/bin/adopt-report-labels` を流す（`--dry-run` で対象を先に見られる）。流さないと、入れ替える前に報告した thread が、次の報告まで一覧で未報告に出る。hc から読めない thread があると理由を出して失敗するので、少し待って流し直す。一覧の mod と `my-agents` も置き直す（置き直すまでは、写しのラベルを読んでこれまでどおり動く）。動いている TUI は開き直す。
 

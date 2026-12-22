@@ -88,13 +88,16 @@ export function summaryOf(terminal, report, current = null) {
   return current?.at === report.at ? report.summary : "";
 }
 
-// thread の terminal の増減・状態をまとめた文字列。変わったときだけ threads/ を読み直す（報告と入力は threadsChanged が拾う）
+// thread の terminal の増減・状態と、報告の印の写しのラベルの時刻（report.at）をまとめた文字列。変わったときだけ threads/ を読み直す。
+// 報告と入力は threadsChanged も拾うが、threads/ の監視が止まると、terminal の状態を変えない報告（返事だけのターンの後に
+// 付け直す done など）が一覧に出ないので、ラベルの変化でも読み直す。bin/ は印のファイルを変えてからラベルを変える。
+// ラベルはきっかけにだけ使い、見出しと要約は印のファイルで決める（groupOf・summaryOf）
 export function signatureOf(project, terminals) {
   const prefix = `${project}/threads/`;
   return JSON.stringify(
     terminals
       .filter((x) => (x.cwd ?? "").startsWith(prefix))
-      .map((x) => [x.address, x.state, x.status ?? null]),
+      .map((x) => [x.address, x.state, x.status ?? null, x.labels?.["report.at"] ?? null]),
   );
 }
 
@@ -111,9 +114,10 @@ export function unreadThreadIds(project, terminals, threads) {
     .filter((id) => /^t\d+$/.test(id) && !known.has(id));
 }
 
-// watchFolder(<project>/threads) が返した変更のうち、読み直すきっかけにするもの。どれも terminal の変化を伴わないので、
-// signatureOf では拾えない。
-// - 報告の印（report-current）の出入り。bin/report が status.json を書き終えてから置き、入力を受けると消える
+// watchFolder(<project>/threads) が返した変更のうち、読み直すきっかけにするもの。質問とフォルダの出入りは terminal の変化を
+// 伴わないので、signatureOf では拾えない。
+// - 報告の印（report-current）の出入り。bin/report が status.json を書き終えてから置き、入力を受けると消える。写しのラベルを
+//   付けられなかったときも拾える
 // - 質問（question.md）の書き込みと回答済みへの移動。coordinator が Write で書く
 // - thread のフォルダそのものの出入り。bin/cleanup は terminal を終わらせて消してから threads/<id> を .deleted/ へ移すので、
 //   terminal の変化での読み直しは移す前を読み、片付けた thread が次の terminal の変化まで一覧に残る。

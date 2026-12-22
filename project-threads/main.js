@@ -108,7 +108,7 @@ export default class ProjectThreads extends View {
         try {
           changed = await watchFolder(`${this.project}/threads`);
         } catch (e) {
-          // 監視が止まると、報告・質問の書き込み・片付けが次の terminal の変化まで一覧に出ない。黙って止めず一覧に出す
+          // 監視が止まると、質問の書き込みと片付けが次の terminal の変化（報告と入力のラベルを含む）まで一覧に出ない。黙って止めず一覧に出す
           this.watchError = String(e);
           cx.notify();
           return;
@@ -271,7 +271,8 @@ export default class ProjectThreads extends View {
     if (!this.project) return frame().p(12).text_color(t.muted).child("props に project（project のフォルダ）がありません");
     if (this.overview) return this.overview.render(cx, t);
 
-    // thread の起動・停止は terminal の増減を伴うので、それをきっかけに読み直す。報告と追加の依頼は watchThreads が拾う
+    // thread の起動・停止は terminal の増減を、報告と追加の依頼は写しのラベルの変化を伴うので、それをきっかけに読み直す。
+    // 報告と追加の依頼は watchThreads も拾う
     const all = terminals();
     const signature = signatureOf(this.project, all);
     if (signature !== this.signature) {
@@ -602,7 +603,7 @@ export default class ProjectThreads extends View {
       .when(this.umbrella !== "", (el) => el.child(div().flex_none().px(12).pb(4).truncate().text_size(11.5).text_color(t.muted).child(this.umbrella)))
       .when(this.umbrellaError !== null, (el) => el.child(div().flex_none().px(12).pb(4).text_size(12).text_color(t.blocked).child(`project.json を読めません: ${this.umbrellaError}`)))
       .when(this.watchError !== null, (el) => el.child(div().flex_none().px(12).pb(4).text_size(12).text_color(t.blocked)
-        .child(`threads/ を監視できません（報告・質問の書き込み・片付けは、thread の terminal が次に変わるまで出ません）: ${this.watchError}`)))
+        .child(`threads/ を監視できません（質問の書き込みと片付けは、次の thread の報告か terminal の変化まで出ません）: ${this.watchError}`)))
       .children(detailRow !== null ? detailView(detailRow) : listView());
   }
 }

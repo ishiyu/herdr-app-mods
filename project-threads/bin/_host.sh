@@ -105,8 +105,10 @@ host_remove() { # <terminal>
 }
 
 # 報告の印（_lib.sh の set_current_report・clear_current_report）の写しを、host の画面が読めるように terminal に付ける。
-# status と時刻を省くと消す。正本は thread のフォルダのファイルで、bin/ と一覧はこの写しを読まない。
-# 写しを読むのは、thread のフォルダを見ずに terminal だけを並べる画面（herdr-app の sidebar の my-agents の kids.js）
+# status と時刻を省くと消す。正本は thread のフォルダのファイルで、報告済みかの判定には写しを使わない。
+# 写しを読むのは、thread のフォルダを見ずに terminal だけを並べる画面（herdr-app の sidebar の my-agents の kids.js）と、
+# threads/ を読み直すきっかけに時刻の変化を見る一覧（state.js の signatureOf）。読み直した一覧が前の印を読まないよう、
+# 印のファイルを変えてから呼ぶ
 host_show_report() { # <terminal> [<status> <時刻>]
   hc label "$1" "report=${2:-}" "report.at=${3:-}" >/dev/null
 }

@@ -286,7 +286,7 @@ export default class Agents extends View {
   }
 
   // coordinator の行に出す project の thread。読み直すきっかけは project-threads の一覧（main.js）と同じにし、数が一覧と同時に変わるようにする:
-  // thread の terminal の変化（signatureOf）、threads/ の監視（報告の印・質問の書き込み・片付け。threadsChanged）、
+  // thread の terminal の変化（報告の写しのラベルを含む。signatureOf）、threads/ の監視（報告の印・質問の書き込み・片付け。threadsChanged）、
   // thread.json がまだ書かれていない thread の terminal があるうちの 1 秒ごとの読み直し（unreadThreadIds）。
   // `all`: terminals()。描くたびに呼ぶ。描かなかった project は render が this.projects から外し、監視も止まる
   threadsOf(project, all, cx) {
@@ -340,7 +340,7 @@ export default class Agents extends View {
         try {
           changed = await watchFolder(`${project}/threads`);
         } catch (e) {
-          // 監視が止まると、報告・質問の書き込み・片付けが次の thread の terminal の変化まで数に出ない。黙って止めず hover に出す
+          // 監視が止まると、質問の書き込みと片付けが次の thread の terminal の変化（報告と入力のラベルを含む）まで数に出ない。黙って止めず hover に出す
           p.watchError = String(e?.message ?? e);
           cx.notify();
           return;
@@ -670,7 +670,7 @@ export default class Agents extends View {
       if (p.error !== null) return { text: "?", tip: `threads/ を読めません: ${p.error}`, need: null };
       if (p.threads === null) return null;
       const counts = threadCounts(p.threads, all);
-      const watch = p.watchError === null ? "" : `\nthreads/ を監視できません（報告・質問の書き込み・片付けは、thread の terminal が次に変わるまで数に出ません）: ${p.watchError}`;
+      const watch = p.watchError === null ? "" : `\nthreads/ を監視できません（質問の書き込みと片付けは、次の thread の報告か terminal の変化まで数に出ません）: ${p.watchError}`;
       // counts は一覧のタブ（TABS）の順で、先頭が要対応
       return { text: countsLabel(counts), tip: `${countsTip(counts)}${watch}`, need: counts[0] };
     };
