@@ -125,12 +125,11 @@ disallows_unused_tools() { # <claude の引数の JSON 配列> [足して外す�
     "$(jq -r '.[index("--disallowedTools") + 1]' <<<"$1")" "外すツール"
   [[ "$(jq -r '.[index("--disallowedTools") + 2]' <<<"$1")" == --* ]] || ng "外すツールの直後が別のオプションでない: $1"
 }
-# 常駐の形（start の --lean）の thread の claude に渡す引数。skill の一覧を切り、使わないツールを足して外すほかは、いつもの形と同じ
+# 常駐の形（start の --lean）の thread の claude に渡す引数。使わないツールを足して外すほかは、いつもの形と同じ
 launched_lean() { # <claude の引数の JSON 配列>
-  disallows_unused_tools "$1" "Agent,AskUserQuestion,Artifact"
-  eq "1" "$(jq -r 'indices("--disable-slash-commands") | length' <<<"$1")" "skill の一覧を切る指定の数"
-  # MCP をまとめて切ると claude.ai の connector も、--bare は報告の hook も消える
-  eq "null null" "$(jq -r '"\(index("--strict-mcp-config")) \(index("--bare"))"' <<<"$1")" "常駐の形で使わない指定"
+  disallows_unused_tools "$1" "Skill,Agent,AskUserQuestion,Artifact"
+  # --strict-mcp-config は claude.ai の connector も、--bare は報告の hook も、--disable-slash-commands は画面の /exit も切る
+  eq "[]" "$(jq -c 'map(select(. == "--strict-mcp-config" or . == "--bare" or . == "--disable-slash-commands"))' <<<"$1")" "常駐の形で使わない指定"
 }
 # claude に --plugin-dir で渡す plugin のフォルダを、渡した順に 1 行ずつ
 plugin_dirs() { # <claude の引数の JSON 配列>
@@ -1324,15 +1323,13 @@ test_message_resume_keeps_lean_of_start() {
   "$BIN/message" "$PROJECT" t001 "続きをお願い" >/dev/null || ng "message が失敗"
   launched_lean "$(jq -c .foreground.argv "$STUB_STATE/get-t901.json")"
   eq "true" "$(jq -r .lean "$PROJECT/threads/t001/thread.json")" "thread.json の lean"
-  local updated argv
+  local updated
   updated="$(jq 'del(.lean)' "$PROJECT/threads/t001/thread.json")"
   printf '%s\n' "$updated" > "$PROJECT/threads/t001/thread.json"
   rm "$STUB_STATE/get-t901.json"
   echo t902 > "$STUB_STATE/next-address"
   "$BIN/message" "$PROJECT" t001 "続きをお願い" >/dev/null || ng "欄の無い thread の message が失敗"
-  argv="$(jq -c .foreground.argv "$STUB_STATE/get-t902.json")"
-  disallows_unused_tools "$argv"
-  eq "null" "$(jq -r 'index("--disable-slash-commands")' <<<"$argv")" "欄の無い thread では skill の一覧を切らない"
+  disallows_unused_tools "$(jq -c .foreground.argv "$STUB_STATE/get-t902.json")"
 }
 
 # 指定ができる前に起動した thread（thread.json に chrome が無い）は、user の既定で Chrome が有効のまま起動していたので、

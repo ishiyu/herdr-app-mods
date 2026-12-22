@@ -648,10 +648,11 @@ thread_effort() { # <model>
 # --disallowedTools は可変長の引数で、後ろの位置引数まで飲み込む（thread の最初のメッセージが deny のルールとして
 # 読まれ、thread が入力待ちで止まる）ので、渡すときは直後に別のオプションを置く
 UNUSED_TOOLS="Workflow,ScheduleWakeup,ReportFindings,ListAgents,ShareOnboardingGuide"
-# 常駐の thread（start の --lean）の claude から、UNUSED_TOOLS のほかに外すツール。Agent を外すと、agent の一覧も載らない。
+# 常駐の thread（start の --lean）の claude から、UNUSED_TOOLS のほかに外すツール。Skill を外すと skill の一覧も、Agent を外すと
+# agent の一覧も載らない。--disable-slash-commands でも skill の一覧は消えるが、画面の /exit まで効かなくなるので使わない。
 # Artifact を外すと、claude.ai の connector を残したまま、claude-artifacts の MCP server だけがつながらなくなる（Claude Code は、
 # Artifact の deny があるとこの server をつながない）。--strict-mcp-config はほかの MCP server まで切るので使わない
-LEAN_UNUSED_TOOLS="Agent,AskUserQuestion,Artifact"
+LEAN_UNUSED_TOOLS="Skill,Agent,AskUserQuestion,Artifact"
 
 # thread の skill の一覧で説明を残す skill を 1 行に 1 つ書いたファイル（user が手で書く）。載せていない skill は説明を外して
 # 名前だけにする。一覧の説明は thread の毎回の入力に載るので、新しく足した skill が何もしなくても入力を増やさないようにする。
@@ -808,7 +809,7 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   shift 8
   local settings address status notified="" screen transcript offset=0 progress=none received_at="" check_at=0 resent=0 reason="" i effort
   local running="" run_out=""
-  local connectors_off chrome_flag=--no-chrome lean_flag=() tools_off="$UNUSED_TOOLS" config_env=()
+  local connectors_off chrome_flag=--no-chrome tools_off="$UNUSED_TOOLS" config_env=()
   effort="$(thread_effort "$model")" || return 1
   # project が Claude の設定フォルダ（アカウント）を持つなら、thread の claude に CLAUDE_CONFIG_DIR を渡す。hc run は呼び出し元の
   # 環境変数を子に渡さず、CLI に渡すオプションも無いので、env で付けてから claude を exec させる。前面のプロセスは claude になり
@@ -820,12 +821,9 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   # system prompt の節・MCP の指示・遅延ツールの名前 20 件が毎回の入力に載る。user の既定（claudeInChromeDefaultEnabled）に
   # 左右されないよう、どちらの場合も明示して渡す。再開では、起動のときに切った会話にも --chrome で戻せる
   if [[ "$chrome" == true ]]; then chrome_flag=--chrome; fi
-  # 常駐の thread（start の --lean）は、決まった手順を定期実行で繰り返し、context が大きくなるたびに作り直す。使わない skill の
-  # 一覧（Skill ツールも消える）とツールを読み込まずに、起動直後の入力を小さくする
-  if [[ "$lean" == true ]]; then
-    lean_flag=(--disable-slash-commands)
-    tools_off="$UNUSED_TOOLS,$LEAN_UNUSED_TOOLS"
-  fi
+  # 常駐の thread（start の --lean）は、決まった手順を定期実行で繰り返し、context が大きくなるたびに作り直す。使わない一覧と
+  # ツールを読み込まずに、起動直後の入力を小さくする
+  if [[ "$lean" == true ]]; then tools_off="$UNUSED_TOOLS,$LEAN_UNUSED_TOOLS"; fi
   # project の threadConnectors（bin/connectors が書く）が false なら、claude.ai の connector（Datadog・Slack・Claude Docs など）を
   # 切る。使わない project でも、遅延ツールの名前の一覧（Datadog だけで約 500 件）と MCP の指示が、thread と subagent の毎回の
   # 入力に載る。欄が無ければ切らない（欄ができる前に作った project。bin/open が新しく作る project は false から始まる）。
@@ -869,7 +867,7 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   # --outlive-parent: hc の子は既定で親と一緒に終わる。coordinator を閉じても thread を残す。
   # defer-artifact は Artifact を遅延ロードにする Claude Code の plugin。coordinator 用の command がある plugin/ は渡さない
   if ! run_out="$(hc run --bg --json --outlive-parent --cwd "$dir" --label "$SESSION_LABEL=$session" -- \
-    ${config_env[@]+"${config_env[@]}"} claude --model "$model" --effort "$effort" "$chrome_flag" ${lean_flag[@]+"${lean_flag[@]}"} --permission-mode auto --disallowedTools "$tools_off" --name "$display" \
+    ${config_env[@]+"${config_env[@]}"} claude --model "$model" --effort "$effort" "$chrome_flag" --permission-mode auto --disallowedTools "$tools_off" --name "$display" \
     --append-system-prompt-file "$dir/system-prompt.md" --settings "$settings" --plugin-dir "${bin%/*}/defer-artifact" \
     "$@" "$message")" || ! address="$(jq -er '.address' <<<"$run_out")"; then
     stop_unconfirmed_launch "$session" "$run_out"
