@@ -107,7 +107,9 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 
 thread の最後の報告が、続きの依頼を受けないまま残っていることは、thread のフォルダの `report-current`（`<status> <報告の時刻>` の 1 行。報告の印）で表す。一覧・`cleanup`・`start` の「並行して動く thread」はこのファイルを読む。hc の terminal のラベル（`report`・`report.at`）は、thread のフォルダを見ない sidebar（`my-agents` の `kids.js`）のための写しで、判定には使わない。
 
-印を hc のラベルだけで持っていた版（2026-12-22 まで）から入れ替えたときは、main に取り込んだ直後に 1 回だけ `project-threads/bin/adopt-report-labels` を流す（`--dry-run` で対象を先に見られる）。流さないと、入れ替える前に報告した thread が、次の報告まで一覧で未報告に出る。一覧の mod と `my-agents` も置き直す（置き直すまでは、写しのラベルを読んでこれまでどおり動く）。動いている TUI は開き直す。
+印を hc のラベルだけで持っていた版（2026-12-22 まで）から入れ替えたときは、main に取り込んだ直後に 1 回だけ `project-threads/bin/adopt-report-labels` を流す（`--dry-run` で対象を先に見られる）。流さないと、入れ替える前に報告した thread が、次の報告まで一覧で未報告に出る。hc から読めない thread があると理由を出して失敗するので、少し待って流し直す。一覧の mod と `my-agents` も置き直す（置き直すまでは、写しのラベルを読んでこれまでどおり動く）。動いている TUI は開き直す。
+
+前の版に戻すときは、`bin/` と一緒に一覧の mod・`my-agents` も前の版に置き直す（新しい版の mod は、前の版の `bin/` が書かない印を読むため）。もう一度この版に入れ替えるときは、流す前に全 project の `threads/t*/` の `report-current` と `input-id` を消す。前の版の hook は印を消さないので、残っていると、done の後に続きの依頼を受けた thread が報告済みに出て、`cleanup` の消せる側に入る。
 
 thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submitted`）が前の報告の印を消す。done の後の「coordinator に伝えた？」のような入力に、thread がツールを使わず返事だけで答えたら、Stop の hook（`bin/turn-stopped`）が done の印を付け直す。ツールを使ったターンと、done 以外の報告の後では付け直さない。
 

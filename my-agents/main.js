@@ -670,7 +670,7 @@ export default class Agents extends View {
       if (p.error !== null) return { text: "?", tip: `threads/ を読めません: ${p.error}`, need: null };
       if (p.threads === null) return null;
       const counts = threadCounts(p.threads, all);
-      const watch = p.watchError === null ? "" : `\nthreads/ を監視できません（質問の書き込みと片付けは thread の terminal が変わるまで数に出ません）: ${p.watchError}`;
+      const watch = p.watchError === null ? "" : `\nthreads/ を監視できません（報告・質問の書き込み・片付けは、thread の terminal が次に変わるまで数に出ません）: ${p.watchError}`;
       // counts は一覧のタブ（TABS）の順で、先頭が要対応
       return { text: countsLabel(counts), tip: `${countsTip(counts)}${watch}`, need: counts[0] };
     };

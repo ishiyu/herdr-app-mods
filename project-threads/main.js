@@ -602,7 +602,7 @@ export default class ProjectThreads extends View {
       .when(this.umbrella !== "", (el) => el.child(div().flex_none().px(12).pb(4).truncate().text_size(11.5).text_color(t.muted).child(this.umbrella)))
       .when(this.umbrellaError !== null, (el) => el.child(div().flex_none().px(12).pb(4).text_size(12).text_color(t.blocked).child(`project.json を読めません: ${this.umbrellaError}`)))
       .when(this.watchError !== null, (el) => el.child(div().flex_none().px(12).pb(4).text_size(12).text_color(t.blocked)
-        .child(`threads/ を監視できません（質問の書き込みと片付けは次の thread の報告まで出ません）: ${this.watchError}`)))
+        .child(`threads/ を監視できません（報告・質問の書き込み・片付けは、thread の terminal が次に変わるまで出ません）: ${this.watchError}`)))
       .children(detailRow !== null ? detailView(detailRow) : listView());
   }
 }

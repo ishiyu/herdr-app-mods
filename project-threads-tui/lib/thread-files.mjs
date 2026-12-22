@@ -7,7 +7,8 @@
 import * as fsPromises from "node:fs/promises";
 import { currentReportOf } from "../../project-threads/state.js";
 
-// 報告の印を最後に読む。bin/report は status.json を書き終えてから印を置くので、印を読めたときは、その報告の status.json も読めている
+// 順に読む間に bin/report が書くと、新しい印と前の status.json の組になることがある。印は status.json を書き終えてから置かれるので、
+// 印の変化の知らせで全部を見比べ直せば（handleWatch）そろう
 export const FILES = { thread: "thread.json", status: "status.json", question: "question.md", current: "report-current" };
 // 中身を JSON として読まないファイルの読み方
 const PARSE = { question: (text) => text, current: currentReportOf };

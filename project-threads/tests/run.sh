@@ -991,6 +991,22 @@ test_stop_hook_removes_mark_when_input_arrives_before_marking() {
   eq "" "$(hook_failures)" "印を置く間に入力が来たときの失敗"
 }
 
+# 上の見分けは、入力の hook が input-id を書いてから印を消すことに頼る。逆の順だと、消した後・書く前に置き直された印が残る
+test_prompt_hook_writes_input_id_before_clearing_mark() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 done "終わった" >/dev/null
+  export RACE_DIR="$PROJECT/threads/t001"
+  rm() {
+    if [[ "${*: -1}" == */report-current ]]; then cat "$RACE_DIR/input-id" > "$RACE_DIR/id-when-cleared" 2>/dev/null; fi
+    /bin/rm "$@"
+  }
+  export -f rm
+  submit_prompt "README も直して" || ng "入力の hook が失敗"
+  eq "id:README も直して" "$(cat "$RACE_DIR/id-when-cleared")" "印を消す時点の入力の id"
+  eq "" "$(report_mark_at)" "入力の後の報告の印"
+}
+
 # 後ろの判定の失敗は、hc の失敗も含めて理由を残す。ファイルは直近の 50 件だけを持つ
 test_stop_hook_keeps_recent_failures() {
   done_then_question text
@@ -2184,6 +2200,21 @@ test_report_records_and_tells_coordinator() {
   logged '["hc","label","t900","report=done","report.at='"$at"'"]'
   logged '["hc","send","t100","[thread t001 done] README を直した (詳細: '"$detail"')"]'
   [[ ! -e "$dir/status.json.tmp" ]] || ng "書きかけのファイルが残っている"
+}
+
+# 一覧は報告の印の変化で読み直す。status.json より先に印を置くと、新しい印と前の報告を読み、要約が空のまま残る
+test_report_puts_mark_after_status_json() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  export RACE_DIR="$PROJECT/threads/t001"
+  mv() {
+    if [[ "${*: -1}" == */report-current ]]; then jq -r .summary "$RACE_DIR/status.json" > "$RACE_DIR/summary-when-marked"; fi
+    /bin/mv "$@"
+  }
+  export -f mv
+  echo '{"status":"waiting","summary":"前の報告","at":"2026-01-01T00:00:00Z"}' > "$RACE_DIR/status.json"
+  report_as t900 done "README を直した" >/dev/null || ng "report が失敗"
+  eq "README を直した" "$(cat "$RACE_DIR/summary-when-marked")" "印を置く時点の status.json の要約"
 }
 
 test_report_without_detail() {
@@ -7204,6 +7235,57 @@ test_adopt_report_labels_marks_threads_reported_before_the_switch() {
   rm "$dir/input-id"
   hc label t900 report=done report.at=2026-01-01T00:00:00Z >/dev/null
   [[ "$("$BIN/adopt-report-labels")" == *"0 件" && ! -e "$dir/report-current" ]] || ng "古い報告のラベルから印を作った"
+}
+
+# t001 が needs-you を報告し、印のファイルはまだ無い（入れ替える前に報告した）形
+reported_before_the_switch() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 needs-you "どちらにしますか" >/dev/null
+  clear_report
+}
+
+# hc から読めない thread を「報告なし」と同じに飛ばすと、印の無いまま移行が済んだように見える
+test_adopt_report_labels_fails_when_terminal_unreadable() {
+  reported_before_the_switch
+  touch "$STUB_STATE/get-error"
+  fails "$BIN/adopt-report-labels"
+  [[ "$ERR" == *"$PROJECT/threads/t001"* && "$ERR" == *"もう一度流して"* ]] || ng "読めなかった thread と次の手が出ていない: $ERR"
+  # 読めるようになってから流し直せば作る
+  rm "$STUB_STATE/get-error"
+  "$BIN/adopt-report-labels" >/dev/null || ng "流し直しが失敗"
+  eq "needs-you $(jq -r .at "$PROJECT/threads/t001/status.json")" "$(cat "$PROJECT/threads/t001/report-current")" "流し直しで作った報告の印"
+  # 一覧を取った後に消えた terminal は、読めなかったことに数えない
+  clear_report
+  eval "real_$(declare -f hc)"
+  hc() { if [[ "$1" == get ]]; then return 3; fi; real_hc "$@"; }
+  export -f hc real_hc
+  local out
+  out="$("$BIN/adopt-report-labels")" || ng "消えた terminal で失敗した"
+  [[ "$out" == *"0 件" ]] || ng "消えた terminal の thread に印を作った: $out"
+}
+
+# ラベルを確かめてから印を作るまでの間に、thread が次の報告をした・入力を受けた形。印を作るコマンド（mv か ln）の前後に割り込ませる
+test_adopt_report_labels_yields_to_report_and_input() {
+  reported_before_the_switch
+  export RACE_DIR="$PROJECT/threads/t001" RACE_WITH=report
+  race_before() {
+    if [[ "$1" == */report-current && "$RACE_WITH" == report ]]; then echo "done 2099-01-01T00:00:00Z" > "$RACE_DIR/report-current"; fi
+  }
+  race_after() {
+    if [[ "$1" == */report-current && "$RACE_WITH" == input ]]; then echo id-1 > "$RACE_DIR/input-id"; fi
+  }
+  mv() { race_before "${*: -1}"; /bin/mv "$@" || return; race_after "${*: -1}"; }
+  ln() { race_before "${*: -1}"; /bin/ln "$@" || return; race_after "${*: -1}"; }
+  export -f race_before race_after mv ln
+  [[ "$("$BIN/adopt-report-labels")" == *"0 件" ]] || ng "次の報告をした thread を数えた"
+  eq "done 2099-01-01T00:00:00Z" "$(cat "$RACE_DIR/report-current")" "割り込んだ次の報告の印"
+  clear_report
+  RACE_WITH=input
+  [[ "$("$BIN/adopt-report-labels")" == *"0 件" ]] || ng "入力を受けた thread を数えた"
+  [[ -e "$RACE_DIR/input-id" ]] || ng "入力を割り込ませられていない"
+  [[ ! -e "$RACE_DIR/report-current" ]] || ng "入力を受けた thread に印を残した"
+  [[ -z "$(find "$RACE_DIR" -name 'report-current.tmp.*')" ]] || ng "一時ファイルが残っている"
 }
 
 test_thread_prompt_tells_how_to_answer_keepalive() {

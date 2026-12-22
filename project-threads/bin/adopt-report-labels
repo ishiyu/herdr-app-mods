@@ -9,6 +9,7 @@
 #
 # usage: adopt-report-labels [--dry-run]
 # stdout: 印を作った（--dry-run なら作る）thread を 1 行ずつ「<project>/<id> <status> <時刻>」で出し、最後に件数
+# 終了コード: 確かめられなかった・印を作れなかった thread があれば 1（理由は stderr。ほかの thread の印は作ってある。流し直してよい）
 set -euo pipefail
 
 if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --dry-run ) ]]; then
@@ -22,16 +23,36 @@ source "${BASH_SOURCE[0]%/*}/_lib.sh"
 
 listed="$(hc ls --json | jq -r '.terminals[] | select(.state != "finished") | [.address, .cwd // ""] | @tsv')"
 count=0
+failed=0
 while IFS=$'\t' read -r terminal dir; do
   [[ "$dir" =~ /\.local/hc-projects/[^/]+/threads/t[0-9]+$ && -f "$dir/thread.json" && -f "$dir/status.json" ]] || continue
   [[ ! -e "$dir/$CURRENT_REPORT_FILE" && ! -e "$dir/$INPUT_ID_FILE" ]] || continue
   [[ "$(jq -r '.terminal // empty' "$dir/thread.json")" == "$terminal" ]] || continue
-  # 一覧を取った後に終わった terminal は飛ばす
-  got="$(host_get "$terminal" 2>/dev/null)" || continue
+  rc=0
+  got="$(host_get "$terminal" 2>/dev/null)" || rc=$?
+  # 3 は一覧を取った後に消えた terminal。それ以外の失敗を黙って飛ばすと、印の無いまま移行が済んだように見える
+  if ((rc == 3)); then continue; fi
+  if ((rc != 0)); then
+    echo "${dir} の terminal（${terminal}）を hc から読めないので、印を作るかを確かめていません（hc get が exit ${rc}）" >&2
+    failed=$((failed + 1))
+    continue
+  fi
   IFS=$'\t' read -r status at <<<"$(jq -r '[.labels.report // "", .labels["report.at"] // ""] | join("\t")' <<<"$got")"
   [[ -n "$status" && -n "$at" && "$at" == "$(jq -r '.at // empty' "$dir/status.json")" ]] || continue
   if [[ -z "$DRY_RUN" ]]; then
-    set_current_report "$dir" "$status" "$at"
+    # set_current_report と違い、既にある印を置き換えない（ln は相手があると失敗する）。確かめてから作るまでの間に
+    # thread が次の報告をしていたら、その印が正しい
+    mark="$dir/$CURRENT_REPORT_FILE"
+    printf '%s %s\n' "$status" "$at" > "$mark.tmp.$$"
+    rc=0
+    ln "$mark.tmp.$$" "$mark" 2>/dev/null || rc=$?
+    rm -f "$mark.tmp.$$"
+    if ((rc != 0)); then
+      if [[ -e "$mark" ]]; then continue; fi
+      echo "${dir} に印を作れませんでした（ln が exit ${rc}）" >&2
+      failed=$((failed + 1))
+      continue
+    fi
     # 確かめてから作るまでの間に入力を受けた（bin/prompt-submitted は input-id を書いてから印を消す）
     if [[ -e "$dir/$INPUT_ID_FILE" ]]; then
       clear_current_report "$dir"
@@ -43,3 +64,7 @@ while IFS=$'\t' read -r terminal dir; do
   count=$((count + 1))
 done <<<"$listed"
 echo "${DRY_RUN:+（確認だけ）}報告の印: $count 件"
+if ((failed > 0)); then
+  echo "印を確かめられなかった・作れなかった thread が $failed 件あります（上の理由）。少し待って、同じコマンドをもう一度流してください" >&2
+  exit 1
+fi
