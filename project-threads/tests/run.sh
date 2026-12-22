@@ -705,6 +705,24 @@ test_prompts_ask_with_needs_you() {
     ng "thread の prompt に、質問は needs-you で報告する決まりが無い"
 }
 
+# user の決まりに worktree の作り方があればそれに従い、失敗しても git worktree add で作り直さない。
+# 作り方を 1 つに決めつけると、決まりのスクリプトを飛ばして作られる。名前は coordinator の取り込みと cleanup が当てにする
+test_prompts_follow_user_worktree_rule() {
+  local prompt="$BIN/../prompts/thread.md"
+  grep -qF 'user の CLAUDE.md・rules に worktree の作り方の決まりがあれば、それに従って作る。無ければ `git -C <repo> worktree add ../<repo名>=tmp-<slug> -b tmp/<slug> <base>` で作る' "$prompt" ||
+    ng "thread の prompt に、決まりの作り方に従い、無ければ git worktree add で作る指示が無い"
+  grep -qF '決まりの作り方が失敗したら、終了コードや理由によらず、`git worktree add` の直接実行など別の方法で作り直さず、`blocked` か `needs-you` で報告する' "$prompt" ||
+    ng "thread の prompt に、決まりの作り方が失敗したときに作り直さず報告する指示が無い"
+  # 決まりのスクリプトは worktree を作った後の依存の準備でも失敗する。記録しないと cleanup が片付けず、同じ名前で作り直せない。
+  # 前からあった（ほかの thread が作った）worktree を記録すると、cleanup がそれを消しうる
+  grep -qF '作る前に `../<repo名>=tmp-<slug>` が無く、失敗の後に残っていれば、消さずに `worktrees.txt` に足し、パスを report.md に書く（前からあったなら記録しない）' "$prompt" ||
+    ng "thread の prompt に、失敗の後に残った worktree を記録する指示が無い"
+  grep -qF 'ブランチ `tmp/<slug>`・worktree `../<repo名>=tmp-<slug>`（`<repo>` の隣）で作るだけにする。EnterWorktree は使わない' "$prompt" ||
+    ng "thread の prompt に worktree の名前と EnterWorktree を使わない指示が無い"
+  grep -qF 'main への取り込みと worktree の削除はしない（coordinator が行う）' "$prompt" ||
+    ng "thread の prompt に、取り込みと削除は coordinator が行う指示が無い"
+}
+
 # 質問のファイルの見出しのうち、dot-claude の retrospective が回答済みの質問から読むもの（推奨の答え合わせ）と、一覧の回答欄が読むもの
 test_prompts_keep_question_headings() {
   local prompt="$BIN/../prompts/coordinator.md" heading
