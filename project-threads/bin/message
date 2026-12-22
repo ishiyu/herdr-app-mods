@@ -268,7 +268,7 @@ if [[ -n "$CLAUDE_RUNNING" && -z "$CHROME_NOTE" ]]; then
   )
   # 答えを送った時点で前の報告は済んだことになる。残すと、一覧が作業の終わった後も「あなた待ち」のままになる
   clear_current_report "$DIR"
-  host_show_report "$TERMINAL"
+  show_report_or_warn "$TERMINAL"
   echo "送信 → $THREAD_ID ($TERMINAL)"
   close_question
   exit 0

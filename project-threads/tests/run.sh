@@ -1007,6 +1007,18 @@ test_prompt_hook_writes_input_id_before_clearing_mark() {
   eq "" "$(report_mark_at)" "入力の後の報告の印"
 }
 
+# ラベルは写しなので、消せなくても報告の印と入力の id は変える。失敗は hook の失敗として claude の画面に出す
+test_prompt_hook_updates_files_even_if_label_fails() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 done "終わった" >/dev/null
+  touch "$STUB_STATE/label-fails"
+  fails submit_prompt "README も直して"
+  [[ "$ERR" == *"connection refused"* ]] || ng "失敗の理由が出ていない: $ERR"
+  eq "id:README も直して" "$(cat "$PROJECT/threads/t001/input-id")" "入力の id"
+  eq "" "$(report_mark_at)" "入力の後の報告の印"
+}
+
 # 後ろの判定の失敗は、hc の失敗も含めて理由を残す。ファイルは直近の 50 件だけを持つ
 test_stop_hook_keeps_recent_failures() {
   done_then_question text
@@ -1896,6 +1908,23 @@ test_message_closes_question_with_answer() {
   grep -qx 'user の回答: A（案の名前）' "$REPLY" || ng "送った本文が無い: $(cat "$REPLY")"
 }
 
+# 送った後のラベルの失敗で失敗にすると、答えは届いているのに質問が未回答に残り、coordinator が同じ本文を送り直す
+test_message_closes_question_even_if_label_fails() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 needs-you "案を選んでほしい" >/dev/null
+  ask_question t001
+  touch "$STUB_STATE/label-fails"
+  : > "$STUB_LOG"
+  "$BIN/message" "$PROJECT" t001 "A で" > "$T/out" 2>"$T/err" || ng "ラベルの失敗で message が失敗: $(cat "$T/err")"
+  logged '["hc","send","t900","<hc from=\"t100\">A で</hc>"]'
+  grep -qF "送信 → t001 (t900)" "$T/out" || ng "送ったことが出ていない: $(cat "$T/out")"
+  [[ ! -e "$PROJECT/threads/t001/question.md" ]] || ng "question.md が残っている"
+  eq "" "$(report_mark_at)" "送った後の報告の印"
+  grep -qF "connection refused" "$T/err" || ng "hc の失敗の理由が出ていない: $(cat "$T/err")"
+  grep -qF "sidebar（my-agents）の子の行" "$T/err" || ng "何が変わるかが出ていない: $(cat "$T/err")"
+}
+
 test_message_closes_question_after_resume() {
   open_project 2>/dev/null
   start_thread >/dev/null
@@ -2555,6 +2584,38 @@ test_report_rerun_after_send_failure_only_resends() {
   reports=("$dir"/reports/*)
   eq 1 "${#reports[@]}" "送れた後の詳細の写しの数"
   eq "$at" "$(jq -r .at "$dir/status.json")" "送れた後の status.json の時刻"
+}
+
+# terminal のラベルは sidebar のための写しなので、付けられなくても報告は coordinator に届ける。前は記録だけして黙って終わり、
+# 見張りが送り直す report-pending も残らなかった
+test_report_sends_even_if_label_fails() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  touch "$STUB_STATE/label-fails"
+  local dir="$PROJECT/threads/t001" rc=0 at
+  report_as t900 needs-you "案を選んでほしい" >/dev/null 2>"$T/err" || ng "ラベルの失敗で report が失敗: $(cat "$T/err")"
+  logged '["hc","send","t100","[thread t001 needs-you] 案を選んでほしい"]'
+  at="$(jq -r .at "$dir/status.json")"
+  eq "needs-you $at" "$(cat "$dir/report-current")" "報告の印"
+  [[ ! -e "$dir/report-pending" ]] || ng "送れたのに送れなかった報告が残っている"
+  # 失敗の理由と、何が変わるかを thread に出す
+  grep -qF "connection refused" "$T/err" || ng "hc の失敗の理由が出ていない: $(cat "$T/err")"
+  grep -qF "sidebar（my-agents）の子の行" "$T/err" || ng "何が変わるかが出ていない: $(cat "$T/err")"
+  # 送信も失敗したら、これまでどおり report-pending を残して 3 で終わる
+  touch "$STUB_STATE/send-fails"
+  report_as t900 done "終わった" >/dev/null 2>&1 || rc=$?
+  eq 3 "$rc" "ラベルも送信も失敗したときの終了コード"
+  [[ -f "$dir/report-pending" ]] || ng "送れなかった報告が残っていない"
+  # 同じ報告を打ち直したときも、ラベルの失敗で送信のやり直しを止めない
+  submit_prompt "どうなった？" 2>/dev/null
+  rm "$STUB_STATE/send-fails"
+  : > "$STUB_LOG"
+  report_as t900 done "終わった" > "$T/out" 2>"$T/err" || ng "ラベルの失敗で送り直しが失敗: $(cat "$T/err")"
+  logged '["hc","send","t100","<hc from=\"t900\">[thread t001 done] 終わった'
+  eq "done $(jq -r .at "$dir/status.json")" "$(cat "$dir/report-current")" "打ち直した後の報告の印"
+  [[ ! -e "$dir/report-pending" ]] || ng "送り直したのに送れなかった報告が残っている"
+  grep -qF "sidebar（my-agents）の子の行" "$T/err" || ng "打ち直したときに、何が変わるかが出ていない: $(cat "$T/err")"
 }
 
 # 中身の違う報告は、送れなかった報告があっても新しい報告として記録し、古い報告は送らない

@@ -135,7 +135,7 @@ if [[ -f "$PENDING" && -f "$DIR/status.json" ]]; then
     if [[ -n "$DETAIL_FILE" ]]; then [[ -n "$RECORDED_DETAIL" ]] && cmp -s "$DETAIL_FILE" "$RECORDED_DETAIL"; else [[ -z "$RECORDED_DETAIL" ]]; fi; then
     # 打ち直す前に入力で報告の印が消えていれば、前の記録の時刻で置き直す
     set_current_report "$DIR" "$STATUS" "$RECORDED_AT"
-    host_show_report "$OWN_TERMINAL" "$STATUS" "$RECORDED_AT"
+    show_report_or_warn "$OWN_TERMINAL" "$STATUS" "$RECORDED_AT"
     if "$MOD_DIR/bin/resend-reports" "$PROJECT_DIR" "$THREAD_ID" >/dev/null 2>&1; then
       echo "同じ報告は記録済みなので記録はし直さず、送れていなかった報告を coordinator に送りました"
       exit 0
@@ -195,7 +195,7 @@ jq -n --arg status "$STATUS" --arg summary "$SUMMARY" --arg at "$NOW" --arg expe
 mv "$DIR/status.json.tmp" "$DIR/status.json"
 # 一覧は報告の印の変化で読み直すので、status.json を書き終えてから置く
 set_current_report "$DIR" "$STATUS" "$NOW"
-host_show_report "$OWN_TERMINAL" "$STATUS" "$NOW"
+show_report_or_warn "$OWN_TERMINAL" "$STATUS" "$NOW"
 
 NOTES=""
 if [[ -n "$CONTEXT_TOKENS" ]]; then

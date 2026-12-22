@@ -219,6 +219,15 @@ clear_current_report() { # <thread のフォルダ>
   rm -f "$1/$CURRENT_REPORT_FILE"
 }
 
+# 印を変えた後に、terminal の写しのラベルをそろえる（status と時刻を省くと消す）。写しなので、変えられなくても、何が変わるかを
+# stderr に出して先へ進む（失敗の理由は hc が先に stderr に出す）。ここで止めると、report は記録だけして coordinator に送らずに、
+# message は送った後に質問を未回答のまま残して終わる
+show_report_or_warn() { # <terminal> [<status> <時刻>]
+  if ! host_show_report "$@"; then
+    echo "terminal ${1} の報告のラベルを変えられませんでした（上の hc の出力が理由です）。報告の印（${CURRENT_REPORT_FILE}）は変えてあるので、一覧の見出しと cleanup の判定は正しいままです。sidebar（my-agents）の子の行だけが、次の報告か入力まで、変える前の印（要対応かどうか）のままになります。対応は要りません" >&2
+  fi
+}
+
 # 起動の時点で同じ project で動いている thread を、brief の末尾に添える節として書き出す。並行する thread が同じファイルを
 # 触って取り込みで衝突するのと、テストの全件を重ねて流すのを、起動した thread が前もって判断できるようにする。
 # 動いているとみなすのは、引き継いでおらず（supersededBy なし）、terminal の前面で thread の claude が動いていて（is_claude_with と
