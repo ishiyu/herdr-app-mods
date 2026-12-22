@@ -28,7 +28,11 @@ if [[ "$prompt" == "<task-notification>"* || "$prompt" == "[project-threads keep
   exit 0
 fi
 prompt_id="$(jq -r '.prompt_id // empty' <<<"$input")"
-write_line "$DIR/$INPUT_ID_FILE" "$prompt_id"
+# id を書けなくても（ディスクの空きが無いなど）印とラベルは消し、最後に失敗で終わる。ここで止めると、続きの作業を終えた thread が
+# 報告済みに見え、cleanup の消せる側に入る
+written=0
+write_line "$DIR/$INPUT_ID_FILE" "$prompt_id" || written=$?
 clear_current_report "$DIR"
 host_self
 host_show_report "$REPLY"
+if ((written != 0)); then exit 1; fi

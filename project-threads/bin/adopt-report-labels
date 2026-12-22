@@ -5,7 +5,8 @@
 #
 # 印を作るのは、thread.json の terminal が動いていて、報告のラベルの時刻が status.json と合い、入れ替えの後に報告も入力も
 # 受けていない（印も input-id も無い）thread だけ。何度流しても結果は同じ。
-# hc のラベルから移すためだけのものなので、ここだけは host_* を通さず hc の一覧とラベルを直接読む。
+# hc のラベルから移すためのものなので、host_get の JSON から、hc だけが持つ labels を読む。
+# 入れ替える・戻すの手順の全体は README の「報告の印の版の入れ替え」。
 #
 # usage: adopt-report-labels [--dry-run]
 # stdout: 印を作った（--dry-run なら作る）thread を 1 行ずつ「<project>/<id> <status> <時刻>」で出し、最後に件数
@@ -21,7 +22,10 @@ DRY_RUN="${1:-}"
 # shellcheck source=SCRIPTDIR/_lib.sh
 source "${BASH_SOURCE[0]%/*}/_lib.sh"
 
-listed="$(hc ls --json | jq -r '.terminals[] | select(.state != "finished") | [.address, .cwd // ""] | @tsv')"
+if ! listed="$(host_list)"; then
+  echo "terminal の一覧を hc から読めないので、印を 1 つも作っていません。少し待って、同じコマンドをもう一度流してください" >&2
+  exit 1
+fi
 count=0
 failed=0
 # 確かめられない・書けない thread を黙って飛ばすと、印の無いまま移行が済んだように見える。理由を出して数え、残りの thread へ進む。
@@ -30,6 +34,13 @@ failed=0
 skip_failed() { # <理由>
   echo "${dir}: $1" >&2
   failed=$((failed + 1))
+}
+# 作った印を取り消す。その間に thread が次の報告をして置き換えた印は消さない
+withdraw_mark() {
+  current_report_of "$dir"
+  if [[ "$REPLY" == "$status $at" ]] && ! clear_current_report "$dir"; then
+    skip_failed "作っている間に続きの依頼を受けましたが、印を消せません。$mark を手で消してください"
+  fi
 }
 while IFS=$'\t' read -r terminal dir; do
   # フォルダが無いのは、片付けた thread のフォルダで動き続けている terminal
@@ -73,9 +84,17 @@ while IFS=$'\t' read -r terminal dir; do
     fi
     # 確かめてから作るまでの間に入力を受けた（bin/prompt-submitted は input-id を書いてから印を消す）
     if [[ -e "$dir/$INPUT_ID_FILE" ]]; then
-      if ! clear_current_report "$dir"; then
-        skip_failed "作っている間に入力を受けましたが、印を消せません。$mark を手で消してください"
-      fi
+      withdraw_mark
+      continue
+    fi
+    # 入れ替えの前に始まった前の版の入力の hook は、input-id を書かずにラベルだけを消すので、ラベルも読み直す
+    if ! now="$(host_get "$terminal" 2>/dev/null | jq -er '.labels["report.at"] // ""')"; then
+      withdraw_mark
+      skip_failed "印を作った後に terminal ${terminal} のラベルを hc から読み直せないので、印を取り消しました"
+      continue
+    fi
+    if [[ "$now" != "$at" ]]; then
+      withdraw_mark
       continue
     fi
   fi

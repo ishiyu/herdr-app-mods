@@ -94,6 +94,14 @@ host_find() { # <会話の id>
   jq -r '.terminals[].address' <<<"$listed"
 }
 
+# 動いている terminal を 1 行ずつ「<番号><タブ><起動した作業フォルダ>」で出す。1 つも無ければ何も出さない。
+# host が空の出力を返したときは、「1 つも無い」と読まずに失敗する
+host_list() {
+  local listed
+  listed="$(hc ls --json)" || return 1
+  jq -er '[.terminals[] | select(.state != "finished") | [.address, .cwd // ""] | @tsv] | join("\n")' <<<"$listed"
+}
+
 # 中のプログラムを終わらせる
 host_kill() { # <terminal>
   hc kill "$1"

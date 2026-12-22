@@ -101,33 +101,52 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 
 ## project-threads と hc の境目
 
-`bin/` のスクリプトは hc を直接呼ばず、`bin/_host.sh` の `host_*` だけを使う（1 回だけ流す移行の `bin/adopt-report-labels` を除く）。別の terminal で動かすときは、同じ関数を持つ実装に替える。Claude Code の画面や会話の記録の読み方は `bin/_lib.sh` にあり、host には入れない。一覧を herdr-app の pane に開くところ（`bin/open`・`bin/overview`）は、まだ `herdr-app` を直接呼ぶ。
+`bin/` のスクリプトは hc を直接呼ばず、`bin/_host.sh` の `host_*` だけを使う。別の terminal で動かすときは、同じ関数を持つ実装に替える。Claude Code の画面や会話の記録の読み方は `bin/_lib.sh` にあり、host には入れない。一覧を herdr-app の pane に開くところ（`bin/open`・`bin/overview`）は、まだ `herdr-app` を直接呼ぶ。
 
 ## project-threads の done の後の入力と報告の印
 
 thread の最後の報告が、続きの依頼を受けないまま残っていることは、thread のフォルダの `report-current`（`<status> <報告の時刻>` の 1 行。報告の印）で表す。一覧・`cleanup`・`start` の「並行して動く thread」はこのファイルを読む。hc の terminal のラベル（`report`・`report.at`）は、thread のフォルダを見ない sidebar（`my-agents` の `kids.js`）のための写し。一覧の mod と `my-agents` の件数は、ラベルの時刻の変化を `threads/` を読み直すきっかけにも使う（`threads/` の監視が止まっても報告が遅れないように）が、判定には使わない。`bin/` は印のファイルを変えてからラベルを変える。
-
-印を hc のラベルだけで持っていた版（2026-12-22 まで）からは、次の順で入れ替える。
-
-1. 一度この版を入れて前の版に戻していたときだけ、**main に取り込む前に**、全 project の `threads/t*/` の `report-current` と `input-id` を消す。前の版の hook は印を消さないので、done の後に続きの依頼を受けた thread にも古い印が残っている。取り込んだ瞬間から新しい `cleanup` が印を読むため、残っていると、引き継ぎの片付けやマージの後の自動の片付けが、作業の残る thread を片付ける。前の版はこの 2 つのファイルを読み書きしないので、先に消しても困らない
-2. main に取り込む
-3. すぐに `project-threads/bin/adopt-report-labels` を 1 回流す（`--dry-run` で対象を先に見られる）。流すまでは、入れ替える前に報告した thread が未報告に出るので、2 と 3 の間は `cleanup`・`start`・引き継ぎを使わない（消し過ぎることは無いが、`cleanup` が片付けを残し、`start` が終わった thread を「動いている」に並べる）。確かめられない thread があると理由を出して失敗するので、理由に沿って直すか少し待って、流し直す
-4. 一覧の mod と `my-agents` を置き直す。置き直すまでは、写しのラベルを読んでこれまでどおり動く。3 より先に置き直すと、報告済みの thread が未報告に出る
-5. 動いている TUI を開き直す
-
-前の版に戻すときは、次の順で行う。新しい版の mod と TUI は、前の版の `bin/` が書きも消しもしない印を読み続けるので、残すと報告が反映されない。
-
-1. 一覧の mod と `my-agents` を前の版に置き直す（ラベルは新しい `bin/` も付けるので、先に戻してもそのまま動く）
-2. main を戻す
-3. 動いている TUI を開き直す
-
-どちらの向きでも、見張り・coordinator・thread の開き直しは要らない。見張りと coordinator は印を直接読まず、hook は `bin/` のスクリプトを呼ぶ。
 
 thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submitted`）が前の報告の印を消す。done の後の「coordinator に伝えた？」のような入力に、thread がツールを使わず返事だけで答えたら、Stop の hook（`bin/turn-stopped`）が done の印を付け直す。ツールを使ったターンと、done 以外の報告の後では付け直さない。
 
 - Stop の hook は入力を受け取ったらすぐ終え、判定は後ろのプロセスで行う。claude は hook が終わるまでターンを終えず、アカウントによっては最後の返事を hook が終わった後に会話の記録に書くため。付け直すまでの間（1 秒以内）、一覧では未報告に見える
 - 判定の間に次の入力が来ていたら付け直さない。`bin/prompt-submitted` が thread のフォルダの `input-id` に書く入力の id と、会話の記録にある最後の人の入力の id を比べて見分ける
 - 後ろのプロセスの失敗は、thread のフォルダの `turn-stopped.log` に 1 件 1 行（時刻・終了コード・理由のタブ区切り）で残る。直近の 50 件だけを持つ。失敗しなければファイルはできない。全 thread の分は `tail -n 5 .local/hc-projects/<name>/threads/*/turn-stopped.log` で読める
+
+## project-threads の報告の印の版の入れ替え
+
+報告の印をファイル（`report-current`）で持つ版と、hc のラベルだけで持つ前の版を入れ替える手順。coordinator と thread は main の checkout の `bin/` を直接使うので、main を変えた瞬間に、動いている thread の全部に効く。衝突の解消や revert のやり直しは main の checkout で行わず、作業用の worktree で済ませてから取り込む。見張り・coordinator・thread の開き直しは、どの向きでも要らない。
+
+以下の `bin/` は `project-threads/bin/`。`bin/check-report-labels` は、報告・印・ラベルの食い違いを挙げる（読むだけ）。
+
+### 取り込む
+
+1. 取り込むブランチの worktree の `bin/check-report-labels --working` を流し、「続きの作業中」が出たら、その thread のターンが終わるまで待つ。切り替えの瞬間に次の入力が順番待ちだと、続きの依頼を受けた thread に done の印が付き、`cleanup` の消せる側に入る
+2. `git merge-tree --write-tree main <ブランチ>` が 0 で終わる（衝突しない）ことを見てから、main に `git merge --no-ff <ブランチ>` で取り込む
+3. **間を空けずに** `bin/adopt-report-labels` を流す（`--dry-run` で対象を先に見られる）。失敗したら、出た理由に沿って直すか少し待って、流し直す。1 分おいてもう一度流し、取り込みの瞬間に動いていた報告を拾う（何度流してもよい）
+4. `bin/check-report-labels` を流す。「印だけがある」thread は、会話を見て、続きを受けていたら `report-current` を消す。「ラベルだけが残っている」thread は、続きを受けていたら出力の `hc label` でラベルを消し、受けていなければ 3 を流し直す
+5. 一覧の mod（`project-threads`）と `my-agents` を置き直す。置き直すまでは、写しのラベルを読んでこれまでどおり動く。3 より先に置き直すと、報告済みの thread が未報告に出る
+6. 動いている TUI を開き直す
+
+2 から 4 が済むまで、`cleanup`・`start`・引き継ぎを使わない。印がまだ無いので、`cleanup` は終わった thread も残し、`start` は終わった thread を「動いている」に並べる。この間に、見張りから自動の片付けを取り消した知らせが来たら（理由は「追加の依頼を受けている」と出る）、4 の後に `cleanup <project> --merged` を呼び直す。
+
+### 前の版に戻す
+
+1. `bin/check-report-labels` を流す。「続きの作業中」はターンの終わりを待つ。「ラベルだけが残っている」thread は、出力の `hc label` でラベルを消す（前の版の `cleanup` はラベルで判定するので、残すと、続きの依頼を受けた thread が消せる側に入る）。「印だけがある」thread は、前の版では未報告に出るだけなので、そのままでよい
+2. 一覧の mod と `my-agents` を、取り込む前のコミットのものに置き直す。ラベルはこの版の `bin/` も付けるので、先に戻してもそのまま動く。逆に mod を残すと、前の版の `bin/` が書きも消しもしない印を読み続ける
+3. main で `git revert -m 1 <取り込みのマージコミット>` を行い、できた revert のコミットを控える
+4. 動いている TUI を開き直す
+
+### 戻した後に、もう一度入れる
+
+1. **main に取り込む前に**、残った印を消す。前の版の hook は印を消さないので、続きの依頼を受けた thread にも古い印が残っている。取り込んだ瞬間から `cleanup` が印を読むため、残っていると、引き継ぎの片付けやマージの後の自動の片付けが、作業の残る thread を片付ける。前の版は印を読み書きしないので、先に消しても困らない。project のある repo ごとに、次の `-print` で対象を見てから `-delete` に替えて流し、もう一度 `-print` で 0 件を確かめる
+
+   ```
+   find <repo>/.local/hc-projects -maxdepth 4 -path '*/threads/t*' \( -name report-current -o -name input-id \) -print
+   ```
+
+2. 作業用の worktree で、main から切ったブランチに `git revert <控えた revert のコミット>` をしてから、直しのあるブランチを取り込む。revert をやり直さないと、同じブランチは `Already up to date` で何も入らず、直しを足したブランチは、`bin/` が衝突するか、衝突せずに直しの分だけが入る。`git diff --stat <直しのあるブランチ> HEAD -- project-threads my-agents project-threads-tui` に、main がその後に進めた分のほかの差が無いことを見る
+3. できたブランチを、上の「取り込む」の 1 から取り込む
 
 ## project-threads のキャッシュ切れの引き継ぎ
 
