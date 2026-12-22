@@ -793,9 +793,26 @@ run_stop_hook() { # <stop_hook の引数...>
 hook_failures() {
   if [[ -f "$PROJECT/threads/t001/turn-stopped.log" ]]; then cat "$PROJECT/threads/t001/turn-stopped.log"; fi
 }
+# t001 の claude の会話の記録のパス（偽の hc run が書く場所）
+session_transcript() {
+  printf '%s' "$CLAUDE_CONFIG_DIR/projects/stub/$(jq -r .sessionId "$PROJECT/threads/t001/thread.json").jsonl"
+}
+prompt_input() { # <入力の本文>  claude が UserPromptSubmit の hook に渡す JSON
+  jq -nc --arg p "$1" --arg t "$(session_transcript)" '{hook_event_name: "UserPromptSubmit", prompt: $p, prompt_id: "id:\($p)", transcript_path: $t}'
+}
+# 作業中に送った入力の形。hook は送った時点で動き、入力はまだ会話の記録に渡っていない
+queue_prompt() { # <入力の本文>
+  prompt_input "$1" | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$PROJECT/threads/t001" "$BIN/prompt-submitted"
+}
+# ターンの始めの入力の形。claude は hook が終わってから、入力を user の行として会話の記録に書く（hook が失敗しても書く）。
+# hook の終了コードを返す
 submit_prompt() { # <入力の本文>  UserPromptSubmit の hook を、thread の terminal の環境で動かす
-  jq -nc --arg p "$1" '{hook_event_name: "UserPromptSubmit", prompt: $p, prompt_id: "id:\($p)"}' |
-    HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$PROJECT/threads/t001" "$BIN/prompt-submitted"
+  local transcript code=0
+  transcript="$(session_transcript)"
+  queue_prompt "$1" || code=$?
+  mkdir -p "${transcript%/*}"
+  transcript_lines "human:$1" >> "$transcript"
+  return "$code"
 }
 test_stop_hook_restores_done_label_after_reply_only_turn() {
   open_project 2>/dev/null
@@ -3535,6 +3552,69 @@ test_cleanup_stops_background_work_left_after_done() {
   out="$(cleanup t001)" || ng "消せなかった: $out"
   logged '"kill","t900"'
   [[ ! -e "$PROJECT/threads/t001" ]] || ng "thread のフォルダを移していない"
+}
+
+# 入力で印を消す版の hook が動いた thread（input-id がある）は、terminal が無い・止まっていても、印で続きの依頼を見分ける
+# （issue #18 の場面 1。続きの依頼を受けた後、報告する前に terminal が消えた）
+hooked_done_thread() { # t900 が brief を入力の hook で受けて done を報告し、ターンを終えた形
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  submit_prompt "README を直す"
+  report_as t900 done "終わった" >/dev/null
+  set_status t900 idle
+}
+finish_terminal() {
+  jq '.state = "finished"' "$STUB_STATE/get-t900.json" > "$STUB_STATE/finished.json"
+  mv "$STUB_STATE/finished.json" "$STUB_STATE/get-t900.json"
+}
+test_cleanup_keeps_rerequested_thread_without_terminal() {
+  hooked_done_thread
+  submit_prompt "README も直して"
+  [[ "$(cleanup --verbose)" == *"- t001「README の修正」: done の報告の後に追加の依頼を受けている"* ]] || ng "terminal が動いているときに残していない"
+  finish_terminal
+  [[ "$(cleanup --verbose)" == *"- t001「README の修正」: done の報告の後に追加の依頼を受けている"* ]] || ng "terminal が止まったときに残していない: $(cleanup --verbose)"
+  rm "$STUB_STATE/get-t900.json"
+  [[ "$(cleanup --verbose)" == *"- t001「README の修正」: done の報告の後に追加の依頼を受けている"* ]] || ng "terminal が無いときに残していない: $(cleanup --verbose)"
+  [[ "$(cleanup)" == *"残す thread（1 件）: done の後に追加の依頼 t001"* ]] || ng "短い一覧で残していない: $(cleanup)"
+  # 印の時刻が status.json と合わない（前の報告の印が残っている）ときも残す
+  echo "done 2026-01-01T00:00:00Z" > "$PROJECT/threads/t001/report-current"
+  [[ "$(cleanup)" == *"残す thread（1 件）: done の後に追加の依頼 t001"* ]] || ng "時刻の合わない印で残していない: $(cleanup)"
+}
+
+# done を報告して続きを受けていない thread は、terminal があってもなくても消せる
+test_cleanup_deletes_done_thread_with_or_without_terminal() {
+  hooked_done_thread
+  [[ "$(cleanup)" == *"消せる thread（1 件）"* ]] || ng "terminal が動いているときに消せるに入れていない: $(cleanup --verbose)"
+  finish_terminal
+  [[ "$(cleanup)" == *"消せる thread（1 件）"* ]] || ng "terminal が止まったときに消せるに入れていない: $(cleanup --verbose)"
+  rm "$STUB_STATE/get-t900.json"
+  [[ "$(cleanup)" == *"消せる thread（1 件）"* ]] || ng "terminal が無いときに消せるに入れていない: $(cleanup --verbose)"
+}
+
+# done の後の質問に返事だけで答えた thread は、Stop の hook が印を置き直すので、terminal があってもなくても消せる
+test_cleanup_deletes_thread_that_only_answered_after_done() {
+  hooked_done_thread
+  local transcript
+  transcript="$(session_transcript)"
+  submit_prompt "coordinator に伝えた？"
+  transcript_lines text >> "$transcript"
+  run_stop_hook "$transcript" "はい" "coordinator に伝えた？" || ng "Stop の hook が失敗"
+  [[ "$(cleanup)" == *"消せる thread（1 件）"* ]] || ng "terminal が動いているときに消せるに入れていない: $(cleanup --verbose)"
+  rm "$STUB_STATE/get-t900.json"
+  [[ "$(cleanup)" == *"消せる thread（1 件）"* ]] || ng "terminal が無いときに消せるに入れていない: $(cleanup --verbose)"
+}
+
+# 入力で印を消す版より前に報告した thread（input-id が無い）は、これまでどおり terminal が動いているときだけ印を見る
+test_cleanup_judges_thread_without_input_id_as_before() {
+  open_project 2>/dev/null
+  done_thread t900
+  clear_report
+  [[ ! -e "$PROJECT/threads/t001/input-id" ]] || ng "input-id がある"
+  [[ "$(cleanup)" == *"残す thread（1 件）: done の後に追加の依頼 t001"* ]] || ng "terminal が動いているときに残していない: $(cleanup --verbose)"
+  finish_terminal
+  [[ "$(cleanup)" == *"消せる thread（1 件）"* ]] || ng "terminal が止まったときの判定が変わった: $(cleanup --verbose)"
+  rm "$STUB_STATE/get-t900.json"
+  [[ "$(cleanup)" == *"消せる thread（1 件）"* ]] || ng "terminal が無いときの判定が変わった: $(cleanup --verbose)"
 }
 
 test_cleanup_rejudges_before_deleting() {

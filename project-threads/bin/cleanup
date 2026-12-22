@@ -7,7 +7,8 @@
 # 残す thread は理由の種類ごとに id を並べる。--verbose を付けると、消すものの全部と、残す thread の題名と理由の全文を出す。
 #
 # 消せるのは、次をすべて満たす thread:
-#   - 最後の報告が done で、その後に追加の依頼を受けていない（報告の印（report-current）の時刻が status.json と合う）
+#   - 最後の報告が done で、その後に追加の依頼を受けていない（報告の印（report-current）の時刻が status.json と合う）。
+#     terminal が無い・止まっている thread では、入力の hook が input-id を残しているときだけ見る（無ければ印が入力で消えない版）
 #   - terminal が作業中・許可待ち・エラーでない。claude がターンを終えていて、バックグラウンドのコマンドか subagent が
 #     動いているだけ（hc には working と出る）なら作業中とみなさず、terminal と一緒に止める
 #   - worktrees.txt に記録した worktree がどれも、未コミットの変更（追跡していないファイルを含む）が無く、
@@ -601,11 +602,16 @@ judge_thread() { # <thread の id>
       blocked) add_problem "許可待ち" "許可待ち"; return ;;
       error) add_problem "エラー" "エラー"; return ;;
     esac
-    # message と thread の入力の hook は報告の印を消す（返事だけで答えたターンの後は Stop の hook が done に置き直す）。
-    # 印の時刻が合わなければ、done の後に続きを頼まれている。
-    # 引き継いだ thread には送らないので見ない
+  fi
+  # message と thread の入力の hook は報告の印を消す（返事だけで答えたターンの後は Stop の hook が done に置き直す）。
+  # 印の時刻が合わなければ、done の後に続きを頼まれている。
+  # terminal が無い・止まっていても、入力の hook が input-id を残していれば（入力で印を消す版の hook が動いた）印で見分ける。
+  # 見ないと、続きの作業の途中で terminal が消えた thread が、status.json の done だけで消せる側に入る。
+  # input-id の無い thread は入力で印が消えない版で報告したので、これまでどおり terminal が動いているときだけ見る。
+  # 引き継いだ thread には送らないので見ない
+  if [[ -z "$successor" ]] && [[ "$TERMINAL_STATE" == "live" || -e "$dir/$INPUT_ID_FILE" ]]; then
     current_report_of "$dir"
-    if [[ -z "$successor" && "${REPLY#* }" != "$report_at" ]]; then
+    if [[ "${REPLY#* }" != "$report_at" ]]; then
       add_problem "done の報告の後に追加の依頼を受けている" "done の後に追加の依頼"
       return
     fi
