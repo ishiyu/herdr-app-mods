@@ -107,9 +107,21 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 
 thread の最後の報告が、続きの依頼を受けないまま残っていることは、thread のフォルダの `report-current`（`<status> <報告の時刻>` の 1 行。報告の印）で表す。一覧・`cleanup`・`start` の「並行して動く thread」はこのファイルを読む。hc の terminal のラベル（`report`・`report.at`）は、thread のフォルダを見ない sidebar（`my-agents` の `kids.js`）のための写し。一覧の mod と `my-agents` の件数は、ラベルの時刻の変化を `threads/` を読み直すきっかけにも使う（`threads/` の監視が止まっても報告が遅れないように）が、判定には使わない。`bin/` は印のファイルを変えてからラベルを変える。
 
-印を hc のラベルだけで持っていた版（2026-12-22 まで）から入れ替えたときは、main に取り込んだ直後に 1 回だけ `project-threads/bin/adopt-report-labels` を流す（`--dry-run` で対象を先に見られる）。流さないと、入れ替える前に報告した thread が、次の報告まで一覧で未報告に出る。hc から読めない thread があると理由を出して失敗するので、少し待って流し直す。一覧の mod と `my-agents` も置き直す（置き直すまでは、写しのラベルを読んでこれまでどおり動く）。動いている TUI は開き直す。
+印を hc のラベルだけで持っていた版（2026-12-22 まで）からは、次の順で入れ替える。
 
-前の版に戻すときは、`bin/` と一緒に一覧の mod・`my-agents` も前の版に置き直す（新しい版の mod は、前の版の `bin/` が書かない印を読むため）。もう一度この版に入れ替えるときは、流す前に全 project の `threads/t*/` の `report-current` と `input-id` を消す。前の版の hook は印を消さないので、残っていると、done の後に続きの依頼を受けた thread が報告済みに出て、`cleanup` の消せる側に入る。
+1. 一度この版を入れて前の版に戻していたときだけ、**main に取り込む前に**、全 project の `threads/t*/` の `report-current` と `input-id` を消す。前の版の hook は印を消さないので、done の後に続きの依頼を受けた thread にも古い印が残っている。取り込んだ瞬間から新しい `cleanup` が印を読むため、残っていると、引き継ぎの片付けやマージの後の自動の片付けが、作業の残る thread を片付ける。前の版はこの 2 つのファイルを読み書きしないので、先に消しても困らない
+2. main に取り込む
+3. すぐに `project-threads/bin/adopt-report-labels` を 1 回流す（`--dry-run` で対象を先に見られる）。流すまでは、入れ替える前に報告した thread が未報告に出るので、2 と 3 の間は `cleanup`・`start`・引き継ぎを使わない（消し過ぎることは無いが、`cleanup` が片付けを残し、`start` が終わった thread を「動いている」に並べる）。確かめられない thread があると理由を出して失敗するので、理由に沿って直すか少し待って、流し直す
+4. 一覧の mod と `my-agents` を置き直す。置き直すまでは、写しのラベルを読んでこれまでどおり動く。3 より先に置き直すと、報告済みの thread が未報告に出る
+5. 動いている TUI を開き直す
+
+前の版に戻すときは、次の順で行う。新しい版の mod と TUI は、前の版の `bin/` が書きも消しもしない印を読み続けるので、残すと報告が反映されない。
+
+1. 一覧の mod と `my-agents` を前の版に置き直す（ラベルは新しい `bin/` も付けるので、先に戻してもそのまま動く）
+2. main を戻す
+3. 動いている TUI を開き直す
+
+どちらの向きでも、見張り・coordinator・thread の開き直しは要らない。見張りと coordinator は印を直接読まず、hook は `bin/` のスクリプトを呼ぶ。
 
 thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submitted`）が前の報告の印を消す。done の後の「coordinator に伝えた？」のような入力に、thread がツールを使わず返事だけで答えたら、Stop の hook（`bin/turn-stopped`）が done の印を付け直す。ツールを使ったターンと、done 以外の報告の後では付け直さない。
 

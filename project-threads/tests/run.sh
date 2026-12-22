@@ -7335,6 +7335,52 @@ test_adopt_report_labels_fails_when_terminal_unreadable() {
   [[ "$out" == *"0 件" ]] || ng "消えた terminal の thread に印を作った: $out"
 }
 
+# 読むファイルや hc の出力が壊れた thread・書けない thread があっても、ほかの thread の印は作り、最後に失敗で終わる。
+# bash は [[ ]] や <<< の中の $(...) の失敗で止まらないので、壊し方ごとに確かめる
+adopt_fails_only_for_t001() { # <壊し方の名前>
+  local good="$PROJECT/threads/t002"
+  rm -f "$good/report-current"
+  fails "$BIN/adopt-report-labels"
+  [[ "$ERR" == *"$PROJECT/threads/t001"* && "$ERR" == *"1 件あります"* ]] || ng "$1: 対象の thread と件数が出ていない: $ERR"
+  [[ ! -e "$PROJECT/threads/t001/report-current" ]] || ng "$1: 確かめられない thread に印を作った"
+  eq "done $(jq -r .at "$good/status.json")" "$(cat "$good/report-current")" "$1: ほかの thread の印"
+}
+test_adopt_report_labels_fails_on_broken_files() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 done "終わった" >/dev/null
+  echo t901 > "$STUB_STATE/next-address"
+  start_thread >/dev/null
+  report_as t901 done "終わった" >/dev/null
+  clear_report
+  local dir="$PROJECT/threads/t001" file
+  for file in status.json thread.json; do
+    cp "$dir/$file" "$T/keep"
+    printf '{"at": ' > "$dir/$file"
+    adopt_fails_only_for_t001 "$file が途中まで"
+    : > "$dir/$file"
+    adopt_fails_only_for_t001 "$file が空"
+    cp "$T/keep" "$dir/$file"
+  done
+  cp "$dir/status.json" "$T/keep"
+  echo '{"status":"done"}' > "$dir/status.json"
+  adopt_fails_only_for_t001 "status.json に at が無い"
+  cp "$T/keep" "$dir/status.json"
+  chmod u-w "$dir"
+  adopt_fails_only_for_t001 "thread のフォルダに書けない"
+  chmod u+w "$dir"
+  eval "real_$(declare -f hc)"
+  hc() { if [[ "$1 $2" == "get t900" ]]; then printf '{'; else real_hc "$@"; fi; }
+  export -f hc real_hc
+  adopt_fails_only_for_t001 "hc get の出力が途中まで"
+  # 報告していない thread（ラベルが無い）は、status.json を読めなくても移すものが無い
+  hc() { real_hc "$@"; }
+  export -f hc
+  hc label t900 report= report.at= >/dev/null
+  printf '{' > "$dir/status.json"
+  "$BIN/adopt-report-labels" >/dev/null || ng "移すものの無い thread で失敗した"
+}
+
 # ラベルを確かめてから印を作るまでの間に、thread が次の報告をした・入力を受けた形。印を作るコマンド（mv か ln）の前後に割り込ませる
 test_adopt_report_labels_yields_to_report_and_input() {
   reported_before_the_switch

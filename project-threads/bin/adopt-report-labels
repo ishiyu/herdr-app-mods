@@ -24,38 +24,58 @@ source "${BASH_SOURCE[0]%/*}/_lib.sh"
 listed="$(hc ls --json | jq -r '.terminals[] | select(.state != "finished") | [.address, .cwd // ""] | @tsv')"
 count=0
 failed=0
+# 確かめられない・書けない thread を黙って飛ばすと、印の無いまま移行が済んだように見える。理由を出して数え、残りの thread へ進む。
+# bash は [[ ]] や <<< の中の $(...) の失敗では止まらないので、読むときは必ず代入で受けて終了コードを見る。jq の -e は、
+# 中身が空のファイルと、欄が無いときも失敗にする
+skip_failed() { # <理由>
+  echo "${dir}: $1" >&2
+  failed=$((failed + 1))
+}
 while IFS=$'\t' read -r terminal dir; do
-  [[ "$dir" =~ /\.local/hc-projects/[^/]+/threads/t[0-9]+$ && -f "$dir/thread.json" && -f "$dir/status.json" ]] || continue
+  # フォルダが無いのは、片付けた thread のフォルダで動き続けている terminal
+  [[ "$dir" =~ /\.local/hc-projects/[^/]+/threads/t[0-9]+$ && -d "$dir" ]] || continue
   [[ ! -e "$dir/$CURRENT_REPORT_FILE" && ! -e "$dir/$INPUT_ID_FILE" ]] || continue
-  [[ "$(jq -r '.terminal // empty' "$dir/thread.json")" == "$terminal" ]] || continue
   rc=0
   got="$(host_get "$terminal" 2>/dev/null)" || rc=$?
-  # 3 は一覧を取った後に消えた terminal。それ以外の失敗を黙って飛ばすと、印の無いまま移行が済んだように見える
+  # 3 は一覧を取った後に消えた terminal
   if ((rc == 3)); then continue; fi
-  if ((rc != 0)); then
-    echo "${dir} の terminal（${terminal}）を hc から読めないので、印を作るかを確かめていません（hc get が exit ${rc}）" >&2
-    failed=$((failed + 1))
+  if ((rc != 0)) || ! labels="$(jq -er '[.labels.report // "", .labels["report.at"] // ""] | join("\t")' <<<"$got")"; then
+    skip_failed "terminal ${terminal} のラベルを hc から読めません（hc get が exit ${rc}）"
     continue
   fi
-  IFS=$'\t' read -r status at <<<"$(jq -r '[.labels.report // "", .labels["report.at"] // ""] | join("\t")' <<<"$got")"
-  [[ -n "$status" && -n "$at" && "$at" == "$(jq -r '.at // empty' "$dir/status.json")" ]] || continue
+  IFS=$'\t' read -r status at <<<"$labels"
+  # 報告のラベルが無ければ、移すものが無い
+  [[ -n "$status" && -n "$at" ]] || continue
+  if ! recorded_terminal="$(jq -er '.terminal' "$dir/thread.json")"; then
+    skip_failed "thread.json の terminal を読めません"
+    continue
+  fi
+  [[ "$recorded_terminal" == "$terminal" ]] || continue
+  if ! recorded_at="$(jq -er '.at' "$dir/status.json")"; then
+    skip_failed "status.json の at を読めません"
+    continue
+  fi
+  [[ "$at" == "$recorded_at" ]] || continue
   if [[ -z "$DRY_RUN" ]]; then
     # set_current_report と違い、既にある印を置き換えない（ln は相手があると失敗する）。確かめてから作るまでの間に
     # thread が次の報告をしていたら、その印が正しい
     mark="$dir/$CURRENT_REPORT_FILE"
-    printf '%s %s\n' "$status" "$at" > "$mark.tmp.$$"
+    if ! printf '%s %s\n' "$status" "$at" > "$mark.tmp.$$"; then
+      skip_failed "印を書けません"
+      continue
+    fi
     rc=0
     ln "$mark.tmp.$$" "$mark" 2>/dev/null || rc=$?
-    rm -f "$mark.tmp.$$"
+    rm -f "$mark.tmp.$$" || true
     if ((rc != 0)); then
-      if [[ -e "$mark" ]]; then continue; fi
-      echo "${dir} に印を作れませんでした（ln が exit ${rc}）" >&2
-      failed=$((failed + 1))
+      if [[ ! -e "$mark" ]]; then skip_failed "印を作れません（ln が exit ${rc}）"; fi
       continue
     fi
     # 確かめてから作るまでの間に入力を受けた（bin/prompt-submitted は input-id を書いてから印を消す）
     if [[ -e "$dir/$INPUT_ID_FILE" ]]; then
-      clear_current_report "$dir"
+      if ! clear_current_report "$dir"; then
+        skip_failed "作っている間に入力を受けましたが、印を消せません。$mark を手で消してください"
+      fi
       continue
     fi
   fi
@@ -65,6 +85,6 @@ while IFS=$'\t' read -r terminal dir; do
 done <<<"$listed"
 echo "${DRY_RUN:+（確認だけ）}報告の印: $count 件"
 if ((failed > 0)); then
-  echo "印を確かめられなかった・作れなかった thread が $failed 件あります（上の理由）。少し待って、同じコマンドをもう一度流してください" >&2
+  echo "印を確かめられなかった・作れなかった thread が $failed 件あります（上の理由）。hc から読めなかったものは少し待って、ファイルを読めない・書けないものは直してから、同じコマンドをもう一度流してください" >&2
   exit 1
 fi
