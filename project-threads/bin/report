@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # thread が作業の区切りを報告する: status.json と、詳細の写し（reports/<時刻>-<status>.md）に残し、
-# terminal のラベルを更新して、coordinator に知らせる。thread が呼ぶ。
+# 報告の印（report-current。_lib.sh の set_current_report）を置いて、coordinator に知らせる。thread が呼ぶ。
 #
 # usage: report <done|blocked|needs-you|waiting> <要約> [--within <分>] [--detail-file <Markdown のファイル>]
 #   --within  waiting のときだけ必須。完了見込みまでの分数。過ぎても次の報告が無いと、watch が coordinator に知らせる
@@ -103,17 +103,14 @@ if [[ "$STATUS" == "done" ]]; then
   fi
 fi
 
-if [[ -z "${HC_TERMINAL_ID:-}" ]]; then
-  echo "hc の terminal の中で実行してください（HC_TERMINAL_ID がありません）" >&2
-  exit 1
-fi
-
 MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/_lib.sh
 source "$MOD_DIR/bin/_lib.sh"
+host_self || exit 1
+OWN_TERMINAL="$REPLY"
 
 # thread のフォルダは terminal の起動フォルダから決める。シェルの作業フォルダは thread が移動していることがある
-DIR="$(hc get "$HC_TERMINAL_ID" --json | jq -er '.cwd')"
+DIR="$(host_get "$OWN_TERMINAL" | jq -er '.cwd')"
 if [[ ! -f "$DIR/thread.json" || "$(basename "$(dirname "$DIR")")" != "threads" ]]; then
   echo "この terminal は thread ではありません（$DIR に thread.json が無い）" >&2
   exit 1
@@ -128,7 +125,7 @@ PENDING="$DIR/report-pending"
 send_failed_note() {
   echo "報告は記録してあります（status.json・一覧のラベル・詳細の写し）。送れなかった報告は見張りが 1 分ごとに送り直し、coordinator の許可の確認や認証の待ちが解けると届きます。この report を打ち直したり、送り直しを繰り返すループを作ったりしないでください。報告はこれで済んでいるので、作業を続けるかターンを終えてください" >&2
 }
-# 送れずに終わった後、thread が同じ報告を打ち直したら、記録（status.json・ラベルの時刻・詳細の写し）はし直さず、送信だけをやり直す。
+# 送れずに終わった後、thread が同じ報告を打ち直したら、記録（status.json・報告の印の時刻・詳細の写し）はし直さず、送信だけをやり直す。
 # 打ち直すたびに写しが増え、status.json の時刻も変わると、一覧と cleanup が別の報告と見る（m-ai-player の t084 は 13 回打ち直した）。
 # 同じ報告とみなすのは、status・要約が同じで、詳細の中身が前の写しと同じ（どちらも詳細なしを含む）とき。waiting の見込みは前のまま
 if [[ -f "$PENDING" && -f "$DIR/status.json" ]]; then
@@ -136,8 +133,9 @@ if [[ -f "$PENDING" && -f "$DIR/status.json" ]]; then
     <<<"$(jq -r '.status, (.summary | gsub("\n"; " ")), .detail // "", .at' "$DIR/status.json")"
   if [[ "$RECORDED_STATUS" == "$STATUS" && "$RECORDED_SUMMARY" == "${SUMMARY//$'\n'/ }" ]] &&
     if [[ -n "$DETAIL_FILE" ]]; then [[ -n "$RECORDED_DETAIL" ]] && cmp -s "$DETAIL_FILE" "$RECORDED_DETAIL"; else [[ -z "$RECORDED_DETAIL" ]]; fi; then
-    # 打ち直す前に入力でラベルが消えていれば、前の記録の時刻で付け直す
-    hc label "$HC_TERMINAL_ID" "report=$STATUS" "report.at=$RECORDED_AT" >/dev/null
+    # 打ち直す前に入力で報告の印が消えていれば、前の記録の時刻で置き直す
+    set_current_report "$DIR" "$STATUS" "$RECORDED_AT"
+    host_show_report "$OWN_TERMINAL" "$STATUS" "$RECORDED_AT"
     if "$MOD_DIR/bin/resend-reports" "$PROJECT_DIR" "$THREAD_ID" >/dev/null 2>&1; then
       echo "同じ報告は記録済みなので記録はし直さず、送れていなかった報告を coordinator に送りました"
       exit 0
@@ -173,7 +171,7 @@ if [[ -z "$SESSION" ]] || ! CONTEXT_TOKENS="$(context_tokens_of "$SESSION")"; th
   echo "context の大きさを取れませんでした（会話の記録が無いか、形式が変わった）。報告には付けません" >&2
 fi
 # thread が done を報告したら、coordinator が前の報告から書いた質問（question.md）は答えを待たずに済んだ（thread が自分で先へ進んだ）。
-# 残すと一覧に古い質問が出続ける。一覧が 1 回の読み直しで済むよう status.json とラベルより先に閉じる。
+# 残すと一覧に古い質問が出続ける。一覧が 1 回の読み直しで済むよう status.json と報告の印より先に閉じる。
 # 閉じられなくても報告は通す（報告が coordinator に届かなくなるほうが困る）。
 # blocked / needs-you では閉じない（coordinator が質問を書き直す）。waiting でも閉じない（答えを待ちながら別の作業の待ちに入ることがある）
 if [[ "$STATUS" == "done" && -f "$DIR/question.md" ]] \
@@ -195,8 +193,9 @@ jq -n --arg status "$STATUS" --arg summary "$SUMMARY" --arg at "$NOW" --arg expe
     + (if $contextTokens == "" then {} else {contextTokens: ($contextTokens | tonumber)} end)' \
   > "$DIR/status.json.tmp"
 mv "$DIR/status.json.tmp" "$DIR/status.json"
-# 一覧の mod はラベルの変化で描き直す。同じ status を続けて報告しても変化になるよう、時刻も付ける
-hc label "$HC_TERMINAL_ID" "report=$STATUS" "report.at=$NOW" >/dev/null
+# 一覧は報告の印の変化で読み直すので、status.json を書き終えてから置く
+set_current_report "$DIR" "$STATUS" "$NOW"
+host_show_report "$OWN_TERMINAL" "$STATUS" "$NOW"
 
 NOTES=""
 if [[ -n "$CONTEXT_TOKENS" ]]; then
@@ -229,8 +228,8 @@ if [[ -n "$COORDINATOR" ]] && is_claude_with "$COORDINATOR" "$PROJECT_DIR/coordi
   # coordinator が許可の確認や認証のダイアログで止まっていると hc send は断る（hc の blocked）。記録は済んでいるので、
   # 送信だけを report-pending に残して見張りに任せ、thread には打ち直さなくてよいことを伝える。
   # 前は set -e で hc の終了コードのまま黙って終わり、thread は記録も失敗したとみて送り直しのループを作った（m-ai-player の t084）
-  if ! send_keeping_draft "$COORDINATOR" "$LINE" >/dev/null; then
-    printf '%s\n%s\n%s\n' "$NOW" "$HC_TERMINAL_ID" "$REPORT_LINE" > "$PENDING.tmp"
+  if ! send_keeping_draft "$COORDINATOR" "$LINE"; then
+    printf '%s\n%s\n%s\n' "$NOW" "$OWN_TERMINAL" "$REPORT_LINE" > "$PENDING.tmp"
     mv "$PENDING.tmp" "$PENDING"
     echo "coordinator (${COORDINATOR}) に報告を送れませんでした（上の hc の出力が理由です。coordinator が許可の確認や認証のダイアログで止まっているときに起きます）。" >&2
     send_failed_note

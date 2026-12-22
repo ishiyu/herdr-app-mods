@@ -17,7 +17,7 @@ import { createInterface } from "node:readline";
 import path from "node:path";
 import { unreadThreadIds, umbrellaLabel } from "../project-threads/state.js";
 import { ThreadFiles } from "./lib/thread-files.mjs";
-import { applyHcMessage, readTriggers } from "./lib/hc-terminals.mjs";
+import { applyHcMessage, newThreadIds } from "./lib/hc-terminals.mjs";
 import { Screen } from "./lib/screen.mjs";
 
 // bin/answer の待ちの上限（一覧の mod と同じ。hc send は coordinator の入力欄に人の書きかけがあると最大 60 秒待つ）
@@ -152,7 +152,7 @@ class App {
       if (!changed) return;
       this.table = table;
       this.screen.setData({ terminals: [...table.values()] });
-      for (const { id } of readTriggers(prev, table, this.project)) this.files.refresh(id).catch(() => {});
+      for (const id of newThreadIds(prev, table, this.project)) this.files.refresh(id).catch(() => {});
       this.checkUnread();
       this.emit();
     });

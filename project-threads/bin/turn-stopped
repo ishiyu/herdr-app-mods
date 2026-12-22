@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # thread の claude の Stop の hook（launch_thread が --settings で渡す）。done を報告した thread に人の入力が来て
-# （UserPromptSubmit の hook の bin/prompt-submitted が報告のラベルを消した）、thread が報告せずに返事だけでターンを終えたら、
-# 前の done の報告のラベルを付け直す。
+# （UserPromptSubmit の hook の bin/prompt-submitted が報告の印を消した）、thread が報告せずに返事だけでターンを終えたら、
+# 前の done の報告の印（report-current）を付け直す。
 # 付け直さないと、「coordinator に伝えた？」のような確認の質問に答えただけの thread が、一覧で未報告（待ち）に出て、
 # cleanup でも「done の後に追加の依頼」として残る（m-ai-player の t086）。
 #
 # 返事だけのターンは、最後の人の入力の後に claude がツールを 1 回も使っていないことで見分ける（user の決定、2026-12-05）。
-# 続きの作業ならツールを使うので、付け直さずにラベルを消したままにする（報告の古い見出しで作業を隠さない）。
+# 続きの作業ならツールを使うので、付け直さずに印を消したままにする（報告の古い見出しで作業を隠さない）。
 # ツールで調べてから答えた確認の質問は消したままになる（安全側に外れる）。ツールを使わずに文だけで返した続きの依頼は done に
 # 戻る（選んだ案の受け入れた損）。
 # 付け直すのは done だけ。needs-you・blocked・waiting に付け直すと、user が答えた後に thread が文だけで聞き返したとき、
 # 古い質問の要約を出し直す。
 #
-# 人の入力は、記録の本体の user の行のうち、isMeta でなく、本文（文字列か text の塊）があり、bin/prompt-submitted がラベルを
+# 人の入力は、記録の本体の user の行のうち、isMeta でなく、本文（文字列か text の塊）があり、bin/prompt-submitted が印を
 # 消さない入力（バックグラウンドの作業の終わりの知らせ <task-notification>、見張りが cache を延ばす [project-threads keepalive]）で
-# ないもの。延ばす入力を人の入力に数えると、続きの作業でラベルが消えたままの done の thread が、延ばす入力に「.」だけを返した
+# ないもの。延ばす入力を人の入力に数えると、続きの作業で印が消えたままの done の thread が、延ばす入力に「.」だけを返した
 # ターンで done に戻る。
 # 入力は claude が stdin に渡す JSON（transcript_path に会話の記録のパス、last_assistant_message にターンの最後の返事の文。
 # Claude Code 2.1.337 で実測）。
@@ -27,11 +27,13 @@
 # タブ区切り）で残す。直近の FAILURES_KEPT 件だけを持つ
 set -euo pipefail
 
+# claude が hook に渡す、claude を起動したフォルダ。thread では thread のフォルダ
+DIR="${CLAUDE_PROJECT_DIR:?}"
 FAILURES_KEPT=50
 
 # 判定を動かし、失敗したら理由を残す
 judge_in_background() {
-  local reason code=0 log="$CLAUDE_PROJECT_DIR/turn-stopped.log"
+  local reason code=0 log="$DIR/turn-stopped.log"
   reason="$("$0" --judge <<<"$input" 2>&1 >/dev/null)" || code=$?
   if ((code == 0)); then return 0; fi
   {
@@ -42,8 +44,6 @@ judge_in_background() {
 }
 
 if [[ "${1:-}" != --judge ]]; then
-  # 失敗を残す場所（claude が hook に渡す、claude を起動したフォルダ。thread では thread のフォルダ）が無ければ、後ろに回す前に失敗する
-  : "${CLAUDE_PROJECT_DIR:?}"
   input="$(cat)"
   # stdout と stderr を引き継ぐと、claude は後ろのプロセスが閉じるまで hook の終わりを待つ
   judge_in_background </dev/null >/dev/null 2>&1 &
@@ -57,27 +57,29 @@ fi
 # 上限は 5 秒ではなく 8〜10 秒ほどになる
 FLUSH_POLLS=100
 
+# shellcheck source=SCRIPTDIR/_lib.sh
+source "${BASH_SOURCE[0]%/*}/_lib.sh"
+
 input="$(cat)"
 transcript="$(jq -r '.transcript_path // empty' <<<"$input")"
 last_message="$(jq -r '.last_assistant_message // empty' <<<"$input")"
 prompt_id="$(jq -r '.prompt_id // empty' <<<"$input")"
-got="$(hc get "$HC_TERMINAL_ID" --json)"
-# 報告したターンか、ラベルを消す入力の無かったターン
-if [[ -n "$(jq -r '.labels["report.at"] // empty' <<<"$got")" ]]; then
+# 報告したターンか、印を消す入力の無かったターン
+current_report_of "$DIR"
+if [[ -n "$REPLY" ]]; then
   exit 0
 fi
-# thread のフォルダは terminal の起動フォルダ（bin/report と同じ）。報告がまだ無ければ付け直すものも無い
-dir="$(jq -er '.cwd' <<<"$got")"
-if [[ ! -f "$dir/status.json" ]]; then exit 0; fi
+# 報告がまだ無ければ付け直すものも無い
+if [[ ! -f "$DIR/status.json" ]]; then exit 0; fi
 # [[ ]] の中で直接読むと、読めない失敗が「done でない」と同じ扱いになって黙って終わる
-status="$(jq -r '.status' "$dir/status.json")"
+status="$(jq -r '.status' "$DIR/status.json")"
 if [[ "$status" != "done" ]]; then exit 0; fi
 # 返事の文の無いターン（取り消した・ツールだけで終えた）は、返事だけのターンと言えないので付け直さない
 if [[ -z "$last_message" ]]; then
   exit 0
 fi
 if [[ -z "$transcript" || ! -f "$transcript" ]]; then
-  echo "会話の記録（${transcript:-hook の入力に transcript_path が無い}）を読めないので、done の報告のラベルを付け直していません" >&2
+  echo "会話の記録（${transcript:-hook の入力に transcript_path が無い}）を読めないので、done の報告の印を付け直していません" >&2
   exit 1
 fi
 # 最後の人の入力から後について、ツールを使ったか（used）と、最後の返事の文が記録に入ったか（written）。
@@ -104,13 +106,14 @@ judge() {
     | .text as $text | {used, human, passed, written: ($text != null and ($last | endswith($text)))}
   ' "$transcript"
 }
-# 記録にある最後の人の入力のほかに、報告のラベルを消した入力があるか（true・false）。bin/prompt-submitted は、ラベルを消すのと
-# 同時に入力の id を input.id に付ける。記録の id と違えば、次の入力が来ていて、その行がまだ記録に無い。
+# 記録にある最後の人の入力のほかに、報告の印を消した入力があるか。bin/prompt-submitted は、印を消す前に
+# 入力の id を input-id に書く。記録の id と違えば、次の入力が来ていて、その行がまだ記録に無い。
 # 時刻では比べない。順番待ちの入力では、UserPromptSubmit の hook は前のターンの途中で動き、次のターンの始まりには動かない
 # （2.1.354 で実測）ので、ターンの終わりより前の時刻になる
 input_arrived() {
-  hc get "$HC_TERMINAL_ID" --json |
-    jq --argjson result "$result" '.labels["input.id"] | . != null and . != $result.human'
+  local id=""
+  if [[ -f "$DIR/$INPUT_ID_FILE" ]]; then read -r id < "$DIR/$INPUT_ID_FILE" || true; fi
+  [[ -n "$id" && "$id" != "$human" ]]
 }
 result="$(judge)"
 polls=0
@@ -119,7 +122,7 @@ while [[ "$(jq -r '.written' <<<"$result")" != true ]]; do
   # 付け直すかは次のターンの hook が決める
   if [[ "$(jq -r '.passed' <<<"$result")" == true ]]; then exit 0; fi
   if ((polls >= FLUSH_POLLS)); then
-    echo "最後の返事が会話の記録（${transcript}）に書かれないので、done の報告のラベルを付け直していません" >&2
+    echo "最後の返事が会話の記録（${transcript}）に書かれないので、done の報告の印を付け直していません" >&2
     exit 1
   fi
   sleep 0.05
@@ -129,10 +132,17 @@ done
 if [[ "$(jq -r '.used' <<<"$result")" != false ]]; then
   exit 0
 fi
-arrived="$(input_arrived)"
-if [[ "$arrived" == true ]]; then exit 0; fi
-hc label "$HC_TERMINAL_ID" report=done "report.at=$(jq -r '.at' "$dir/status.json")" >/dev/null
+human="$(jq -r '.human // empty' <<<"$result")"
+if input_arrived; then exit 0; fi
+at="$(jq -r '.at' "$DIR/status.json")"
+host_self
+set_current_report "$DIR" "done" "$at"
 # 上で確かめてから付けるまでの間に入力が来ていたら、作業中の thread が done に見えるので消す。付けた後に来た入力では
 # bin/prompt-submitted が消す
-arrived="$(input_arrived)"
-if [[ "$arrived" == true ]]; then hc label "$HC_TERMINAL_ID" report= report.at= >/dev/null; fi
+if input_arrived; then
+  clear_current_report "$DIR"
+  exit 0
+fi
+host_show_report "$REPLY" "done" "$at"
+# terminal の写しも同じ。写しを付ける間に来た入力の hook は、写しを先に消していることがある
+if input_arrived; then host_show_report "$REPLY"; fi

@@ -20,7 +20,7 @@
 #     コマンドだけが動いている（hc に working と出る）ときも送らない
 #   - 入力欄が空でない・退避がある: coordinator と違い、Ctrl+S で退避してまでは送らない。thread の claude は次の入力の候補を
 #     切って起動する（launch_thread）ので、入力欄に中身があれば人の書きかけで、触らない
-# 送った入力では、thread の報告のラベルを消さない（bin/prompt-submitted）、done の付け直しの判定で人の入力に数えない
+# 送った入力では、thread の報告の印を消さない（bin/prompt-submitted）、done の付け直しの判定で人の入力に数えない
 # （bin/turn-stopped）。一覧の見出しと cleanup の判定を変えないため。
 # 機会（会話と最後の応答の組）ごとに、project の keepalive.log に 1 行残す（相手の列は thread の id）。
 #
@@ -40,7 +40,7 @@ MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$MOD_DIR/bin/_lib.sh"
 use_claude_config_of "$PROJECT_DIR"
 # 本文を <hc from=…> で包ませない。hook（prompt-submitted・turn-stopped）は入力の先頭の目印で見分ける
-unset HC_TERMINAL_ID
+host_send_unsigned
 
 # watch の CACHE_NOTICE_IDLE_MIN・CACHE_NOTICE_LATEST_MIN と同じ。cache の寿命は最後の要求の開始から 1 時間で、応答の行の時刻は
 # 要求の開始より最大 4 分半ほど遅い（_lib.sh の last_api_call_epoch）
@@ -157,7 +157,7 @@ keep_thread_warm() { # <thread のフォルダ>
     return 0
   fi
   rc=0
-  got="$(hc get "$terminal" --json 2>/dev/null)" || rc=$?
+  got="$(host_get "$terminal" 2>/dev/null)" || rc=$?
   if ((rc == 3)) || { ((rc == 0)) && ! jq -e --arg prompt "$dir/system-prompt.md" "$CLAUDE_WITH_JQ" <<<"$got" >/dev/null; }; then
     decided "$dir" "$session" "$last" skipped not-running "$idle" "$tokens"
     return 0
@@ -171,7 +171,7 @@ keep_thread_warm() { # <thread のフォルダ>
     waiting "$dir" "$session" "$last" "$state"
     return 0
   fi
-  if ! screen="$(hc read "$terminal" --lines 0)" || ! input_box_of "$screen"; then
+  if ! screen="$(host_screen "$terminal")" || ! input_box_of "$screen"; then
     waiting "$dir" "$session" "$last" screen
     return 0
   fi
@@ -183,7 +183,7 @@ keep_thread_warm() { # <thread のフォルダ>
     waiting "$dir" "$session" "$last" draft
     return 0
   fi
-  if ! hc send "$terminal" "$KEEPALIVE_TEXT" >/dev/null; then
+  if ! host_send "$terminal" "$KEEPALIVE_TEXT"; then
     waiting "$dir" "$session" "$last" send-failed
     return 0
   fi

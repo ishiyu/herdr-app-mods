@@ -33,7 +33,7 @@
 - 出すもの: ヘッダ（project の名前・未回答の質問の数・thread の数・umbrella）、4 つのタブ（要対応・作業中・待ち・対応完了）と件数、見出しごとの行（id・質問／回答を送信済みの印・題名・モデル・context の大きさ・経過時間と、質問の一言か報告の要約）。質問（`question.md`）のある行で Enter を押すと質問の Markdown を開く（見出しは太字と下の線、推奨の選択肢は色と「推奨」の印、表は日本語の幅で桁をそろえる）
 - 回答欄: 質問を読んでいる間に選択肢の記号（`A`〜`Z`、小文字も可）を押すと、回答欄の先頭に `A。` を入れて回答欄へ移る。選択肢でない文字（日本語の確定など）を打つと、回答欄へ移ってそのまま入る。Enter は改行、`Ctrl+S` で送る（kitty keyboard protocol で ⌘ が届く terminal では ⌘Enter も）。`Tab` で質問と回答欄を行き来し、`Esc` で一覧に戻る。送るのは mod と同じく coordinator の `bin/answer`（`project.json` の `coordinator.bin`）で、1 行の形も同じ `<id> は <答え>（一覧の回答欄から）`。日本語の変換は terminal が受け持ち、TUI は回答欄のカーソルの位置に terminal のカーソルを置く（変換中の文字がそこに出る）
 - 一覧のキー: `↑↓`（`j` `k`）で行、`←→`（`h` `l`・`Tab`）か `1`〜`4` でタブ、`q` か `Ctrl+C` で終わる
-- 読み方: terminal の状態は `hc events --json` を子のプロセスとして 1 本流して受ける（周期的な `hc ls` はしない。hc には書き込まない）。threads/ のファイルは変わったものだけ読む。きっかけは hc の報告の時刻のラベル（`report.at`）の変化、threads/ の監視（`fs.watch`。macOS では FSEvents）、30 秒ごとの stat の見比べ（mtime・size・inode が変わったファイルだけ開く）。node はファイルを開くたびにセキュリティ製品に待たされうるため。初回は全部の thread を同時に 4 本ずつ読み、新しい thread から出す。`node project-threads-tui/main.mjs --measure-load [--concurrency N] <project のフォルダ>` で初回の読み込みの時間を測れる
+- 読み方: terminal の状態は `hc events --json` を子のプロセスとして 1 本流して受ける（周期的な `hc ls` はしない。hc には書き込まない）。threads/ のファイルは変わったものだけ読む。きっかけは thread の terminal が増えたこと、threads/ の監視（`fs.watch`。macOS では FSEvents）、30 秒ごとの stat の見比べ（mtime・size・inode が変わったファイルだけ開く）。node はファイルを開くたびにセキュリティ製品に待たされうるため。初回は全部の thread を同時に 4 本ずつ読み、新しい thread から出す。`node project-threads-tui/main.mjs --measure-load [--concurrency N] <project のフォルダ>` で初回の読み込みの時間を測れる
 - mod にあって、まだ無いもの: 行を押して thread の画面を開く（`hc attach`）・タブで開く・停止、最後の報告のファイルを開く（質問が回答済みになった後は報告の要約だけを出す）、方針（自律的にやってよいこと・確認すること）の欄
 - テスト: `pnpm -C project-threads-tui test`（`node --test project-threads-tui/tests/*.test.mjs`）
 
@@ -99,12 +99,20 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 - 1 つ目の欄は、名前を「確認した根拠」に改める前の「確かめた根拠」も受け付ける。改める前の指示で起動した thread は、再開しても system prompt が起動時のままで古い名前を書くため。失敗の出力の雛形は新しい名前だけを出す
 - 欄を求める指示は prompt にあるので、新しく起動した thread と `bin/open <name> --new` で開いた coordinator にだけ効く。前に起動した thread も `report` の失敗の出力で欄を知って書き足せる。開き直していない coordinator は 2 欄を読まないが、詳細の写しはこれまでどおり届く
 
-## project-threads の done の後の入力と報告のラベル
+## project-threads と hc の境目
 
-thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submitted`）が前の報告のラベルを消す。done の後の「coordinator に伝えた？」のような入力に、thread がツールを使わず返事だけで答えたら、Stop の hook（`bin/turn-stopped`）が done のラベルを付け直す。ツールを使ったターンと、done 以外の報告の後では付け直さない。
+`bin/` のスクリプトは hc を直接呼ばず、`bin/_host.sh` の `host_*` だけを使う（1 回だけ流す移行の `bin/adopt-report-labels` を除く）。別の terminal で動かすときは、同じ関数を持つ実装に替える。Claude Code の画面や会話の記録の読み方は `bin/_lib.sh` にあり、host には入れない。一覧を herdr-app の pane に開くところ（`bin/open`・`bin/overview`）は、まだ `herdr-app` を直接呼ぶ。
+
+## project-threads の done の後の入力と報告の印
+
+thread の最後の報告が、続きの依頼を受けないまま残っていることは、thread のフォルダの `report-current`（`<status> <報告の時刻>` の 1 行。報告の印）で表す。一覧・`cleanup`・`start` の「並行して動く thread」はこのファイルを読む。hc の terminal のラベル（`report`・`report.at`）は、thread のフォルダを見ない sidebar（`my-agents` の `kids.js`）のための写しで、判定には使わない。
+
+印を hc のラベルだけで持っていた版（2026-12-22 まで）から入れ替えたときは、main に取り込んだ直後に 1 回だけ `project-threads/bin/adopt-report-labels` を流す（`--dry-run` で対象を先に見られる）。流さないと、入れ替える前に報告した thread が、次の報告まで一覧で未報告に出る。一覧の mod と `my-agents` も置き直す（置き直すまでは、写しのラベルを読んでこれまでどおり動く）。動いている TUI は開き直す。
+
+thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submitted`）が前の報告の印を消す。done の後の「coordinator に伝えた？」のような入力に、thread がツールを使わず返事だけで答えたら、Stop の hook（`bin/turn-stopped`）が done の印を付け直す。ツールを使ったターンと、done 以外の報告の後では付け直さない。
 
 - Stop の hook は入力を受け取ったらすぐ終え、判定は後ろのプロセスで行う。claude は hook が終わるまでターンを終えず、アカウントによっては最後の返事を hook が終わった後に会話の記録に書くため。付け直すまでの間（1 秒以内）、一覧では未報告に見える
-- 判定の間に次の入力が来ていたら付け直さない。`bin/prompt-submitted` が terminal のラベル `input.id` に付ける入力の id と、会話の記録にある最後の人の入力の id を比べて見分ける
+- 判定の間に次の入力が来ていたら付け直さない。`bin/prompt-submitted` が thread のフォルダの `input-id` に書く入力の id と、会話の記録にある最後の人の入力の id を比べて見分ける
 - 後ろのプロセスの失敗は、thread のフォルダの `turn-stopped.log` に 1 件 1 行（時刻・終了コード・理由のタブ区切り）で残る。直近の 50 件だけを持つ。失敗しなければファイルはできない。全 thread の分は `tail -n 5 .local/hc-projects/<name>/threads/*/turn-stopped.log` で読める
 
 ## project-threads のキャッシュ切れの引き継ぎ
@@ -148,7 +156,7 @@ coordinator（opus）の prompt cache が切れると、次の入力で会話の
 thread に続きを頼む・質問の答えを送るときに cache が切れていると、受けたターンが会話の全体を書き直すか、context が大きければ `bin/message` が新しい thread に引き継ぐ（作業の文脈を失う）。見張りが `bin/thread-keepalive` を呼び、報告した thread にも coordinator と同じ時間帯・同じ時刻（最後の応答から 50〜55 分）に延ばす入力を送る。
 
 - 送る相手: needs-you・blocked・waiting を報告した thread は時間帯の終わりまで延ばし続ける。done を報告した thread は、報告から 60 分の間の機会（報告の直後の 1 回）だけ延ばす。報告していない thread と、引き継いだ thread（superseded）には送らない。決めた根拠は、直近 14 日の thread 479 本の記録をなぞって、送り方ごとに延ばす費用と、避けられた書き直し・引き継ぎを比べた結果（pj-mod の t155）
-- 本文は `[project-threads keepalive]` で始まり、ツールを呼ばず、report も打たず「.」だけを返すよう求める（thread の prompt にも同じ行がある）。この入力では、UserPromptSubmit の hook（`bin/prompt-submitted`）が報告のラベルを消さず、Stop の hook（`bin/turn-stopped`）が done の付け直しの判定で人の入力に数えないので、一覧の見出しと cleanup の判定は変わらない。延ばしたターンの間（数秒）だけ、thread は作業中と出る
+- 本文は `[project-threads keepalive]` で始まり、ツールを呼ばず、report も打たず「.」だけを返すよう求める（thread の prompt にも同じ行がある）。この入力では、UserPromptSubmit の hook（`bin/prompt-submitted`）が報告の印を消さず、Stop の hook（`bin/turn-stopped`）が done の付け直しの判定で人の入力に数えないので、一覧の見出しと cleanup の判定は変わらない。延ばしたターンの間（数秒）だけ、thread は作業中と出る
 - 送らないとき: coordinator と同じもの（時間帯の外・55 分を過ぎた・cache の寿命が 1h でない・API のエラー・作業中や許可待ち・退避がある）に加え、thread の claude が動いていないとき、入力欄が空でないとき。thread の claude は次の入力の候補を切って起動するので、入力欄に中身があれば人の書きかけとみて、Ctrl+S で退避してまでは送らない。作業中・書きかけ・退避のときは周期ごとに見直す
 - 止め方: coordinator と同じ設定（`coordinator-keepalive.txt`）。thread だけを止める設定は無い
 - 記録: coordinator と同じ `keepalive.log` に、相手の列を thread の id にして残す。done の報告から 60 分を過ぎた機会は `skipped done`、claude が動いていない機会は `skipped not-running`。thread ごとの扱っている機会は `threads/<id>/keepalive-state`、次に見る時刻（epoch 秒）は `threads/<id>/keepalive-due` に置く。見張りは次に見る時刻を過ぎた thread があるときだけ補助を起動する
@@ -267,7 +275,7 @@ Claude in Chrome（ブラウザの操作）は、使わない会話でも system
 
 並行する thread が同じファイル（README の同じ行、テストの同じ場所など）を触ると取り込みで衝突し、テストの全件を同時に流すとマシン全体が重くなる。`bin/start` は、起動の時点で同じ project で動いている thread を brief の末尾に 1 節で添え、起動した thread が前もって判断できるようにする。
 
-- 載せるのは、引き継いでおらず（`thread.json` の `supersededBy` なし）、terminal の前面で thread の claude が動いていて（`message` が送る前に使う判定と同じ）、done を報告した後に止まっていない（報告のラベルが `done` でない。一覧の「報告済み」と同じ）thread。needs-you・waiting で止まっている thread は、続きで同じ worktree を触るので載せる。hc から状態を読めなかった thread は、分からないと添えて載せる
+- 載せるのは、引き継いでおらず（`thread.json` の `supersededBy` なし）、terminal の前面で thread の claude が動いていて（`message` が送る前に使う判定と同じ）、done を報告した後に止まっていない（報告の印が `done` でない。一覧の「報告済み」と同じ）thread。needs-you・waiting で止まっている thread は、続きで同じ worktree を触るので載せる。hc から状態を読めなかった thread は、分からないと添えて載せる
 - 1 行に id・題名・`worktrees.txt` に記録した worktree を並べ、続けて「同じファイルを触るなら report.md に書き、後から取り込まれる側として main へ載せ直す前提で進める。テストの全件など重い処理は重ねて流さない」と書く。動いている thread が無ければ何も足さない
 - `brief.md` にも書く（最初のメッセージが取り消されたとき、thread は `brief.md` を読む）。`message` の引き継ぎは `--handoff-from <前の id>` を渡し、起動の後に止める前の thread を載せない
 - 起動の時点の写しなので、後から起動した thread は載らない。別の project の thread も載せない

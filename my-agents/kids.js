@@ -10,7 +10,7 @@ export const kidStatus = (k, listed) => {
   return s === "error" ? "blocked" : s === "done" ? "idle" : s;
 };
 
-// project-threads の thread が bin/report で terminal に付ける報告のラベル（labels.report）のうち、人の対応を待っているもの。
+// project-threads が terminal に付ける、報告の印の写しのラベル（labels.report。bin/_host.sh の host_show_report）のうち、人の対応を待っているもの。
 // 一覧（project-threads）の要対応のタブに入る「あなた待ち」（needs-you）と「行き詰まり」（blocked）
 const ASKING = new Set(["needs-you", "blocked"]);
 

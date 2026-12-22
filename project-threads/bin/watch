@@ -18,7 +18,7 @@
 # まとめて読む jq 1 回と、会話の記録の古さを見る find 1 回が足される。coordinator の会話の記録は、最後の応答から 50 分たつ
 # 時刻にだけ読む（check_cache）。thread の会話の記録は、補助が書いた次に見る時刻を過ぎた thread があるときだけ、補助が読む
 # （check_thread_cache）。coordinator と watch.pid の確かめはシェルの組み込みで済ませる。
-# coordinator の terminal の確かめ（hc get）や thread の terminal の確かめは、知らせる候補があるときだけ行う。
+# coordinator の terminal の確かめ（host_get）や thread の terminal の確かめは、知らせる候補があるときだけ行う。
 #
 # usage: watch <project のフォルダ> <coordinator の PID> [--once]
 #   coordinator の PID  open は自分の PID を渡す。open はこの後 claude を exec するので、同じ PID が coordinator の claude になる
@@ -127,7 +127,7 @@ terminal_state_of() { # <thread のフォルダ>
   local terminal got
   TERMINAL_STATUS=""
   terminal="$(jq -r '.terminal // empty' "$1/thread.json")"
-  if [[ -n "$terminal" ]] && got="$(hc get "$terminal" --json 2>/dev/null)"; then
+  if [[ -n "$terminal" ]] && got="$(host_get "$terminal" 2>/dev/null)"; then
     { IFS= read -r TERMINAL_STATE; IFS= read -r TERMINAL_STATUS; } <<<"$(jq -r '
       (.state + (if .status.state then "・" + .status.state else "" end)), (.status.state // "")
     ' <<<"$got")"
@@ -343,13 +343,13 @@ keep_cache_warm() { # <会話の id> <最後の応答の epoch 秒> <分> <conte
     keepalive_waiting "$session" "$last" not-running
     return 0
   fi
-  state="$(hc get "$COORDINATOR" --json | jq -r '.status.state // "unknown"')" || state=unknown
+  state="$(host_status "$COORDINATOR")" || state=""
   if [[ "$state" != idle && "$state" != "done" ]]; then
-    keepalive_waiting "$session" "$last" "$state"
+    keepalive_waiting "$session" "$last" "${state:-unknown}"
     return 0
   fi
   in_charge || return 0
-  if ! screen="$(hc read "$COORDINATOR" --lines 0)" || ! input_box_of "$screen"; then
+  if ! screen="$(host_screen "$COORDINATOR")" || ! input_box_of "$screen"; then
     keepalive_waiting "$session" "$last" screen
     return 0
   fi
@@ -364,12 +364,12 @@ keep_cache_warm() { # <会話の id> <最後の応答の epoch 秒> <分> <conte
       keepalive_waiting "$session" "$last" draft
       return 0
     fi
-    if ! hc keys "$COORDINATOR" ctrl+s >/dev/null; then
+    if ! host_keys "$COORDINATOR" ctrl+s; then
       keepalive_waiting "$session" "$last" send-failed
       return 0
     fi
     # 記録に、書きかけを退避したか、候補だったかを残す
-    if ! screen="$(hc read "$COORDINATOR" --lines 0)"; then
+    if ! screen="$(host_screen "$COORDINATOR")"; then
       reason=ctrl-s
     elif input_box_stashed "$screen"; then
       reason=stash
@@ -378,7 +378,7 @@ keep_cache_warm() { # <会話の id> <最後の応答の epoch 秒> <分> <conte
     fi
   fi
   KEEPALIVE_DRAFT=""
-  if ! hc send "$COORDINATOR" "$KEEPALIVE_TEXT" >/dev/null; then
+  if ! host_send "$COORDINATOR" "$KEEPALIVE_TEXT"; then
     echo "prompt cache を延ばす入力を coordinator に送れませんでした。次の見張りで送り直します" >&2
     keepalive_waiting "$session" "$last" send-failed
     return 0
@@ -429,7 +429,7 @@ check_cache() {
   # 作業中・許可待ちの coordinator には送らない。次の周期で見直す
   CACHE_DUE=0
   coordinator_ready || return 0
-  state="$(hc get "$COORDINATOR" --json | jq -r '.status.state // empty')" || return 0
+  state="$(host_status "$COORDINATOR")" || return 0
   [[ "$state" == idle || "$state" == "done" ]] || return 0
   in_charge || return 0
   if ! send_keeping_draft "$COORDINATOR" "[project-threads cache] coordinator の最後の応答から ${idle} 分たち、context は $(format_tokens "$tokens") です。あと数分で prompt cache が切れ、次の入力で会話の全体を書き直します。user に次の 1 行だけを返し、ほかの作業はしないでください: $(handoff_proposal_line "$tokens")" >/dev/null; then

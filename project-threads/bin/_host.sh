@@ -1,0 +1,112 @@
+# coordinator・thread・見張りのプログラムを動かす terminal の側（host）との境目。_lib.sh が source する。単体では実行しない。
+# bin/ のスクリプトは hc を直接呼ばず、ここの host_* だけを使う。別の host で動かすときは、このファイルと同じ関数を持つ実装に替える。
+# shellcheck shell=bash
+#
+# <terminal> は host が付ける番号（hc なら t7）で、project.json の coordinator.terminal と thread.json の terminal に入る。
+# 失敗の理由は host のコマンドが stderr に出したものをそのまま通す。
+
+# 起動した thread の terminal に付ける、会話の id の印の名前。host_launch が付け、host_find が探す
+HOST_SESSION_LABEL=thread.session
+
+# このスクリプトが動いている terminal の番号を REPLY に入れる。host の terminal の外なら理由を出して失敗する
+host_self() {
+  REPLY="${HC_TERMINAL_ID:-}"
+  if [[ -z "$REPLY" ]]; then
+    echo "hc の terminal の中で実行してください（HC_TERMINAL_ID がありません）" >&2
+    return 1
+  fi
+}
+
+# これより後の host_send で、送り手の印（<hc from="...">）を host に付けさせない
+host_send_unsigned() {
+  unset HC_TERMINAL_ID
+}
+
+# terminal の様子を JSON で出す。呼び出し側が読む欄は次だけ:
+#   .state           live なら動いている
+#   .cwd             起動した作業フォルダ（中のプログラムが移動しても変わらない）
+#   .status.state    agent の状態（working / idle / done / blocked / error。分からなければ無い）
+#   .foreground.argv 前面のプログラムの引数
+# 終了コードは、terminal が無ければ 3、読めなければそのほかの 0 でない値
+host_get() { # <terminal>
+  hc get "$1" --json
+}
+
+# agent の状態（host_get の .status.state）を出す。分からなければ空
+host_status() { # <terminal>
+  host_get "$1" | jq -r '.status.state // empty'
+}
+
+# いま見えている画面の文字を出す
+host_screen() { # <terminal>
+  hc read "$1" --lines 0
+}
+
+# キーを押す。人が打っている途中なら、少し途切れるのを待ってから押す
+host_keys() { # <terminal> <キー>
+  hc keys "$1" "$2" >/dev/null
+}
+
+# 本文を貼り付けて Enter を押す。人の書きかけがあれば、最後の打鍵から DRAFT_WAIT_SEC 秒（_lib.sh）まで待つ。
+# 許可の確認などで止まっている（blocked）相手には送らずに失敗する。--wait なら、送ったターンが終わるのを <秒> まで待つ
+host_send() { # [--wait <秒>] <terminal> <本文>
+  if [[ "$1" == --wait ]]; then
+    hc send --wait --timeout "$2" "$3" "$4" >/dev/null
+  else
+    hc send "$1" "$2" >/dev/null
+  fi
+}
+
+# agent が作業を終えるか止まるまで、<秒> を上限に待つ
+host_wait() { # <terminal> <秒>
+  hc wait "$1" --timeout "$2" >/dev/null
+}
+
+# thread の agent を、呼び出し元の terminal が終わっても残る terminal で起動し、番号を出す。会話の id の印を付ける。
+# 失敗したら host の出力を番号の代わりに出す。失敗を返しても terminal は作られていることがある（host_find で探せる）
+host_launch() { # <作業フォルダ> <会話の id> <argv...>
+  local cwd="$1" session="$2" out address
+  shift 2
+  if out="$(hc run --bg --json --outlive-parent --cwd "$cwd" --label "$HOST_SESSION_LABEL=$session" -- "$@")" &&
+    address="$(jq -er '.address' <<<"$out")"; then
+    printf '%s\n' "$address"
+    return 0
+  fi
+  printf '%s\n' "$out"
+  return 1
+}
+
+# 裏で動かす補助（見張りなど）を、呼び出し元の terminal と一緒に終わる子として起動する。終わっても呼び出し元に知らせない。
+# --rm なら、終わった後に terminal を残さない
+host_run_child() { # [--rm] <作業フォルダ> <argv...>
+  local options=(--bg)
+  if [[ "$1" == --rm ]]; then
+    options+=(--rm)
+    shift
+  fi
+  hc run "${options[@]}" --no-notify --json --cwd "$1" -- "${@:2}" >/dev/null
+}
+
+# 会話の id の印が付いた、動いている terminal の番号を 1 行ずつ出す
+host_find() { # <会話の id>
+  local listed
+  listed="$(hc ls --json --label "$HOST_SESSION_LABEL=$1")" || return 1
+  jq -r '.terminals[].address' <<<"$listed"
+}
+
+# 中のプログラムを終わらせる
+host_kill() { # <terminal>
+  hc kill "$1"
+}
+
+# 終わった terminal を消す
+host_remove() { # <terminal>
+  hc rm "$1"
+}
+
+# 報告の印（_lib.sh の set_current_report・clear_current_report）の写しを、host の画面が読めるように terminal に付ける。
+# status と時刻を省くと消す。正本は thread のフォルダのファイルで、bin/ と一覧はこの写しを読まない。
+# 写しを読むのは、thread のフォルダを見ずに terminal だけを並べる画面（herdr-app の sidebar の my-agents の kids.js）
+host_show_report() { # <terminal> [<status> <時刻>]
+  hc label "$1" "report=${2:-}" "report.at=${3:-}" >/dev/null
+}

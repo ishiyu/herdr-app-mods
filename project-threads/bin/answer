@@ -40,7 +40,7 @@ source "$MOD_DIR/bin/_lib.sh"
 
 # hc は送り手の HC_TERMINAL_ID があると本文を <hc from="…"> で包み、coordinator はそれを user の指示として扱わない。
 # mod から呼ぶと無いが、terminal の中から手で呼んだときも包ませない
-unset HC_TERMINAL_ID
+host_send_unsigned
 
 COORDINATOR="$(jq -r '.coordinator.terminal // empty' "$PROJECT_DIR/project.json")"
 if [[ -z "$COORDINATOR" ]]; then

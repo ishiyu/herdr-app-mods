@@ -1,23 +1,27 @@
-// threads/<id>/ の thread.json・status.json・question.md を、変わったものだけ読んで覚えておく。
+// threads/<id>/ の thread.json・status.json・question.md・report-current（報告の印）を、変わったものだけ読んで覚えておく。
 // node（Apple 以外の署名）はファイルの open をセキュリティ製品に待たされる（1 回 数十 ms）ので、周期的に全部を読み直さない。
 // stat は待たされないので、変わったかどうかは stat の mtime・size・inode で見て、変わったファイルだけを開く。
-// 読み直すきっかけは 3 つ: hc の報告の時刻のラベルの変化（refresh）、threads/ の監視（fs.watch。macOS では FSEvents で、
+// 読み直すきっかけは 3 つ: hc に thread の terminal が増えたこと（refresh）、threads/ の監視（fs.watch。macOS では FSEvents で、
 // ファイルを開いて見張るわけではない）、取りこぼしに備えた周期的な stat の見比べ（sweep）
 
 import * as fsPromises from "node:fs/promises";
+import { currentReportOf } from "../../project-threads/state.js";
 
-export const FILES = { thread: "thread.json", status: "status.json", question: "question.md" };
+// 報告の印を最後に読む。bin/report は status.json を書き終えてから印を置くので、印を読めたときは、その報告の status.json も読めている
+export const FILES = { thread: "thread.json", status: "status.json", question: "question.md", current: "report-current" };
+// 中身を JSON として読まないファイルの読み方
+const PARSE = { question: (text) => text, current: currentReportOf };
 const THREAD_ID = /^t\d+$/;
 
 // fs.watch（recursive）が返す threads/ からの相対パスを、読み直す対象にする。
-// { id, file: "thread" | "status" | "question" | "dir" } か、全部を見比べる { sweep: true }、関係なければ null。
+// { id, file: "thread" | "status" | "question" | "current" | "dir" } か、全部を見比べる { sweep: true }、関係なければ null。
 // フォルダの出入り（bin/cleanup が .deleted/ へ移す）は元と先の両方のパスで届くので、どちらも「dir」にする
 export function changeOf(relPath) {
   if (relPath === null || relPath === undefined || relPath === "") return { sweep: true };
   const p = String(relPath).replace(/\\/g, "/").replace(/\/+$/, "");
   let m = /^(?:\.deleted\/)?(t\d+)$/.exec(p);
   if (m) return { id: m[1], file: "dir" };
-  m = /^(t\d+)\/(thread\.json|status\.json|question\.md)$/.exec(p);
+  m = /^(t\d+)\/(thread\.json|status\.json|question\.md|report-current)$/.exec(p);
   if (m) return { id: m[1], file: Object.keys(FILES).find((k) => FILES[k] === m[2]) };
   // 回答済みにすると question.md が questions/ へ移る
   m = /^(t\d+)\/questions(?:\/.*)?$/.exec(p);
@@ -35,7 +39,7 @@ export class ThreadFiles {
     this.dir = `${project}/threads`;
     this.fs = fs;
     this.onChange = onChange;
-    // id → { values: { thread, status, question }, stamps: { thread, status, question }, error }
+    // id → { values, stamps, error }。values と stamps の鍵は FILES と同じ
     this.entries = new Map();
     // 同じ thread の読み直しを重ねない（id → 実行中の Promise）
     this.queue = new Map();
@@ -84,8 +88,8 @@ export class ThreadFiles {
       entry.stamps[file] = null;
       return true;
     }
-    if (file === "question") {
-      entry.values.question = text;
+    if (PARSE[file]) {
+      entry.values[file] = PARSE[file](text);
     } else {
       try {
         entry.values[file] = JSON.parse(text);
@@ -100,7 +104,7 @@ export class ThreadFiles {
     return true;
   }
 
-  // thread 1 つの 3 つのファイルを見比べて、変わったものを読む。フォルダが無くなっていれば忘れる。
+  // thread 1 つのファイルを見比べて、変わったものを読む。フォルダが無くなっていれば忘れる。
   // files を渡すとそのファイルだけを見る
   refresh(id, files = Object.keys(FILES)) {
     const run = async () => {
@@ -109,7 +113,8 @@ export class ThreadFiles {
         if (this.entries.delete(id)) this.onChange();
         return;
       }
-      const entry = this.entries.get(id) ?? { values: { thread: null, status: null, question: null }, stamps: { thread: null, status: null, question: null }, error: null };
+      const none = () => Object.fromEntries(Object.keys(FILES).map((file) => [file, null]));
+      const entry = this.entries.get(id) ?? { values: none(), stamps: none(), error: null };
       let changed = !this.entries.has(id);
       this.entries.set(id, entry);
       for (const file of files) {
@@ -155,16 +160,16 @@ export class ThreadFiles {
     if (change === null) return;
     if (change.sweep) return this.sweep();
     if (change.file === "dir") return this.refresh(change.id);
-    // フォルダごと新しい thread なら 3 つとも読む
-    return this.refresh(change.id, this.entries.has(change.id) ? [change.file] : undefined);
+    // フォルダごと新しい thread なら全部読む。報告の印は status.json の at と合わせて使うので、印の変化でも全部を見比べる
+    return this.refresh(change.id, this.entries.has(change.id) && change.file !== "current" ? [change.file] : undefined);
   }
 
-  // 一覧の mod の read() と同じ形（thread.json の中身に report・question を足したもの）。thread.json がまだ無い thread は出さない
+  // 一覧の mod の read() と同じ形（thread.json の中身に report・question・current を足したもの）。thread.json がまだ無い thread は出さない
   threads() {
     const out = [];
     for (const [id, e] of this.entries) {
       if (e.values.thread === null) continue;
-      out.push({ id, ...e.values.thread, report: e.values.status, question: e.values.question });
+      out.push({ id, ...e.values.thread, report: e.values.status, question: e.values.question, current: e.values.current });
     }
     return out.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
   }

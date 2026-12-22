@@ -7,7 +7,7 @@
 # 残す thread は理由の種類ごとに id を並べる。--verbose を付けると、消すものの全部と、残す thread の題名と理由の全文を出す。
 #
 # 消せるのは、次をすべて満たす thread:
-#   - 最後の報告が done で、その後に追加の依頼を受けていない（terminal のラベルの報告時刻が status.json と合う）
+#   - 最後の報告が done で、その後に追加の依頼を受けていない（報告の印（report-current）の時刻が status.json と合う）
 #   - terminal が作業中・許可待ち・エラーでない。claude がターンを終えていて、バックグラウンドのコマンドか subagent が
 #     動いているだけ（hc には working と出る）なら作業中とみなさず、terminal と一緒に止める
 #   - worktrees.txt に記録した worktree がどれも、未コミットの変更（追跡していないファイルを含む）が無く、
@@ -547,7 +547,7 @@ judge_thread() { # <thread の id>
   fi
   if [[ -n "$TERMINAL" ]]; then
     rc=0
-    got="$(hc get "$TERMINAL" --json 2>/dev/null)" || rc=$?
+    got="$(host_get "$TERMINAL" 2>/dev/null)" || rc=$?
     # 3 は not_found（再起動で消えた・rm 済み）。それ以外の失敗で状態が分からないまま消すと、作業中の thread を消しかねない
     if [[ $rc -eq 0 ]]; then
       TERMINAL_STATE="$(jq -r '.state' <<<"$got")"
@@ -594,10 +594,11 @@ judge_thread() { # <thread の id>
       blocked) add_problem "許可待ち" "許可待ち"; return ;;
       error) add_problem "エラー" "エラー"; return ;;
     esac
-    # message と thread の入力の hook は報告のラベルを消す（返事だけで答えたターンの後は Stop の hook が done に付け直す）。
-    # ラベルの時刻が合わなければ、done の後に続きを頼まれている。
+    # message と thread の入力の hook は報告の印を消す（返事だけで答えたターンの後は Stop の hook が done に置き直す）。
+    # 印の時刻が合わなければ、done の後に続きを頼まれている。
     # 引き継いだ thread には送らないので見ない
-    if [[ -z "$successor" && "$(jq -r '.labels["report.at"] // empty' <<<"$got")" != "$report_at" ]]; then
+    current_report_of "$dir"
+    if [[ -z "$successor" && "${REPLY#* }" != "$report_at" ]]; then
       add_problem "done の報告の後に追加の依頼を受けている" "done の後に追加の依頼"
       return
     fi
@@ -689,15 +690,15 @@ remove_thread() { # <thread の id>
       return 1
     fi
   done
-  if [[ "$TERMINAL_STATE" == "live" ]] && ! out="$(hc kill "$TERMINAL" 2>&1)"; then
+  if [[ "$TERMINAL_STATE" == "live" ]] && ! out="$(host_kill "$TERMINAL" 2>&1)"; then
     OUTCOME="残した: terminal $TERMINAL を終わらせられない: ${out:0:200}"
     return 1
   fi
-  if [[ -n "$TERMINAL_STATE" ]] && ! out="$(hc rm "$TERMINAL" 2>&1)"; then
+  if [[ -n "$TERMINAL_STATE" ]] && ! out="$(host_remove "$TERMINAL" 2>&1)"; then
     OUTCOME="残した: terminal $TERMINAL を消せない: ${out:0:200}"
     return 1
   fi
-  # claude を終わらせた後に消す。hc rm は終わった terminal しか消さないので、ここでは claude はもう動いていない
+  # claude を終わらせた後に消す。host_remove は終わった terminal しか消さないので、ここでは claude はもう動いていない
   if [[ -n "$SCRATCH" ]]; then
     if ! out="$(rm -rf -- "$SCRATCH" 2>&1)"; then
       scratch_result=" / Claude の一時フォルダ $SCRATCH を消しきれない: ${out:0:200}"

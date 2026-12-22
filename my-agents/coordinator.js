@@ -2,7 +2,7 @@
 // herdr に依存させず、node のテストから読めるようにしてある。
 // 数は project-threads の一覧のタブの件数と同じにするため、判定は thread-state.js（project-threads/state.js の写し）をそのまま使う。
 // mod は自分のフォルダの外を import できないので写しを置く（tests/coordinator.test.mjs が元と同じ中身かを検査する）
-import { TABS, rowsOf, tabCountsOf } from "./thread-state.js";
+import { TABS, currentReportOf, rowsOf, tabCountsOf } from "./thread-state.js";
 
 // project のフォルダ（<repo>/.local/hc-projects/<名前>。project-threads の find_projects と同じ置き場所）と、その下の thread のフォルダ
 const PROJECT = /^(.+\/\.local\/hc-projects\/[^/]+)(?:\/threads\/t\d+)?\/?$/;
@@ -48,7 +48,8 @@ export async function readThreads(project, { readdir, readTextFile }) {
     if (meta === null) continue;
     const report = await readTextFile(`${dir}/${id}/status.json`);
     const question = await readTextFile(`${dir}/${id}/question.md`);
-    threads.push({ ...JSON.parse(meta), report: report === null ? null : JSON.parse(report), question });
+    const current = currentReportOf(await readTextFile(`${dir}/${id}/report-current`));
+    threads.push({ ...JSON.parse(meta), report: report === null ? null : JSON.parse(report), question, current });
   }
   return threads;
 }

@@ -7,23 +7,31 @@ export const GROUPS = ["許可待ち", "エラー", "あなた待ち", "行き�
 
 const BY_REPORT = { "needs-you": "あなた待ち", blocked: "行き詰まり", waiting: "待機中", done: "報告済み" };
 
+// 報告の印（threads/<id>/report-current。bin/_lib.sh の set_current_report が「<status> <報告の時刻>」の 1 行で書く）の中身を
+// { status, at } にする。印が無ければ（text が null）null。thread.current に入れて使う
+export function currentReportOf(text) {
+  const m = /^(\S+) (\S+)/.exec(text ?? "");
+  return m ? { status: m[1], at: m[2] } : null;
+}
+
 // terminal: thread の claude が動いている terminal（terminals() の 1 件）。動いていなければ null。
-// 作業中（working）は、報告のラベルが無いときだけ作業中に入れる。ラベルは thread への入力のたびに hook が消し
+// current: 報告の印（currentReportOf）。
+// 作業中（working）は、報告の印が無いときだけ作業中に入れる。印は thread への入力のたびに hook が消し
 // （バックグラウンドの作業の終わりの知らせでは消さない）、done の後の入力に返事だけで答えたターンの終わりに付け直すので、
-// ラベルが残っていれば報告の後に続きの作業をしていない。そのうえで working と出るのは、報告したターンの残り（報告の直後）か、
+// 印が残っていれば報告の後に続きの作業をしていない。そのうえで working と出るのは、報告したターンの残り（報告の直後）か、
 // そのターンで run_in_background で起動したコマンドやバックグラウンドの subagent が動いていて、ターンを終えても working と
 // 出ている間。どちらも thread は報告で区切りを付けているので、報告の見出しに入れる（作業中に入れると、done の後に
 // バックグラウンドのコマンドが残った thread がいつまでも作業中に見え、needs-you の後なら要対応に出ない）。
 // question: coordinator が書いた未回答の質問（threads/<id>/question.md）があるか。user の答えを待っているので、
-// 止まっている thread は報告のラベルが要対応のものでなくてもあなた待ちに入れる。coordinator は done の要約に残った判断も
-// 質問にし（done は report が質問を閉じた後に届く）、ラベルは thread への入力のたびに消えるので、ラベルだけで決めると
+// 止まっている thread は報告の印が要対応のものでなくてもあなた待ちに入れる。coordinator は done の要約に残った判断も
+// 質問にし（done は report が質問を閉じた後に届く）、印は thread への入力のたびに消えるので、印だけで決めると
 // 質問のある thread が報告済み・未報告に入る。terminal が消えても（マシンの再起動など）同じ
 // （message は止まった thread を再開してから答えを送る）
-export function groupOf(terminal, question = false) {
+export function groupOf(terminal, question = false, current = null) {
   if (!terminal) return question ? "あなた待ち" : "停止";
   if (terminal.status === "blocked") return "許可待ち";
   if (terminal.status === "error") return "エラー";
-  const reported = BY_REPORT[terminal.labels?.report];
+  const reported = BY_REPORT[current?.status];
   if (terminal.status === "working" && !reported) return "作業中";
   const group = reported ?? "未報告";
   return question && TAB_OF[group] !== "要対応" ? "あなた待ち" : group;
@@ -72,21 +80,21 @@ export function tabLabel(tab, count) {
   return `${tab}(${count})`;
 }
 
-// 行に出す要約。thread に入力があるとラベルが消えるので、ラベルと時刻の合わない古い報告は出さない。
+// 行に出す要約。thread に入力があると報告の印が消えるので、印と時刻の合わない古い報告は出さない。
 // 止まった thread には最後の報告を出す（続きを頼むかの手がかりになる）
-export function summaryOf(terminal, report) {
+export function summaryOf(terminal, report, current = null) {
   if (!report) return "";
   if (!terminal) return `最後の報告 ${report.status}: ${report.summary}`;
-  return terminal.labels?.["report.at"] === report.at ? report.summary : "";
+  return current?.at === report.at ? report.summary : "";
 }
 
-// thread の terminal の増減・状態・報告の時刻をまとめた文字列。変わったときだけ threads/ を読み直す
+// thread の terminal の増減・状態をまとめた文字列。変わったときだけ threads/ を読み直す（報告と入力は threadsChanged が拾う）
 export function signatureOf(project, terminals) {
   const prefix = `${project}/threads/`;
   return JSON.stringify(
     terminals
       .filter((x) => (x.cwd ?? "").startsWith(prefix))
-      .map((x) => [x.address, x.state, x.status ?? null, x.labels?.["report.at"] ?? null]),
+      .map((x) => [x.address, x.state, x.status ?? null]),
   );
 }
 
@@ -105,6 +113,7 @@ export function unreadThreadIds(project, terminals, threads) {
 
 // watchFolder(<project>/threads) が返した変更のうち、読み直すきっかけにするもの。どれも terminal の変化を伴わないので、
 // signatureOf では拾えない。
+// - 報告の印（report-current）の出入り。bin/report が status.json を書き終えてから置き、入力を受けると消える
 // - 質問（question.md）の書き込みと回答済みへの移動。coordinator が Write で書く
 // - thread のフォルダそのものの出入り。bin/cleanup は terminal を終わらせて消してから threads/<id> を .deleted/ へ移すので、
 //   terminal の変化での読み直しは移す前を読み、片付けた thread が次の terminal の変化まで一覧に残る。
@@ -113,7 +122,7 @@ export function unreadThreadIds(project, terminals, threads) {
 export function threadsChanged(project, paths) {
   const root = `${project}/threads`;
   return paths.some((p) => p.replace(/\/+$/, "") === root
-    || /\/threads\/t\d+\/question\.md$/.test(p)
+    || /\/threads\/t\d+\/(?:question\.md|report-current)$/.test(p)
     || /\/threads\/(?:\.deleted\/)?t\d+\/?$/.test(p));
 }
 
@@ -122,7 +131,7 @@ export function rowsOf(threads, terminals) {
   return threads
     .map((thread) => {
       const terminal = terminals.find((x) => x.address === thread.terminal && x.state === "live") ?? null;
-      return { thread, terminal, group: groupOf(terminal, hasQuestion(thread)), summary: summaryOf(terminal, thread.report) };
+      return { thread, terminal, group: groupOf(terminal, hasQuestion(thread), thread.current), summary: summaryOf(terminal, thread.report, thread.current) };
     })
     .sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || b.thread.id.localeCompare(a.thread.id));
 }

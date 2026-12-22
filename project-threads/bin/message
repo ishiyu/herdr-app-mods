@@ -134,7 +134,7 @@ decide_handoff() {
   idle=$((($(date +%s) - last) / 60))
   ((idle >= HANDOFF_IDLE_MIN && tokens >= HANDOFF_MIN_TOKENS)) || return 0
   if [[ -n "$CLAUDE_RUNNING" ]]; then
-    state="$(hc get "$TERMINAL" --json | jq -r '.status.state // empty')" || return 0
+    state="$(host_status "$TERMINAL")" || return 0
     [[ "$state" != working && "$state" != blocked ]] || return 0
   fi
   HANDOFF_NOTE="最後の API 呼び出しから ${idle} 分、context $(format_tokens "$tokens")"
@@ -247,7 +247,7 @@ hand_off() {
     echo "${THREAD_ID} の prs.json を ${new_id} に移せませんでした。手で移してください" >&2
   fi
   close_question
-  if [[ -n "$CLAUDE_RUNNING" ]] && ! hc kill "$TERMINAL" >/dev/null; then
+  if [[ -n "$CLAUDE_RUNNING" ]] && ! host_kill "$TERMINAL" >/dev/null; then
     echo "${THREAD_ID} の claude（terminal ${TERMINAL}）を止められませんでした。止めてください" >&2
   fi
   echo "引き継いで起動 → $new_id (${new_terminal})（${THREAD_ID} はキャッシュ切れのため再開せず。${HANDOFF_NOTE}）$CHROME_NOTE"
@@ -261,13 +261,14 @@ if [[ -n "$HANDOFF_NOTE" ]]; then
 fi
 
 if [[ -n "$CLAUDE_RUNNING" && -z "$CHROME_NOTE" ]]; then
-  # 包むのは WRAPPED の 1 回だけにする（HC_TERMINAL_ID があると hc も包む）
+  # 包むのは WRAPPED の 1 回だけにする（送り手の印を付けさせると host も包む）
   (
-    unset HC_TERMINAL_ID
-    send_keeping_draft "$TERMINAL" "$WRAPPED" >/dev/null
+    host_send_unsigned
+    send_keeping_draft "$TERMINAL" "$WRAPPED"
   )
   # 答えを送った時点で前の報告は済んだことになる。残すと、一覧が作業の終わった後も「あなた待ち」のままになる
-  hc label "$TERMINAL" report= report.at= >/dev/null
+  clear_current_report "$DIR"
+  host_show_report "$TERMINAL"
   echo "送信 → $THREAD_ID ($TERMINAL)"
   close_question
   exit 0
@@ -294,21 +295,21 @@ input_is_suggestion() { # <入力欄>
   while ((still < DRAFT_WAIT_SEC)); do
     sleep "$DRAFT_POLL_SEC"
     still=$((still + DRAFT_POLL_SEC))
-    screen="$(hc read "$TERMINAL" --lines 0)" || exit 1
+    screen="$(host_screen "$TERMINAL")" || exit 1
     if input_box_stashed "$screen"; then refuse_restart "$STASHED_REASON" "$ASK_USER_TO_UNSTASH"; fi
     input_box_of "$screen" ||
       refuse_restart "画面の入力欄が読めない（ダイアログなどが出ている）" "user に thread の画面を確かめてもらい、済んだら同じコマンドで送り直してください"
     if input_box_is_empty "$REPLY"; then return 0; fi
     [[ "$REPLY" == "$box" ]] || refuse_restart "画面の入力欄で user が打っている（中身が変わっている）" "$ASK_USER_TO_CLEAR"
   done
-  hc keys "$TERMINAL" ctrl+s >/dev/null || exit 1
-  screen="$(hc read "$TERMINAL" --lines 0)" || exit 1
+  host_keys "$TERMINAL" ctrl+s || exit 1
+  screen="$(host_screen "$TERMINAL")" || exit 1
   if ! input_box_stashed "$screen" && input_box_of "$screen" && [[ "$REPLY" == "$box" ]]; then return 0; fi
   # 退避された（印が読めなくても、入力欄が変われば退避とみる）。押した後の入力欄（2.1.326 からは次の候補が出る）が変わって
   # いなければ、もう一度押して戻す。変わっていれば人が打ち始めたので、押すと打った分で退避を上書きする
   if input_box_of "$screen"; then pressed="$REPLY"; fi
-  if screen="$(hc read "$TERMINAL" --lines 0)" && input_box_of "$screen" && [[ "$REPLY" == "$pressed" ]] &&
-    hc keys "$TERMINAL" ctrl+s >/dev/null && screen="$(hc read "$TERMINAL" --lines 0)" &&
+  if screen="$(host_screen "$TERMINAL")" && input_box_of "$screen" && [[ "$REPLY" == "$pressed" ]] &&
+    host_keys "$TERMINAL" ctrl+s && screen="$(host_screen "$TERMINAL")" &&
     ! input_box_stashed "$screen" && input_box_of "$screen" && [[ "$REPLY" == "$box" ]]; then
     refuse_restart "画面の入力欄に人の書きかけがある（Ctrl+S で退避できたので、claude が出す入力の候補ではない。確かめた後に入力欄へ戻した）" \
       "$ASK_USER_TO_CLEAR"
@@ -318,7 +319,7 @@ input_is_suggestion() { # <入力欄>
 
 # Chrome を切って動いている claude は、止めてから有効にして再開する。作業中・許可待ちの claude は止めない（引き継ぎと同じ）
 refuse_if_busy() {
-  STATE="$(hc get "$TERMINAL" --json | jq -r '.status.state // empty')"
+  STATE="$(host_status "$TERMINAL")"
   # バックグラウンドのコマンド（Bash の run_in_background）や subagent が動いている間は、ターンが終わっていても working と出る。
   # 止めるとそれも止まる（thread が使っているポートの転送などを含む）ので止めないが、user が止めてよいと言うときの出口を出す
   if [[ "$STATE" == working ]] && turn_ended "$SESSION_ID"; then
@@ -333,7 +334,7 @@ refuse_if_busy() {
 # claude が出した次の入力の候補は、止めて消えてよい
 if [[ -n "$CLAUDE_RUNNING" ]]; then
   refuse_if_busy
-  if SCREEN="$(hc read "$TERMINAL" --lines 0)"; then
+  if SCREEN="$(host_screen "$TERMINAL")"; then
     if input_box_stashed "$SCREEN"; then refuse_restart "$STASHED_REASON" "$ASK_USER_TO_UNSTASH"; fi
     if input_box_of "$SCREEN" && ! input_box_is_empty "$REPLY"; then
       input_is_suggestion "$REPLY"
@@ -341,7 +342,7 @@ if [[ -n "$CLAUDE_RUNNING" ]]; then
       refuse_if_busy
     fi
   fi
-  if ! hc kill "$TERMINAL" >/dev/null; then
+  if ! host_kill "$TERMINAL" >/dev/null; then
     echo "thread $THREAD_ID の claude（terminal ${TERMINAL}）を止められなかったので、Chrome を有効にして再開していません（本文も送っていません）。このことを user に 1 行で伝えてください" >&2
     exit 1
   fi

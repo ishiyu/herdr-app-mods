@@ -7,7 +7,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { terminals, props, run, theme, readTextFile, openOverlay, home, watchFolder, exec } from "herdr";
 import * as fs from "fs/promises";
-import { GROUPS, TABS, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
+import { GROUPS, TABS, currentReportOf, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
 import { choicesOf, withChoice, answerLine, answerStateFor, submitNewlineAt, isSendingFor, answerDraftFor } from "./answer.js";
 import { sectionsOf, inlineCodeRanges, recommendedOf, choiceHeadingRanges } from "./question-view.js";
 import { UmbrellaOverview } from "./umbrella-view.js";
@@ -97,8 +97,8 @@ export default class ProjectThreads extends View {
     this.watchThreads(cx);
   }
 
-  // 質問は coordinator が Write で書き、回答済みにすると bin/close-question が移す。どちらも terminal の変化を伴わない
-  // ことがある（coordinator が書くのは報告のラベルが付いた後）。bin/cleanup が thread のフォルダを .deleted/ へ移すのは
+  // 報告の印は bin/report が置き、入力の hook が消す。質問は coordinator が Write で書き、回答済みにすると bin/close-question が
+  // 移す。どちらも terminal の変化を伴わないことがある。bin/cleanup が thread のフォルダを .deleted/ へ移すのは
   // terminal を消した後なので、移動を terminal の変化では拾えない。threads/ を監視して読み直す
   watchThreads(cx) {
     if (!this.project) return;
@@ -108,7 +108,7 @@ export default class ProjectThreads extends View {
         try {
           changed = await watchFolder(`${this.project}/threads`);
         } catch (e) {
-          // 監視が止まると、質問の書き込みと片付けが次の thread の報告まで一覧に出ない。黙って止めず一覧に出す
+          // 監視が止まると、報告・質問の書き込み・片付けが次の terminal の変化まで一覧に出ない。黙って止めず一覧に出す
           this.watchError = String(e);
           cx.notify();
           return;
@@ -259,7 +259,8 @@ export default class ProjectThreads extends View {
       const report = await readTextFile(`${dir}/${id}/status.json`);
       // 未回答の質問。無ければ null
       const question = await readTextFile(`${dir}/${id}/question.md`);
-      threads.push({ ...JSON.parse(meta), report: report === null ? null : JSON.parse(report), question });
+      const current = currentReportOf(await readTextFile(`${dir}/${id}/report-current`));
+      threads.push({ ...JSON.parse(meta), report: report === null ? null : JSON.parse(report), question, current });
     }
     return threads;
   }
@@ -270,7 +271,7 @@ export default class ProjectThreads extends View {
     if (!this.project) return frame().p(12).text_color(t.muted).child("props に project（project のフォルダ）がありません");
     if (this.overview) return this.overview.render(cx, t);
 
-    // thread の起動・報告・追加の依頼はどれも terminal の増減かラベルの変化を伴うので、それをきっかけに読み直す
+    // thread の起動・停止は terminal の増減を伴うので、それをきっかけに読み直す。報告と追加の依頼は watchThreads が拾う
     const all = terminals();
     const signature = signatureOf(this.project, all);
     if (signature !== this.signature) {

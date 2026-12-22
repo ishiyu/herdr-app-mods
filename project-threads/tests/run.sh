@@ -104,6 +104,16 @@ start_thread() {
 with_done_sections() { # <本文>
   printf '%s\n\n## 確認した根拠\n\n手で確認した\n\n## 前提との食い違い\n\nなし\n' "$1"
 }
+# t001 が入力を受けて、前の報告の印が消えた形にする
+clear_report() {
+  rm -f "$PROJECT/threads/t001/report-current"
+}
+# t001 の報告の印の時刻。無ければ空
+report_mark_at() {
+  local mark=""
+  if [[ -f "$PROJECT/threads/t001/report-current" ]]; then mark="$(cat "$PROJECT/threads/t001/report-current")"; fi
+  printf '%s' "${mark#* }"
+}
 # done は詳細の 2 欄が無いと断られる。欄の確認を見ないテストのため、--detail-file の無い done には欄のそろった詳細を付ける
 report_as() { # <terminal> <report の引数...>
   if [[ "${2:-}" == "done" && " ${*:3} " != *" --detail-file "* ]]; then
@@ -710,11 +720,13 @@ test_prompts_question_section_order() {
   eq "$expected" "$actual" "雛形の節の順番"
 }
 
-# user が thread の画面に直接入力しても（bin/message を通らなくても）、前の報告のラベルが残らない
-test_start_clears_report_label_on_each_prompt() {
+# user が thread の画面に直接入力しても（bin/message を通らなくても）、前の報告の印が残らない
+test_start_clears_report_mark_on_each_prompt() {
   open_project 2>/dev/null
   start_thread >/dev/null
-  local hooks
+  report_as t900 done "終わった" >/dev/null
+  local hooks dir="$PROJECT/threads/t001" mark
+  mark="$(cat "$dir/report-current")"
   hooks="$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.UserPromptSubmit' "$STUB_STATE/get-t900.json")"
   eq "1" "$(jq -r 'length' <<<"$hooks")" "UserPromptSubmit の hook の数"
   : > "$STUB_LOG"
@@ -722,22 +734,26 @@ test_start_clears_report_label_on_each_prompt() {
   local out command
   command="$(jq -r '.[0].hooks[0].command' <<<"$hooks")"
   out="$(jq -nc '{hook_event_name: "UserPromptSubmit", prompt: "coodinator に伝えた？", prompt_id: "id-1"}' \
-    | HC_TERMINAL_ID=t900 bash -c "$command")" || ng "hook のコマンドが失敗"
+    | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" bash -c "$command")" || ng "hook のコマンドが失敗"
+  [[ ! -e "$dir/report-current" ]] || ng "報告の印が残っている"
   # 入力の id は、bin/turn-stopped が次の入力が来ていることを見分けるのに使う
-  logged '["hc","label","t900","report=","report.at=","input.id=id-1"]'
+  eq "id-1" "$(cat "$dir/input-id")" "入力の id"
+  # herdr-app の sidebar が読む terminal の写しも消す
+  logged '["hc","label","t900","report=","report.at="]'
   # stdout は claude への入力に足されるので、何も出さない
   eq "" "$out" "hook の stdout"
   # claude 自身がバックグラウンドで動かしたコマンドの終わりの知らせでは消さない（done の後に届くと、一覧の待ちと cleanup の
   # 「done の後に追加の依頼」に残る。m-ai-player の t084）。本文は Claude Code 2.1.337 で hook に届いた形
   : > "$STUB_LOG"
+  printf '%s\n' "$mark" > "$dir/report-current"
   out="$(jq -nc '{hook_event_name: "UserPromptSubmit", prompt: "<task-notification>\n<task-id>byxhj0zpr</task-id>\n<status>completed</status>\n<summary>Background command \"sleep\" completed (exit code 0)</summary>\n</task-notification>"}' \
-    | HC_TERMINAL_ID=t900 bash -c "$command")" || ng "知らせのときに hook のコマンドが失敗"
+    | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" bash -c "$command")" || ng "知らせのときに hook のコマンドが失敗"
+  eq "$mark" "$(cat "$dir/report-current")" "知らせの後の報告の印"
   not_logged '"label"'
   eq "" "$out" "知らせのときの hook の stdout"
   # 知らせの名前を文の途中に含むだけの人の入力では消す
-  : > "$STUB_LOG"
-  jq -nc '{prompt: "さっきの <task-notification> は何？"}' | HC_TERMINAL_ID=t900 bash -c "$command" || ng "hook のコマンドが失敗"
-  logged '["hc","label","t900","report=","report.at=","input.id="]'
+  jq -nc '{prompt: "さっきの <task-notification> は何？"}' | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" bash -c "$command" || ng "hook のコマンドが失敗"
+  [[ ! -e "$dir/report-current" ]] || ng "知らせの名前を含むだけの入力で、報告の印が残っている"
 }
 
 # done の後の人の入力に、thread が報告せずにツールも使わずに返事だけしてターンを終えたら、done の報告のラベルを付け直す
@@ -770,15 +786,13 @@ run_stop_hook() { # <stop_hook の引数...>
   code="$({ stop_hook "$@" > "$T/hook.out"; echo "$?"; } 7>&1)"
   return "$code"
 }
-report_label_at() {
-  jq -r '.labels["report.at"] // ""' "$STUB_STATE/get-t900.json"
-}
 # 後ろのプロセスの判定が失敗したときに理由を残すファイル
 hook_failures() {
   if [[ -f "$PROJECT/threads/t001/turn-stopped.log" ]]; then cat "$PROJECT/threads/t001/turn-stopped.log"; fi
 }
 submit_prompt() { # <入力の本文>  UserPromptSubmit の hook を、thread の terminal の環境で動かす
-  jq -nc --arg p "$1" '{hook_event_name: "UserPromptSubmit", prompt: $p, prompt_id: "id:\($p)"}' | HC_TERMINAL_ID=t900 "$BIN/prompt-submitted"
+  jq -nc --arg p "$1" '{hook_event_name: "UserPromptSubmit", prompt: $p, prompt_id: "id:\($p)"}' |
+    HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$PROJECT/threads/t001" "$BIN/prompt-submitted"
 }
 test_stop_hook_restores_done_label_after_reply_only_turn() {
   open_project 2>/dev/null
@@ -794,40 +808,40 @@ test_stop_hook_restores_done_label_after_reply_only_turn() {
   not_logged '"label"'
   eq "" "$(cat "$T/hook.out")" "hook の stdout"
   # 確認の質問に返事だけしたターン: 付け直す。間の isMeta の行は人の入力に数えない
-  hc label t900 report= report.at= >/dev/null
+  submit_prompt "coordinator に伝えた？"
   transcript_lines "human:brief" tool "human:coordinator に伝えた？" meta text > "$transcript"
   run_stop_hook "$transcript" || ng "返事だけのターンで hook が失敗"
-  eq "done" "$(jq -r '.labels.report // ""' "$STUB_STATE/get-t900.json")" "付け直した report"
-  eq "$at" "$(report_label_at)" "付け直した report.at（status.json の at）"
+  eq "done $at" "$(cat "$PROJECT/threads/t001/report-current")" "付け直した報告の印"
+  eq "done $at" "$(jq -r '"\(.labels.report) \(.labels["report.at"])"' "$STUB_STATE/get-t900.json")" "付け直した terminal の写し"
   eq "" "$(cat "$T/hook.out")" "付け直したときの hook の stdout"
   # 人の入力の後にツールを使ったターン（続きの作業）: 付け直さない
-  hc label t900 report= report.at= >/dev/null
+  submit_prompt "README も直して"
   transcript_lines "human:brief" tool "human:README も直して" tool text > "$transcript"
   : > "$STUB_LOG"
   run_stop_hook "$transcript" || ng "ツールを使ったターンで hook が失敗"
   not_logged '"label"'
-  eq "" "$(report_label_at)" "ツールを使ったターン"
+  eq "" "$(report_mark_at)" "ツールを使ったターン"
   # 続きの作業の後に届いたバックグラウンドの作業の終わりの知らせに返事だけしたターン: 知らせは人の入力に数えないので付け直さない
   transcript_lines "human:brief" tool "human:README も直して" tool text notice text > "$transcript"
   run_stop_hook "$transcript" || ng "知らせのターンで hook が失敗"
-  eq "" "$(report_label_at)" "知らせに返事だけしたターン"
+  eq "" "$(report_mark_at)" "知らせに返事だけしたターン"
   # 人の入力が記録に無い: 付け直さない
   transcript_lines tool text > "$transcript"
   run_stop_hook "$transcript" || ng "人の入力の無い記録で hook が失敗"
-  eq "" "$(report_label_at)" "人の入力の無い記録"
+  eq "" "$(report_mark_at)" "人の入力の無い記録"
   # done 以外の報告には付け直さない
   report_as t900 needs-you "どちらにしますか" >/dev/null
-  hc label t900 report= report.at= >/dev/null
+  submit_prompt "A で"
   transcript_lines "human:brief" tool "human:A で" text > "$transcript"
   run_stop_hook "$transcript" || ng "needs-you の後で hook が失敗"
-  eq "" "$(report_label_at)" "needs-you の後の返事だけのターン"
+  eq "" "$(report_mark_at)" "needs-you の後の返事だけのターン"
   eq "" "$(hook_failures)" "ここまでの判定の失敗"
   # 記録を読めなければ付け直さずに失敗し、理由をファイルに残す
   report_as t900 done "終わった" >/dev/null
-  hc label t900 report= report.at= >/dev/null
+  clear_report
   run_stop_hook "$T/no-such.jsonl" || ng "後ろの判定の失敗で hook が失敗"
   [[ "$(hook_failures)" == *$'\t1\t会話の記録'* ]] || ng "記録が無いときの理由: $(hook_failures)"
-  eq "" "$(report_label_at)" "記録が無いとき"
+  eq "" "$(report_mark_at)" "記録が無いとき"
   # hook が動いた時点で、そのターンの行（ツールの行から最後の返事まで）がまだ記録に書かれていない: 人の入力の後に何も無い記録を
   # 返事だけと読まず、最後の返事が書かれるのを待ったうえで、付け直さずに失敗する（試験の thread で、ls を打ったターンを返事だけと
   # 誤って付け直した）
@@ -835,22 +849,23 @@ test_stop_hook_restores_done_label_after_reply_only_turn() {
   run_stop_hook "$transcript" "ファイルは 5 つ" || ng "後ろの判定の失敗で hook が失敗"
   eq "2" "$(hook_failures | wc -l | tr -d ' ')" "残した失敗の数"
   [[ "$(hook_failures | tail -n 1)" == *"最後の返事が会話の記録"* ]] || ng "最後の返事が無いときの理由: $(hook_failures)"
-  eq "" "$(report_label_at)" "最後の返事が記録に無いとき"
+  eq "" "$(report_mark_at)" "最後の返事が記録に無いとき"
   # 最後の返事が前のターンの返事と同じ文でも、今のターンの返事として数えない（人の入力の後の行だけを見る）
   transcript_lines "human:brief" text "human:ls を打って" > "$transcript"
   run_stop_hook "$transcript" || ng "後ろの判定の失敗で hook が失敗"
   eq "3" "$(hook_failures | wc -l | tr -d ' ')" "前のターンの返事と同じ文のときの失敗"
-  eq "" "$(report_label_at)" "前のターンの返事と同じ文のとき"
+  eq "" "$(report_mark_at)" "前のターンの返事と同じ文のとき"
   # 返事が複数の text の塊に分かれていても、最後の塊で書かれたと分かる
+  submit_prompt "伝えた？"
   transcript_lines "human:brief" tool "human:伝えた？" text > "$transcript"
   run_stop_hook "$transcript" "はい、伝えました。
 
 はい" || ng "返事が分かれたときに hook が失敗"
-  eq "$(jq -r .at "$PROJECT/threads/t001/status.json")" "$(report_label_at)" "返事が分かれたとき"
+  eq "$(jq -r .at "$PROJECT/threads/t001/status.json")" "$(report_mark_at)" "返事が分かれたとき"
   # 返事の文の無いターンは付け直さない
-  hc label t900 report= report.at= >/dev/null
+  clear_report
   run_stop_hook "$transcript" "" || ng "返事の文の無いターンで hook が失敗"
-  eq "" "$(report_label_at)" "返事の文の無いターン"
+  eq "" "$(report_mark_at)" "返事の文の無いターン"
 }
 
 # done を報告した後に返事だけのターンを終えた thread の形にし、会話の記録のパスを REPLY に入れる
@@ -859,7 +874,7 @@ done_then_question() { # <最後の返事の行を書くか: text か空>
   start_thread >/dev/null
   report_as t900 done "終わった" >/dev/null
   submit_prompt "coordinator に伝えた？" || ng "入力の hook が失敗"
-  eq "" "$(report_label_at)" "入力の後のラベル"
+  eq "" "$(report_mark_at)" "入力の後の報告の印"
   REPLY="$T/transcript.jsonl"
   transcript_lines "human:brief" tool "human:coordinator に伝えた？" ${1:+"$1"} > "$REPLY"
 }
@@ -882,15 +897,15 @@ test_stop_hook_returns_before_reply_is_written() {
   local transcript="$REPLY"
   hold_polls
   stop_hook "$transcript" || ng "hook が失敗"
-  eq "" "$(report_label_at)" "返事が書かれる前のラベル"
+  eq "" "$(report_mark_at)" "返事が書かれる前の報告の印"
   transcript_lines text >> "$transcript"
   : > "$T/go"
-  restored() { [[ "$(report_label_at)" == "$(jq -r .at "$PROJECT/threads/t001/status.json")" ]]; }
+  restored() { [[ "$(report_mark_at)" == "$(jq -r .at "$PROJECT/threads/t001/status.json")" ]]; }
   wait_until restored || ng "hook が終わった後に書かれた返事で done に戻らない: $(hook_failures)"
 }
 
 # 判定の間に次の入力が来たら、作業中の thread に done を付けない
-test_stop_hook_does_not_label_after_new_input() {
+test_stop_hook_does_not_mark_after_new_input() {
   done_then_question ""
   local transcript="$REPLY" ended
   # 返事が書かれるのを待っている間に次の入力が来た。次の入力の行はまだ記録に無いので、記録だけでは分からない
@@ -902,23 +917,24 @@ test_stop_hook_does_not_label_after_new_input() {
     transcript_lines text >> "$transcript"
     : > "$T/go"
   } 7>&1)" || ng "$ended"
-  eq "" "$(report_label_at)" "待っている間に入力が来たとき"
+  eq "" "$(report_mark_at)" "待っている間に入力が来たとき"
   not_logged '"report=done"'
   eq "" "$(hook_failures)" "待っている間に入力が来たときの失敗"
 }
 
 # 順番待ちの入力では、UserPromptSubmit の hook は前のターンの途中で動き、次のターンの始まりには動かない。前のターンの終わりに
 # done を付けると、次の作業の間も後も消えない（使い捨ての thread で再現した）
-test_stop_hook_does_not_label_when_input_is_queued() {
+test_stop_hook_does_not_mark_when_input_is_queued() {
   done_then_question text
   submit_prompt "README も直して" || ng "入力の hook が失敗"
   : > "$STUB_LOG"
   run_stop_hook "$REPLY" || ng "hook が失敗"
+  eq "" "$(report_mark_at)" "入力が順番待ちのとき"
   not_logged '"report=done"'
   # 順番待ちだった入力のターンも返事だけで終われば、その終わりに付け直す
   transcript_lines "human:README も直して" text >> "$REPLY"
   run_stop_hook "$REPLY" "はい" "README も直して" || ng "次のターンで hook が失敗"
-  eq "$(jq -r .at "$PROJECT/threads/t001/status.json")" "$(report_label_at)" "順番待ちだった入力のターンの後"
+  eq "$(jq -r .at "$PROJECT/threads/t001/status.json")" "$(report_mark_at)" "順番待ちだった入力のターンの後"
   eq "" "$(hook_failures)" "判定の失敗"
 }
 
@@ -933,42 +949,67 @@ test_stop_hook_gives_up_quietly_after_new_input() {
     transcript_lines text "human:README も直して" >> "$transcript"
     : > "$T/go"
   } 7>&1)" || ng "$ended"
-  eq "" "$(report_label_at)" "次の入力の行が入ったとき"
+  eq "" "$(report_mark_at)" "次の入力の行が入ったとき"
   eq "" "$(hook_failures)" "次の入力の行が入ったときの失敗"
 }
 
 # 付ける直前の確認と付けるまでの間に次の入力が来ても、付けた後の確認で消す
-test_stop_hook_removes_label_when_input_races() {
+test_stop_hook_removes_mark_when_input_races() {
   done_then_question text
+  # terminal の写しを付ける直前に、次の入力の hook が最後まで動いた
   eval "real_$(declare -f hc)"
+  export RACE_BIN="$BIN" RACE_DIR="$PROJECT/threads/t001"
   hc() {
     if [[ "$1" == label && "${3:-}" == report=done ]]; then
-      real_hc label t900 report= report.at= "input.id=id:次の入力" >/dev/null
+      echo '{"prompt":"次の入力","prompt_id":"id:次の入力"}' |
+        (hc() { real_hc "$@"; }; export -f hc; CLAUDE_PROJECT_DIR="$RACE_DIR" "$RACE_BIN/prompt-submitted")
     fi
     real_hc "$@"
   }
   export -f hc real_hc
   run_stop_hook "$REPLY" || ng "hook が失敗"
   logged '["hc","label","t900","report=done",'
-  eq "" "$(report_label_at)" "付ける間に入力が来たとき"
-  eq "" "$(hook_failures)" "付ける間に入力が来たときの失敗"
+  eq "" "$(report_mark_at)" "写しを付ける間に入力が来たとき"
+  eq "null" "$(jq -r '.labels.report' "$STUB_STATE/get-t900.json")" "写しを付ける間に入力が来たときの terminal の写し"
+  eq "" "$(hook_failures)" "写しを付ける間に入力が来たときの失敗"
+}
+
+# 確かめてから印を置くまでの間に入力の hook が動いた形。hook は input-id を書いてから印を消すので、置いた後に見れば分かる
+test_stop_hook_removes_mark_when_input_arrives_before_marking() {
+  done_then_question text
+  export RACE_DIR="$PROJECT/threads/t001"
+  mv() {
+    if [[ "${*: -1}" == */report-current ]]; then echo "id:次の入力" > "$RACE_DIR/input-id"; fi
+    /bin/mv "$@"
+  }
+  export -f mv
+  : > "$STUB_LOG"
+  run_stop_hook "$REPLY" || ng "hook が失敗"
+  eq "id:次の入力" "$(cat "$RACE_DIR/input-id")" "割り込ませた入力の id"
+  eq "" "$(report_mark_at)" "印を置く間に入力が来たとき"
+  not_logged '"report=done"'
+  eq "" "$(hook_failures)" "印を置く間に入力が来たときの失敗"
 }
 
 # 後ろの判定の失敗は、hc の失敗も含めて理由を残す。ファイルは直近の 50 件だけを持つ
 test_stop_hook_keeps_recent_failures() {
   done_then_question text
-  local log="$PROJECT/threads/t001/turn-stopped.log" i
-  touch "$STUB_STATE/get-error"
+  local log="$PROJECT/threads/t001/turn-stopped.log" i at
+  at="$(jq -r .at "$PROJECT/threads/t001/status.json")"
+  touch "$STUB_STATE/label-fails"
   run_stop_hook "$REPLY" || ng "後ろの判定の失敗で hook が失敗"
   [[ "$(hook_failures)" == 20[0-9][0-9]-*$'\t1\tconnection refused' ]] || ng "hc の失敗の理由: $(hook_failures)"
+  # 正本はファイルなので、terminal の写しを付けられなくても一覧と cleanup の判定は戻る
+  eq "$at" "$(report_mark_at)" "hc が失敗したとき"
+  clear_report
   for ((i = 1; i <= 60; i++)); do echo "前の失敗 $i"; done > "$log"
   run_stop_hook "$REPLY" || ng "後ろの判定の失敗で hook が失敗"
   eq "50" "$(wc -l < "$log" | tr -d ' ')" "残す失敗の数"
   eq "前の失敗 12" "$(head -n 1 "$log")" "残した中でいちばん古い失敗"
   [[ "$(tail -n 1 "$log")" == *"connection refused" ]] || ng "いちばん新しい失敗: $(tail -n 1 "$log")"
-  eq "" "$(report_label_at)" "hc が失敗したとき"
   # 読めない status.json は「done でない」と扱わず、失敗として残す
-  rm "$STUB_STATE/get-error"
+  rm "$STUB_STATE/label-fails"
+  clear_report
   printf '{"status": ' > "$PROJECT/threads/t001/status.json"
   run_stop_hook "$REPLY" || ng "後ろの判定の失敗で hook が失敗"
   [[ "$(tail -n 1 "$log")" == *"jq: "* ]] || ng "status.json を読めないときの理由: $(tail -n 1 "$log")"
@@ -1349,9 +1390,11 @@ test_start_rejects_bad_input() {
 test_message_sends_to_running_thread() {
   open_project 2>/dev/null
   start_thread >/dev/null
+  report_as t900 needs-you "案を選んでほしい" >/dev/null
   : > "$STUB_LOG"
   "$BIN/message" "$PROJECT" t001 "案 1 で進めて" >/dev/null || ng "message が失敗"
   logged '["hc","send","t900","<hc from=\"t100\">案 1 で進めて</hc>"]'
+  eq "" "$(report_mark_at)" "送った後の報告の印"
   logged '["hc","label","t900","report=","report.at="]'
   not_logged '"run"'
 }
@@ -1390,11 +1433,16 @@ test_message_resumes_stopped_thread() {
   # 欄の無い既存の project では、再開の settings も設定を足す前と同じ
   drop_thread_connectors
   start_thread >/dev/null
+  report_as t900 done "終わった" >/dev/null
+  echo id-1 > "$PROJECT/threads/t001/input-id"
   rm "$STUB_STATE/get-t900.json"
   echo t901 > "$STUB_STATE/next-address"
   : > "$STUB_LOG"
   "$BIN/message" "$PROJECT" t001 "続きをお願い" >/dev/null || ng "message が失敗"
   not_logged '"send"'
+  # 前の terminal での報告と入力を、再開した thread に持ち越さない（一覧が続きの作業中を報告済みに出さない）
+  eq "" "$(report_mark_at)" "再開した後の報告の印"
+  [[ ! -e "$PROJECT/threads/t001/input-id" ]] || ng "前の入力の id が残っている"
   eq "t901" "$(jq -r .terminal "$PROJECT/threads/t001/thread.json")" "thread.json の terminal"
   eq "README の修正" "$(jq -r .title "$PROJECT/threads/t001/thread.json")" "ほかの欄は残る"
   local argv="$STUB_STATE/get-t901.json"
@@ -2446,14 +2494,15 @@ test_report_rerun_after_send_failure_only_resends() {
   report_as t900 done "終わった" >/dev/null 2>&1 || rc=$?
   eq 3 "$rc" "1 回目の終了コード"
   at="$(jq -r .at "$dir/status.json")"
-  # 打ち直す前に user の入力でラベルが消えていた
-  hc label t900 report= report.at= >/dev/null
+  # 打ち直す前に user の入力で報告の印が消えていた
+  submit_prompt "どうなった？"
   rc=0
   report_as t900 done "終わった" >/dev/null 2>"$T/err" || rc=$?
   eq 3 "$rc" "まだ送れないときの終了コード"
   grep -qF "同じ報告は記録済みなので記録はし直さず、送信だけをやり直しましたが" "$T/err" || ng "記録をし直さなかったことが出ていない: $(cat "$T/err")"
   eq "$at" "$(jq -r .at "$dir/status.json")" "status.json の時刻は前のまま"
-  eq "done $at" "$(jq -r '"\(.labels.report) \(.labels["report.at"])"' "$STUB_STATE/get-t900.json")" "ラベルは前の記録の時刻で付け直す"
+  eq "done $at" "$(cat "$dir/report-current")" "報告の印は前の記録の時刻で置き直す"
+  eq "done $at" "$(jq -r '"\(.labels.report) \(.labels["report.at"])"' "$STUB_STATE/get-t900.json")" "terminal の写しも前の記録の時刻で付け直す"
   reports=("$dir"/reports/*)
   eq 1 "${#reports[@]}" "詳細の写しの数"
   rm "$STUB_STATE/send-fails"
@@ -3311,10 +3360,10 @@ test_cleanup_stops_background_work_left_after_done() {
   [[ "$(cleanup)" == *"残す thread（1 件）: 作業中 t001"* ]] || ng "ターンの途中を作業中として残していない"
   # ターンを終えていても、done の後に追加の依頼を受けていれば残す
   printf '%s\n' '{"type":"system","subtype":"turn_duration"}' >> "$transcript"
-  hc label t900 report= report.at= >/dev/null
+  clear_report
   [[ "$(cleanup)" == *"残す thread（1 件）: done の後に追加の依頼 t001"* ]] || ng "追加の依頼を受けた thread を残していない"
   # 消すときは terminal を終わらせる（バックグラウンドのコマンドもそれで止まる）
-  hc label t900 report=done "report.at=$(jq -r .at "$PROJECT/threads/t001/status.json")" >/dev/null
+  echo "done $(jq -r .at "$PROJECT/threads/t001/status.json")" > "$PROJECT/threads/t001/report-current"
   cleanup >/dev/null
   : > "$STUB_LOG"
   out="$(cleanup t001)" || ng "消せなかった: $out"
@@ -3898,7 +3947,7 @@ CLOUD_HEAD='[project-threads cloud] クラウドのセッションの知らせ�
 test_open_starts_cloud_watch_by_source() {
   # open は開くたびに claude の PID が変わるので、起動の記録はその都度組み立てる
   started() {
-    logged '["hc","run","--bg","--json","--no-notify","--cwd","'"$PROJECT"'","--","'"$BIN"'/cloud-watch.mjs","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
+    logged '["hc","run","--bg","--no-notify","--json","--cwd","'"$PROJECT"'","--","'"$BIN"'/cloud-watch.mjs","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
   }
   open_project 2>/dev/null
   started
@@ -5282,7 +5331,7 @@ test_open_starts_watch_as_child() {
   open_project 2>/dev/null
   # terminal が終わったら一緒に終わるよう、--outlive-parent を付けない。claude が終わったら終わるよう、
   # exec する前の open の PID（claude の PID になる）を渡す
-  logged '["hc","run","--bg","--json","--no-notify","--cwd","'"$PROJECT"'","--","'"$BIN"'/watch","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
+  logged '["hc","run","--bg","--no-notify","--json","--cwd","'"$PROJECT"'","--","'"$BIN"'/watch","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
 }
 
 # coordinator を開き直すと、open が同じ terminal で新しい見張りを起動する。前の見張りは止まり、1 本だけが残る
@@ -7113,22 +7162,48 @@ test_thread_keepalive_skips_stopped_claude_and_short_ttl() {
   eq "t001 skipped ttl-5m 50 190000" "$(thread_keepalive_records | tail -n 1)" "延長の記録"
 }
 
-# 延ばす入力では、報告のラベルを消さず（UserPromptSubmit の hook）、done の付け直しの判定で人の入力に数えない（Stop の hook）。
-# 数えると、続きの作業でラベルが消えたままの done の thread が、延ばす入力に「.」だけを返したターンで done に戻る
-test_thread_keepalive_prompt_keeps_report_label() {
+# 延ばす入力では、報告の印を消さず（UserPromptSubmit の hook）、done の付け直しの判定で人の入力に数えない（Stop の hook）。
+# 数えると、続きの作業で印が消えたままの done の thread が、延ばす入力に「.」だけを返したターンで done に戻る
+test_thread_keepalive_prompt_keeps_report_mark() {
   open_project 2>/dev/null
   start_thread >/dev/null
   local command transcript="$T/transcript.jsonl" text
   text="[project-threads keepalive] 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。"
   command="$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.UserPromptSubmit[0].hooks[0].command' "$STUB_STATE/get-t900.json")"
-  : > "$STUB_LOG"
-  jq -nc --arg p "$text" '{hook_event_name: "UserPromptSubmit", prompt: $p}' | HC_TERMINAL_ID=t900 bash -c "$command" || ng "hook が失敗"
-  not_logged '"label"'
   report_as t900 done "終わった" >/dev/null
-  hc label t900 report= report.at= >/dev/null
+  : > "$STUB_LOG"
+  jq -nc --arg p "$text" '{hook_event_name: "UserPromptSubmit", prompt: $p}' |
+    HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$PROJECT/threads/t001" bash -c "$command" || ng "hook が失敗"
+  eq "$(jq -r .at "$PROJECT/threads/t001/status.json")" "$(report_mark_at)" "延ばす入力の後の報告の印"
+  not_logged '"label"'
+  submit_prompt "README も直して"
   transcript_lines "human:brief" tool "human:README も直して" tool text "human:$text" text > "$transcript"
   run_stop_hook "$transcript" || ng "延ばす入力のターンで hook が失敗"
-  eq "" "$(report_label_at)" "延ばす入力に返事だけしたターン"
+  eq "" "$(report_mark_at)" "延ばす入力に返事だけしたターン"
+}
+
+# 報告の印を hc のラベルで持っていた版の thread に、印のファイルを作る。入れ替えの後に入力を受けた thread には作らない
+test_adopt_report_labels_marks_threads_reported_before_the_switch() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 done "終わった" >/dev/null
+  local dir="$PROJECT/threads/t001" at out
+  at="$(jq -r .at "$dir/status.json")"
+  clear_report
+  out="$("$BIN/adopt-report-labels" --dry-run)" || ng "確認だけの呼び出しが失敗"
+  [[ "$out" == "demo/t001 done $at"$'\n'*"1 件" ]] || ng "対象が違う: $out"
+  [[ ! -e "$dir/report-current" ]] || ng "確認だけで印を作った"
+  "$BIN/adopt-report-labels" >/dev/null || ng "adopt-report-labels が失敗"
+  eq "done $at" "$(cat "$dir/report-current")" "作った報告の印"
+  [[ "$("$BIN/adopt-report-labels")" == *"0 件" ]] || ng "2 回目も作った"
+  # 入力を受けた（写しのラベルを消す前の形）
+  clear_report
+  echo id-1 > "$dir/input-id"
+  [[ "$("$BIN/adopt-report-labels")" == *"0 件" && ! -e "$dir/report-current" ]] || ng "入力を受けた thread に印を作った"
+  # ラベルが status.json の報告のものでない
+  rm "$dir/input-id"
+  hc label t900 report=done report.at=2026-01-01T00:00:00Z >/dev/null
+  [[ "$("$BIN/adopt-report-labels")" == *"0 件" && ! -e "$dir/report-current" ]] || ng "古い報告のラベルから印を作った"
 }
 
 test_thread_prompt_tells_how_to_answer_keepalive() {

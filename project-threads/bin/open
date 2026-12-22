@@ -33,15 +33,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# thread の報告は hc でこの terminal に届く。hc の外では届け先が無い
-if [[ -z "${HC_TERMINAL_ID:-}" ]]; then
-  echo "herdr-app の terminal の中で実行してください（HC_TERMINAL_ID がありません）" >&2
-  exit 1
-fi
-
 MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/_lib.sh
 source "$MOD_DIR/bin/_lib.sh"
+
+# thread の報告は host がこの terminal に届ける。host の外では届け先が無い
+host_self || exit 1
+OWN_TERMINAL="$REPLY"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 PROJECT_DIR="$REPO_ROOT/.local/hc-projects/$NAME"
 
@@ -142,7 +140,7 @@ fi
 
 # 一覧はこの terminal の pane の右に開く。pane が分からなくても project は開く（一覧が出ないだけ）ので、理由を出して進む
 LIST_PANE=""
-if OWN_PANE="$(herdr-app ls | jq -er --arg t "$HC_TERMINAL_ID" 'first(.spaces[].tabs[].terminals[] | select(.terminal == $t) | .pane)')"; then
+if OWN_PANE="$(herdr-app ls | jq -er --arg t "$OWN_TERMINAL" 'first(.spaces[].tabs[].terminals[] | select(.terminal == $t) | .pane)')"; then
   LIST_PANE="$(herdr-app do pane.split --direction right --pane "$OWN_PANE" --mod project-threads \
     --props "$(jq -nc --arg project "$PROJECT_DIR" '{project: $project}')" | jq -er '.pane')"
   # 分割は新しい pane にフォーカスを移すので、claude を起動するこの pane に戻す
@@ -154,7 +152,7 @@ fi
 # coordinator.bin は、この coordinator が使う bin/ のフォルダ。一覧（mod の写しで動く）は回答欄の答えをここの answer で送る。
 # coordinator の prompt と同じ bin/ を使わせ、bin/ の直しを main に入れた時点で効かせる（写しの bin/ は置き直すまで古い）
 # claudeConfigDir は --config-dir を渡したときだけ書き換える。thread の起動（launch_thread）と、hc run で起動される見張りなどが読む
-recorded="$(jq --arg terminal "$HC_TERMINAL_ID" --arg pane "$LIST_PANE" --arg bin "$MOD_DIR/bin" \
+recorded="$(jq --arg terminal "$OWN_TERMINAL" --arg pane "$LIST_PANE" --arg bin "$MOD_DIR/bin" \
   --argjson configGiven "$CONFIG_DIR_GIVEN" --arg config "$CLAUDE_DIR" \
   '.coordinator.terminal = $terminal | .coordinator.bin = $bin | if $pane == "" then del(.listPane) else .listPane = $pane end
    | if $configGiven | not then . elif $config == "" then del(.claudeConfigDir) else .claudeConfigDir = $config end' "$PROJECT_DIR/project.json")"
@@ -222,7 +220,7 @@ fi
 # program（open を打ったシェル）が終わったときなので、hc には任せられない（claude が終わってもシェルが残る）。
 # 前に開いたときの見張りが残っていれば、新しい見張りが止める。
 # 起動できなくても coordinator は開く（遅れを知らせないだけ）ので、理由を出して進む
-if ! hc run --bg --json --no-notify --cwd "$PROJECT_DIR" -- "$MOD_DIR/bin/watch" "$PROJECT_DIR" "$$" >/dev/null; then
+if ! host_run_child "$PROJECT_DIR" "$MOD_DIR/bin/watch" "$PROJECT_DIR" "$$"; then
   echo "報告の遅れの見張りを起動できないので、waiting の見込みを過ぎても coordinator に知らせません" >&2
 fi
 # クラウドのセッション（claude.ai の自動実装など）の知らせの常駐も、見張りと同じ理由でこの terminal の子として起動し、この
@@ -238,7 +236,7 @@ else
   cloud_watch=true
 fi
 if [[ "$cloud_watch" == true ]] &&
-  ! hc run --bg --json --no-notify --cwd "$PROJECT_DIR" -- "$MOD_DIR/bin/cloud-watch.mjs" "$PROJECT_DIR" "$$" >/dev/null; then
+  ! host_run_child "$PROJECT_DIR" "$MOD_DIR/bin/cloud-watch.mjs" "$PROJECT_DIR" "$$"; then
   echo "クラウドのセッションの知らせの常駐を起動できないので、着手・終わりを coordinator に知らせません" >&2
 fi
 

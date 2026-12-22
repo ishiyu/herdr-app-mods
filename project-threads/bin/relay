@@ -70,14 +70,15 @@ if [[ -z "$TEXT" ]]; then
   exit 1
 fi
 
+MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=SCRIPTDIR/_lib.sh
+source "$MOD_DIR/bin/_lib.sh"
+
 # 受け手は <hc from="..."> の terminal が送り元の coordinator かを確かめて回送を信用する。
 # coordinator 以外（thread など）から送ると、その確かめに通らない文面になるので、ここで止める
-if [[ -z "${HC_TERMINAL_ID:-}" ]]; then
-  echo "hc の terminal の中で実行してください（HC_TERMINAL_ID がありません）" >&2
-  exit 1
-fi
-if [[ "$(jq -r '.coordinator.terminal // empty' "$SOURCE_DIR/project.json")" != "$HC_TERMINAL_ID" ]]; then
-  echo "この terminal ($HC_TERMINAL_ID) は送り元の project の coordinator ではありません" >&2
+host_self || exit 1
+if [[ "$(jq -r '.coordinator.terminal // empty' "$SOURCE_DIR/project.json")" != "$REPLY" ]]; then
+  echo "この terminal ($REPLY) は送り元の project の coordinator ではありません" >&2
   exit 1
 fi
 
@@ -205,9 +206,6 @@ if [[ -n "$STALE" ]]; then
   exit 1
 fi
 
-MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=SCRIPTDIR/_lib.sh
-source "$MOD_DIR/bin/_lib.sh"
 SOURCE_NAME="$(jq -er '.name' "$SOURCE_DIR/project.json")"
 TARGET_NAME="$(jq -er '.name' "$TARGET_DIR/project.json")"
 TARGET="$(jq -r '.coordinator.terminal // empty' "$TARGET_DIR/project.json")"
