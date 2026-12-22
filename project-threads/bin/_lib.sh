@@ -200,8 +200,33 @@ CLAUDE_WITH_JQ='
 # 入力に返事だけで答えたターンの終わりに bin/turn-stopped が置き直す。status.json は入力を受けても残るので、代わりにならない。
 # 一覧（state.js の groupOf）・cleanup・concurrent_threads_section が読む。名前は state.js の currentReportOf の読み手とそろえる
 CURRENT_REPORT_FILE=report-current
-# thread が最後に受けた入力の id を書くファイル（bin/prompt-submitted が書く）。bin/turn-stopped が、判定の間に次の入力が来たかを見る
+# thread が最後に受けた入力の id を書くファイル（bin/prompt-submitted が書く）。bin/turn-stopped が、判定の間に次の入力が来たかを見る。
+# cleanup は、これがあれば入力で印が消える版の hook が動いた thread とみて、terminal が無くても印で続きの依頼を見分ける
 INPUT_ID_FILE=input-id
+# thread が最後に受けた入力の時点の会話の記録の大きさ（バイト数）を書くファイル（bin/prompt-submitted が書く）。report が、
+# その入力が会話の記録に渡ったかを見る（human_input_after）。作業中に送った入力は、hook が送った時点で動き、記録には実行中の
+# ツールの結果の後ろに queued_command の attachment として渡る（Claude Code 2.1.355 で実測）。渡る前に報告すると、印が
+# 続きの入力より後に付く。入力は届いた順に渡るので、最後の入力の分だけを持てば足りる
+INPUT_SIZE_FILE=input-transcript-size
+
+# 会話の記録の 1 行が人の入力か（jq の定義。行を入力に取る）。user の行（isMeta でなく、本文が文字列か text の塊）と、作業中に
+# 送られて順番待ちから渡った入力（queued_command の attachment。本文は .attachment.prompt）。バックグラウンドの作業の終わりの
+# 知らせ（<task-notification>）と、見張りが cache を延ばす入力（[project-threads keepalive]。bin/thread-keepalive）は、
+# bin/prompt-submitted が印を消さない入力なので数えない。bin/turn-stopped は user の行だけを数える（queued_command を数えると、
+# 作業中に送った質問に同じターンで返事だけで答えたときに done を付け直すが、そのターンの前に使ったツールで続きの作業と
+# 見分けられない）
+# shellcheck disable=SC2016  # jq の式
+HUMAN_INPUT_JQ_DEFS='
+  def input_text:
+    if type == "string" then . else [.[]? | select(.type == "text") | .text] | first end;
+  def from_human:
+    . != null and (startswith("<task-notification>") or startswith("[project-threads keepalive]") | not);
+  def human_user_line:
+    .type == "user" and .isMeta != true and (.message.content | input_text | from_human);
+  def human_input:
+    human_user_line
+    or (.type == "attachment" and .attachment.type == "queued_command" and (.attachment.prompt | input_text | from_human));
+'
 
 # 報告の印の中身を REPLY に入れる。無ければ空
 current_report_of() { # <thread のフォルダ>
@@ -216,6 +241,15 @@ current_report_of() { # <thread のフォルダ>
 # && でつなぐのは、呼び出し側が条件の中（|| など）で呼ぶと set -e が効かず、書き終えられなかった中身で置き換えるため
 write_line() { # <ファイル> <中身>
   printf '%s\n' "$2" > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"
+}
+
+# thread のフォルダに、claude にも thread にも見せない出来事を 1 件 1 行（時刻・終了コード・理由のタブ区切り）で足す
+# （turn-stopped.log・report-unmarked.log）。直近の <残す件数> 件だけを持つ。理由の改行とタブは 1 行に収めるため空白にする
+append_kept_line() { # <ファイル> <残す件数> <終了コード> <理由>
+  {
+    if [[ -f "$1" ]]; then tail -n "$(($2 - 1))" "$1"; fi
+    printf '%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$3" "$(printf '%s' "$4" | tr '\n\t' '  ')"
+  } > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"
 }
 
 set_current_report() { # <thread のフォルダ> <status> <報告の時刻>
@@ -660,6 +694,17 @@ turn_progress_after() { # <会話の id> <バイト数>
       else . end)')"
 }
 
+# 会話の記録の、そのバイト数より後ろに、本体の会話の人の入力（HUMAN_INPUT_JQ_DEFS の human_input）があれば成功、無ければ 1、
+# 読めなければ 2 で返す。記録には 1 行が数 MB の行（api-request-blob）があるので、見る種類の行だけを grep で拾ってから jq で読む。
+# 書きかけの行は JSON として読めないので飛ばす
+human_input_after() { # <会話の記録> <バイト数>
+  local found
+  found="$(tail -c "+$(($2 + 1))" "$1" | { grep -E '"type":"user"|"queued_command"' || true; } |
+    jq -Rn "$HUMAN_INPUT_JQ_DEFS"'
+      any(inputs | fromjson? | select(type == "object" and .isSidechain != true); human_input)')" || return 2
+  [[ "$found" == true ]]
+}
+
 # 空白（改行・NBSP を含む）を除いた文字列を REPLY に入れる。bash 3.2 の ${s//[[:space:]]/} は数 KB の本文で数秒かかる
 # （9KB の brief で 7 秒）ので、read の単語分割で除く
 without_spaces() { # <文字列>
@@ -924,7 +969,7 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   # 再開では、前の terminal で受けた入力と報告の印を持ち越さない。最初のメッセージの hook も消すが、hook が動く前の一覧に
   # 前の報告を出さないよう、起動の前に消す
   clear_current_report "$dir" || return 1
-  rm -f "$dir/$INPUT_ID_FILE" || return 1
+  rm -f "$dir/$INPUT_ID_FILE" "$dir/$INPUT_SIZE_FILE" || return 1
   # 呼び出し側が if や $(...) の中で呼ぶと set -e が効かないので、失敗は 1 つずつ return で返す。
   # defer-artifact は Artifact を遅延ロードにする Claude Code の plugin。coordinator 用の command がある plugin/ は渡さない
   if ! address="$(host_launch "$dir" "$session" \
