@@ -4,6 +4,9 @@
 #
 # --chrome: Claude in Chrome（ブラウザの操作）を有効にして起動する。付けなければ切る。指定は thread.json の chrome に残し、
 #           message の再開と引き継ぎも同じ指定で起こす
+# --lean:   定期実行を続ける常駐の thread 向けに、skill の一覧・Agent・AskUserQuestion・claude-artifacts を読み込まずに起動し、
+#           起動直後の context を小さくする（skill と subagent は使えなくなる）。指定は thread.json の lean に残し、message の
+#           再開と引き継ぎも同じ指定で起こす
 # --repo:   thread が作業する repo（元の checkout か worktree のパス。繰り返せる）。thread の prompt に、その repo の thread 用の
 #           決まりを写す。付けなければ project を置いた repo の分を写す。写した repo は thread.json の repos に残し、message の
 #           引き継ぎも同じ repo で起こす
@@ -12,13 +15,13 @@
 #
 # brief の末尾には、起動の時点で同じ project で動いている thread（concurrent_threads_section）を添える。無ければ何も足さない
 #
-# usage: start <project のフォルダ> <題名> <brief のファイル> [--model opus|sonnet] [--chrome] [--repo <パス>]... [--handoff-from <id>]
+# usage: start <project のフォルダ> <題名> <brief のファイル> [--model opus|sonnet] [--chrome] [--lean] [--repo <パス>]... [--handoff-from <id>]
 # stdout (成功時): KEY=VALUE 行
 #   THREAD_ID= / TERMINAL= / DIR=
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <project のフォルダ> <題名> <brief のファイル> [--model opus|sonnet] [--chrome] [--repo <パス>]... [--handoff-from <id>]" >&2
+  echo "usage: $0 <project のフォルダ> <題名> <brief のファイル> [--model opus|sonnet] [--chrome] [--lean] [--repo <パス>]... [--handoff-from <id>]" >&2
   exit 1
 }
 
@@ -29,6 +32,7 @@ BRIEF_FILE="$3"
 shift 3
 MODEL=opus
 CHROME=false
+LEAN=false
 REPO_ARGS=()
 HANDOFF_FROM=""
 while [[ $# -gt 0 ]]; do
@@ -40,6 +44,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --chrome)
       CHROME=true
+      shift
+      ;;
+    --lean)
+      LEAN=true
       shift
       ;;
     --repo)
@@ -94,7 +102,7 @@ render_prompt "$MOD_DIR/prompts/thread.md" "$DIR/system-prompt.md" "$MOD_DIR/bin
 # 会話の id を起動時に決めておく。terminal が消えた後に message が --resume で起こすときに使う
 SESSION_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
 
-if ! TERMINAL="$(launch_thread "$DIR" "$MOD_DIR/bin" "$MODEL" "$CHROME" "$NAME/$THREAD_ID $TITLE" "$(cat "$DIR/brief.md")" "$SESSION_ID" --session-id "$SESSION_ID")"; then
+if ! TERMINAL="$(launch_thread "$DIR" "$MOD_DIR/bin" "$MODEL" "$CHROME" "$LEAN" "$NAME/$THREAD_ID $TITLE" "$(cat "$DIR/brief.md")" "$SESSION_ID" --session-id "$SESSION_ID")"; then
   # 起動できなかった thread を一覧に残さない。消さずに .deleted/ へ移し、id を次の起動に使い直させない。止められなかった
   # claude が残っていると、同じ id の別の thread のフォルダで動き、その thread の報告を上書きする（mail-notify の t164）
   mkdir -p "$PROJECT_DIR/threads/.deleted"
@@ -104,9 +112,9 @@ fi
 
 # effort は起動した値を後から確かめられるように残す（一覧には出さない）
 jq -n --arg id "$THREAD_ID" --arg title "$TITLE" --arg model "$MODEL" --arg effort "$(thread_effort "$MODEL")" \
-  --argjson chrome "$CHROME" \
+  --argjson chrome "$CHROME" --argjson lean "$LEAN" \
   --arg sessionId "$SESSION_ID" --arg terminal "$TERMINAL" --arg startedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  '{id: $id, title: $title, model: $model, effort: $effort, chrome: $chrome, repos: $ARGS.positional,
+  '{id: $id, title: $title, model: $model, effort: $effort, chrome: $chrome, lean: $lean, repos: $ARGS.positional,
     sessionId: $sessionId, terminal: $terminal, startedAt: $startedAt}' \
   --args "${REPOS[@]}" > "$DIR/thread.json"
 
