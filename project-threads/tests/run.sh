@@ -119,11 +119,17 @@ detail_note() { # [<詳細の前に並ぶ注記>]
 }
 # coordinator と thread の claude から、使わない組み込みのツールを外していること。--disallowedTools は可変長の引数で、
 # 後ろの位置引数（thread の最初のメッセージ）まで飲み込むので、直後が別のオプションであることも確かめる。
-# coordinator だけが外すツール（Agent）は 2 つ目の引数で渡す。省くと、それが無いこと（thread）を確かめる
-disallows_unused_tools() { # <claude の引数の JSON 配列> [coordinator だけが外すツール]
+# coordinator（Agent）と常駐の形の thread だけが外すツールは 2 つ目の引数で渡す。省くと、それが無いこと（いつもの形の thread）を確かめる
+disallows_unused_tools() { # <claude の引数の JSON 配列> [足して外すツール]
   eq "Workflow,ScheduleWakeup,ReportFindings,ListAgents,ShareOnboardingGuide${2:+,$2}" \
     "$(jq -r '.[index("--disallowedTools") + 1]' <<<"$1")" "外すツール"
   [[ "$(jq -r '.[index("--disallowedTools") + 2]' <<<"$1")" == --* ]] || ng "外すツールの直後が別のオプションでない: $1"
+}
+# 常駐の形（start の --lean）の thread の claude に渡す引数。使わないツールを足して外すほかは、いつもの形と同じ
+launched_lean() { # <claude の引数の JSON 配列>
+  disallows_unused_tools "$1" "Skill,Agent,AskUserQuestion,Artifact"
+  # --strict-mcp-config は claude.ai の connector も、--bare は報告の hook も、--disable-slash-commands は画面の /exit も切る
+  eq "[]" "$(jq -c 'map(select(. == "--strict-mcp-config" or . == "--bare" or . == "--disable-slash-commands"))' <<<"$1")" "常駐の形で使わない指定"
 }
 # claude に --plugin-dir で渡す plugin のフォルダを、渡した順に 1 行ずつ
 plugin_dirs() { # <claude の引数の JSON 配列>
@@ -397,7 +403,7 @@ TERMINAL=t900
 DIR=$PROJECT/threads/t001" "$out" "start の出力"
   local dir="$PROJECT/threads/t001"
   eq "$(cat "$T/brief.md")" "$(cat "$dir/brief.md")" "brief.md"
-  eq '{"id":"t001","title":"README の修正","model":"opus","effort":"high","chrome":false,"repos":["'"$REPO"'"],"sessionId":"aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb","terminal":"t900"}' \
+  eq '{"id":"t001","title":"README の修正","model":"opus","effort":"high","chrome":false,"lean":false,"repos":["'"$REPO"'"],"sessionId":"aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb","terminal":"t900"}' \
     "$(jq -c 'del(.startedAt)' "$dir/thread.json")" "thread.json"
   [[ "$(jq -r .startedAt "$dir/thread.json")" =~ ^20[0-9-]+T[0-9:]+Z$ ]] || ng "startedAt の形"
   grep -qF "$BIN/report " "$dir/system-prompt.md" || ng "thread の prompt の {bin} が置き換わっていない"
@@ -1019,6 +1025,40 @@ test_start_with_chrome_enables_it() {
   eq '{"model":"sonnet","chrome":true}' "$(jq -c '{model, chrome}' "$PROJECT/threads/t003/thread.json")" "--model の後の --chrome"
 }
 
+# 付けない起動の引数は、並びも含めて --lean ができる前と同じ。settings の中身は test_start_launches_thread が確かめる
+test_start_without_lean_keeps_argv() {
+  open_project 2>/dev/null
+  start_thread >/dev/null || ng "start が失敗"
+  local dir="$PROJECT/threads/t001"
+  eq "$(jq -nc --arg dir "$dir" --arg plugin "$(cd "$BIN/.." && pwd)/defer-artifact" --rawfile brief "$dir/brief.md" \
+    '["claude", "--model", "opus", "--effort", "high", "--no-chrome", "--permission-mode", "auto",
+      "--disallowedTools", "Workflow,ScheduleWakeup,ReportFindings,ListAgents,ShareOnboardingGuide", "--name", "demo/t001 README の修正",
+      "--append-system-prompt-file", "\($dir)/system-prompt.md", "--settings", "<settings>", "--plugin-dir", $plugin,
+      "--session-id", "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb", ($brief | rtrimstr("\n"))]')" \
+    "$(jq -c '.foreground.argv | .[index("--settings") + 1] = "<settings>"' "$STUB_STATE/get-t900.json")" "付けない起動の引数"
+}
+
+# 常駐の thread だけ、--lean で skill の一覧と使わないツールを読み込まずに起動する。settings（許可・hook・connector）は変えない
+test_start_with_lean_drops_skills_and_unused_tools() {
+  open_project 2>/dev/null
+  "$BIN/connectors" "$PROJECT" on >/dev/null || ng "connectors on が失敗"
+  start_thread --model sonnet >/dev/null || ng "start が失敗"
+  echo t901 > "$STUB_STATE/next-address"
+  start_thread --lean --model sonnet >/dev/null || ng "start --lean が失敗"
+  local argv
+  argv="$(jq -c .foreground.argv "$STUB_STATE/get-t901.json")"
+  launched_lean "$argv"
+  chrome_flag_is --no-chrome "$argv"
+  eq '{"model":"sonnet","chrome":false,"lean":true}' "$(jq -c '{model, chrome, lean}' "$PROJECT/threads/t002/thread.json")" "thread.json"
+  eq "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | del(.env)' "$STUB_STATE/get-t900.json")" \
+    "$(jq -c '.[index("--settings") + 1] | fromjson | del(.env)' <<<"$argv")" "settings は付けないときと同じ"
+  echo t902 > "$STUB_STATE/next-address"
+  start_thread --chrome --lean >/dev/null || ng "start --chrome --lean が失敗"
+  argv="$(jq -c .foreground.argv "$STUB_STATE/get-t902.json")"
+  launched_lean "$argv"
+  chrome_flag_is --chrome "$argv"
+}
+
 test_start_fails_when_claude_never_reports() {
   open_project 2>/dev/null
   touch "$STUB_STATE/run-dialog"
@@ -1153,6 +1193,7 @@ test_start_rejects_bad_input() {
   fails start_thread --model haiku
   fails start_thread --chrome --model
   fails start_thread --chromium
+  fails start_thread --lean --model
   fails start_thread --repo
   fails start_thread --repo "$T"
   [[ "$ERR" == *"thread を起動していません。"*"git の repo ではありません: $T" ]] || ng "git でない --repo の理由: $ERR"
@@ -1271,6 +1312,24 @@ test_message_resume_keeps_chrome_of_start() {
   "$BIN/message" "$PROJECT" t001 "続きをお願い" >/dev/null || ng "message が失敗"
   chrome_flag_is --chrome "$(jq -c .foreground.argv "$STUB_STATE/get-t901.json")"
   eq "true" "$(jq -r .chrome "$PROJECT/threads/t001/thread.json")" "thread.json の chrome"
+}
+
+# start で --lean を付けた thread は、再開でも同じ形で起こす。欄の無い thread（--lean ができる前に起動した）は、いつもの形で起こす
+test_message_resume_keeps_lean_of_start() {
+  open_project 2>/dev/null
+  start_thread --lean >/dev/null
+  rm "$STUB_STATE/get-t900.json"
+  echo t901 > "$STUB_STATE/next-address"
+  "$BIN/message" "$PROJECT" t001 "続きをお願い" >/dev/null || ng "message が失敗"
+  launched_lean "$(jq -c .foreground.argv "$STUB_STATE/get-t901.json")"
+  eq "true" "$(jq -r .lean "$PROJECT/threads/t001/thread.json")" "thread.json の lean"
+  local updated
+  updated="$(jq 'del(.lean)' "$PROJECT/threads/t001/thread.json")"
+  printf '%s\n' "$updated" > "$PROJECT/threads/t001/thread.json"
+  rm "$STUB_STATE/get-t901.json"
+  echo t902 > "$STUB_STATE/next-address"
+  "$BIN/message" "$PROJECT" t001 "続きをお願い" >/dev/null || ng "欄の無い thread の message が失敗"
+  disallows_unused_tools "$(jq -c .foreground.argv "$STUB_STATE/get-t902.json")"
 }
 
 # 指定ができる前に起動した thread（thread.json に chrome が無い）は、user の既定で Chrome が有効のまま起動していたので、
@@ -4306,6 +4365,26 @@ test_message_hands_off_with_chrome_of_thread() {
   next_thread t903 ffffffff-1111-2222-3333-ffffffffffff
   "$BIN/message" "$PROJECT" t003 "もう 1 つ" >/dev/null || ng "3 回目の message が失敗"
   chrome_flag_is --chrome "$(jq -c .foreground.argv "$STUB_STATE/get-t903.json")"
+}
+
+# 引き継ぎ先は、前の thread と同じ常駐の形で起動する。付けずに起動した thread の引き継ぎ先は、いつもの形
+test_message_hands_off_with_lean_of_thread() {
+  open_project 2>/dev/null
+  start_thread --lean >/dev/null
+  answered_ago t001 56 300000
+  rm "$STUB_STATE/get-t900.json"
+  next_thread t901 "$NEW_SESSION"
+  "$BIN/message" "$PROJECT" t001 "続きをお願い" >/dev/null || ng "message が失敗"
+  launched_lean "$(jq -c .foreground.argv "$STUB_STATE/get-t901.json")"
+  eq "true" "$(jq -r .lean "$PROJECT/threads/t002/thread.json")" "引き継ぎ先の lean"
+  next_thread t902 eeeeeeee-1111-2222-3333-ffffffffffff
+  start_thread >/dev/null || ng "2 本目の start が失敗"
+  answered_ago t003 56 300000
+  rm "$STUB_STATE/get-t902.json"
+  next_thread t903 ffffffff-1111-2222-3333-ffffffffffff
+  "$BIN/message" "$PROJECT" t003 "続きをお願い" >/dev/null || ng "付けない thread の message が失敗"
+  disallows_unused_tools "$(jq -c .foreground.argv "$STUB_STATE/get-t903.json")"
+  eq "false" "$(jq -r .lean "$PROJECT/threads/t004/thread.json")" "付けない thread の引き継ぎ先の lean"
 }
 
 # 見込みの過ぎた waiting のまま引き継いだ thread は、見張りが知らせない（続きは引き継ぎ先が報告する）

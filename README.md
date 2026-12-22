@@ -244,6 +244,17 @@ Claude in Chrome（ブラウザの操作）は、使わない会話でも system
 - thread の prompt は、画面の確認に Chrome のツールが要るのに無いとき、確認を省かずに `blocked` で報告させる。coordinator の prompt は、ブラウザで画面を確かめる作業に `--chrome` を付けることと、報告を受けたら `message --chrome` で戻すことを持つ
 - 効くのは新しく起動した thread から。prompt の 2 行は、coordinator は `open <name> --new` で開き直した会話から、thread は新しく起動したものから効く
 
+## project-threads の常駐の thread の起動
+
+アラートの見張りのように、決まった手順を定期実行で繰り返す常駐の thread は、会話が大きくなるたびに新しい thread に作り直す。起動した時点の入力が大きいほど作り直しが早まるので、使わない skill の一覧とツールを読み込まない起動の形を選べるようにする。付けない thread の起動は変わらない。
+
+- `bin/start <project> <題名> <brief> [--model opus|sonnet] [--lean]`。`--chrome`・`--repo` と一緒に付けられる。指定は `thread.json` の `lean`（true / false）に残る
+- 読み込まないもの: Skill ツールと skill の一覧、Agent ツールと agent の一覧、AskUserQuestion、claude-artifacts の MCP。`--disallowedTools` に `Skill`・`Agent`・`AskUserQuestion`・`Artifact` を足して外す。Claude Code は `Artifact` の deny があると claude-artifacts の MCP server をつながないので、claude.ai の connector を残したまま外せる
+- 使わない指定: `--strict-mcp-config` はほかの MCP まで、`--bare` は報告の hook まで切る。`--disable-slash-commands` は、`message` が user に案内する `/exit` まで効かなくする
+- 残るもの: Read・Bash・Edit・Write・ToolSearch・Cron のツール、CLAUDE.md と rules、報告の hook、SessionStart の hook。claude.ai の connector を読み込むかは、これまでどおり project の `threadConnectors` に従う
+- できなくなること: thread が skill を呼ぶこと（brief に名前を書いても呼べない）、subagent への委譲、選択肢つきの質問、Artifact の公開。要る作業は、付けずに起動した別の thread に頼む
+- `bin/message` の再開と引き継ぎは、`thread.json` の `lean` と同じ形で起こす。欄の無い thread（この指定ができる前に起動したもの）はいつもの形で起こす。起動した後に形を変えるオプションは無い
+
 ## project-threads の並行して動く thread
 
 並行する thread が同じファイル（README の同じ行、テストの同じ場所など）を触ると取り込みで衝突し、テストの全件を同時に流すとマシン全体が重くなる。`bin/start` は、起動の時点で同じ project で動いている thread を brief の末尾に 1 節で添え、起動した thread が前もって判断できるようにする。
