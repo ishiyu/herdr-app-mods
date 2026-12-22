@@ -9,12 +9,17 @@
 # （m-ai-player の t084。coordinator が許可待ちで報告が届かず、報告の送り直しをバックグラウンドで回し、その終わりの知らせで消えた）。
 # 見張りが prompt cache を延ばすために送る入力（[project-threads keepalive] で始まる。bin/thread-keepalive）でも、同じ理由で消さない。
 #
-# 入力は claude が stdin に渡す JSON（prompt に入力の本文）。stdout は claude への入力に足されるので、何も出さない。
+# 消すのと同時に、入力の id を input.id に付ける。前のターンの判定を後ろのプロセスで行う bin/turn-stopped が、
+# 次の入力が来ていることを見分け、作業中の thread に done を付けない。
+#
+# 入力は claude が stdin に渡す JSON（prompt に入力の本文、prompt_id に入力の id。会話の記録の promptId と同じ）。stdout は claude への入力に足されるので、何も出さない。
 # 中身はこのファイルにあるので、直すと動いている thread にも次の入力から効く
 set -euo pipefail
 
-prompt="$(jq -r '.prompt // empty')"
+input="$(cat)"
+prompt="$(jq -r '.prompt // empty' <<<"$input")"
 if [[ "$prompt" == "<task-notification>"* || "$prompt" == "[project-threads keepalive]"* ]]; then
   exit 0
 fi
-hc label "$HC_TERMINAL_ID" report= report.at= >/dev/null
+prompt_id="$(jq -r '.prompt_id // empty' <<<"$input")"
+hc label "$HC_TERMINAL_ID" report= report.at= "input.id=$prompt_id" >/dev/null
