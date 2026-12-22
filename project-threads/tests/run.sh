@@ -713,8 +713,9 @@ test_prompts_follow_user_worktree_rule() {
     ng "thread の prompt に、決まりの作り方に従い、無ければ git worktree add で作る指示が無い"
   grep -qF '決まりの作り方が失敗したら、終了コードや理由によらず、`git worktree add` の直接実行など別の方法で作り直さず、`blocked` か `needs-you` で報告する' "$prompt" ||
     ng "thread の prompt に、決まりの作り方が失敗したときに作り直さず報告する指示が無い"
-  # 決まりのスクリプトは worktree を作った後の依存の準備でも失敗する。記録しないと cleanup が片付けず、同じ名前で作り直せない
-  grep -qF '失敗の後に `../<repo名>=tmp-<slug>` が残っていれば、消さずに `worktrees.txt` に足し、パスを report.md に書く' "$prompt" ||
+  # 決まりのスクリプトは worktree を作った後の依存の準備でも失敗する。記録しないと cleanup が片付けず、同じ名前で作り直せない。
+  # 前からあった（ほかの thread が作った）worktree を記録すると、cleanup がそれを消しうる
+  grep -qF '作る前に `../<repo名>=tmp-<slug>` が無く、失敗の後に残っていれば、消さずに `worktrees.txt` に足し、パスを report.md に書く（前からあったなら記録しない）' "$prompt" ||
     ng "thread の prompt に、失敗の後に残った worktree を記録する指示が無い"
   grep -qF 'ブランチ `tmp/<slug>`・worktree `../<repo名>=tmp-<slug>`（`<repo>` の隣）で作るだけにする。EnterWorktree は使わない' "$prompt" ||
     ng "thread の prompt に worktree の名前と EnterWorktree を使わない指示が無い"
