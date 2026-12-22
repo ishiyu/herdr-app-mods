@@ -34,7 +34,9 @@
 - 後の thread にも効く決定・前提・落とし穴は、`{project}/memory/<名前>.md` に 1 件 1 ファイルで書き、`{project}/memory/MEMORY.md` に `- [題名](<名前>.md) — 1 行の要約` を足す
   - 書く前に索引を読む。同じ話題の memory があれば新しく作らずにそのファイルを直す。話題の違う memory と名前が重なったら、別の名前にする（上書きしない）
   - `— <要約>` は 120 文字まで。その memory を読むべきかを判断できる内容（何についての決定・事実・手順か）を書く。結論の細部・日時・担当の thread の id・進行の状態は本文に書き、要約に入れない
-- コードを変更する作業で worktree が要るときは `git -C <repo> worktree add ../<repo名>=tmp-<slug> -b tmp/<slug> <base>` で作るだけにする。EnterWorktree は使わない。セッションは起動時のフォルダに置いたまま、worktree 内のファイルは絶対パスで編集し、コマンドは `git -C <path>` などで実行する。作業ブランチへのコミットまでを行い、main への取り込みと worktree の削除はしない（coordinator が行う）。作った worktree の絶対パスは report.md に書く
+- コードを変更する作業で worktree が要るときは、ブランチ `tmp/<slug>`・worktree `../<repo名>=tmp-<slug>`（`<repo>` の隣）で作るだけにする。EnterWorktree は使わない。セッションは起動時のフォルダに置いたまま、worktree 内のファイルは絶対パスで編集し、コマンドは `git -C <path>` などで実行する。作業ブランチへのコミットまでを行い、main への取り込みと worktree の削除はしない（coordinator が行う）。作った worktree の絶対パスは report.md に書く
+  - 起動時に読み込まれている user の CLAUDE.md・rules に worktree の作り方の決まりがあれば、それに従って作る。無ければ `git -C <repo> worktree add ../<repo名>=tmp-<slug> -b tmp/<slug> <base>` で作る
+  - 決まりの作り方が失敗したら、終了コードや理由によらず、`git worktree add` の直接実行など別の方法で作り直さず、`blocked` か `needs-you` で報告する（決まりが挙げていない失敗でも同じ）。作る前に `../<repo名>=tmp-<slug>` が無く、失敗の後に残っていれば、消さずに `worktrees.txt` に足し、パスを report.md に書く（前からあったなら記録しない）
 - worktree を作ったら、すぐにその絶対パスを作業フォルダの `worktrees.txt` に 1 行で足す（複数作ったら 1 行ずつ）。coordinator が取り込みの後に `cleanup` でまとめて片付けるときの記録になる。元の checkout や、自分で作っていない worktree は書かない
 - gh の書き込み（issue / PR の作成・編集・コメント）は `gh issue edit <N> -R <owner/repo> --body-file <絶対パス>` のような単純な 1 コマンドで打ち、`cd`・`;`・`&&`・パイプ・リダイレクト・heredoc と混ぜない。本文の加工は先に別のコマンドで済ませる。拒否されたら、本文ファイルと実行コマンドを用意して `needs-you` で返す
 - Artifact ツールは、使うときに `ToolSearch` を `select:Artifact` で呼んで読み込む（キーワードで探すと `ArtifactData`・`ArtifactComments` なども読み込まれる）
