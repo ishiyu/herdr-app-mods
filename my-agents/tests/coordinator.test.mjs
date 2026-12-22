@@ -53,37 +53,38 @@ test("projectOf: ほかのマシンの agent は数えない（threads/ を読�
 });
 
 // 一覧の見出しを全部通る thread。terminal は thread.json の terminal で結ぶ
-const term = (address, status, report) => ({ address, state: "live", status, labels: report ? { report } : {} });
-const thread = (id, terminal, more = {}) => ({ id, terminal, report: null, question: null, ...more });
+const term = (address, status) => ({ address, state: "live", status });
+const thread = (id, terminal, more = {}) => ({ id, terminal, report: null, question: null, current: null, ...more });
+const marked = (status) => ({ current: { status, at: "x" } });
 const threads = [
   thread("t001", "a1"), // 許可待ち → 要対応
   thread("t002", "a2"), // エラー → 要対応
-  thread("t003", "a3"), // needs-you の報告 → あなた待ち → 要対応
-  thread("t004", "a4"), // blocked の報告 → 行き詰まり → 要対応
-  thread("t005", "a5", { question: "# 決めてほしい" }), // done の報告でも質問があれば あなた待ち → 要対応
+  thread("t003", "a3", marked("needs-you")), // needs-you の報告 → あなた待ち → 要対応
+  thread("t004", "a4", marked("blocked")), // blocked の報告 → 行き詰まり → 要対応
+  thread("t005", "a5", { ...marked("done"), question: "# 決めてほしい" }), // done の報告でも質問があれば あなた待ち → 要対応
   thread("t006", "gone", { question: "# 決めてほしい" }), // terminal が無くても質問があれば あなた待ち → 要対応
   thread("t007", "a7"), // 作業中
   thread("t008", "a8", { question: "# 決めてほしい" }), // 作業中は質問より先
-  thread("t014", "a14"), // done の報告の後、バックグラウンドのコマンドが残って working → 報告済み → 対応完了
-  thread("t009", "a9"), // waiting の報告 → 待機中 → 待ち
+  thread("t014", "a14", marked("done")), // done の報告の後、バックグラウンドのコマンドが残って working → 報告済み → 対応完了
+  thread("t009", "a9", marked("waiting")), // waiting の報告 → 待機中 → 待ち
   thread("t010", "a10"), // 報告なし → 未報告 → 待ち
-  thread("t011", "a11"), // done の報告 → 報告済み → 対応完了
+  thread("t011", "a11", marked("done")), // done の報告 → 報告済み → 対応完了
   thread("t012", "gone"), // terminal が無い → 停止 → 対応完了
-  thread("t013", "a13"), // terminal が終わっている（live でない）→ 停止 → 対応完了
+  thread("t013", "a13", marked("done")), // terminal が終わっている（live でない）→ 停止 → 対応完了
 ];
 const all = [
   term("a1", "blocked"),
   term("a2", "error"),
-  term("a3", "idle", "needs-you"),
-  term("a4", "done", "blocked"),
-  term("a5", "done", "done"),
+  term("a3", "idle"),
+  term("a4", "done"),
+  term("a5", "done"),
   term("a7", "working"),
   term("a8", "working"),
-  term("a14", "working", "done"),
-  term("a9", "idle", "waiting"),
+  term("a14", "working"),
+  term("a9", "idle"),
   term("a10", "idle"),
-  term("a11", "done", "done"),
-  { ...term("a13", "done", "done"), state: "exited" },
+  term("a11", "done"),
+  { ...term("a13", "done"), state: "exited" },
 ];
 
 test("threadCounts: 一覧のタブの件数と同じ数を、要対応・作業中・待ち・対応完了の順に出す", () => {
@@ -107,6 +108,7 @@ test("readThreads: 一覧と同じく threads/ 直下の t<数字> を読み、t
     [`${P}/threads/t002/thread.json`]: JSON.stringify({ id: "t002", terminal: "a2" }),
     [`${P}/threads/t002/status.json`]: JSON.stringify({ status: "done", at: "x", summary: "s" }),
     [`${P}/threads/t002/question.md`]: "# 質問",
+    [`${P}/threads/t002/report-current`]: "done x\n",
     [`${P}/threads/t001/thread.json`]: JSON.stringify({ id: "t001", terminal: "a1" }),
     [`${P}/threads/.deleted/t000/thread.json`]: JSON.stringify({ id: "t000", terminal: "a0" }),
   };
@@ -118,8 +120,8 @@ test("readThreads: 一覧と同じく threads/ 直下の t<数字> を読み、t
     readTextFile: async (path) => files[path] ?? null,
   };
   assert.deepEqual(await readThreads(P, io), [
-    { id: "t001", terminal: "a1", report: null, question: null },
-    { id: "t002", terminal: "a2", report: { status: "done", at: "x", summary: "s" }, question: "# 質問" },
+    { id: "t001", terminal: "a1", report: null, question: null, current: null },
+    { id: "t002", terminal: "a2", report: { status: "done", at: "x", summary: "s" }, question: "# 質問", current: { status: "done", at: "x" } },
   ]);
 });
 

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # thread の報告のうち、記録はしたが coordinator に送れなかったもの（threads/<id>/report-pending）を送り直す。
-# bin/report は status.json・ラベル・詳細の写しを書いてから送るので、coordinator が許可の確認や認証のダイアログで止まっていて
-# hc send が断っても、記録は済んでいる。送信だけをここでやり直し、記録（status.json・ラベル・写し）には触らない。
+# bin/report は status.json・報告の印・詳細の写しを書いてから送るので、coordinator が許可の確認や認証のダイアログで止まっていて
+# hc send が断っても、記録は済んでいる。送信だけをここでやり直し、記録（status.json・報告の印・写し）には触らない。
 # 見張り（bin/watch）が report-pending のある周期に呼ぶ。thread が同じ report を打ち直したときは bin/report が呼ぶ。
 # 見張りは起動したときのコードで動き続けるので、送り方を直したときに開き直さなくても効くよう、別のスクリプトにしている。
 #
 # report-pending は 3 行: 報告の時刻（status.json の at）・報告した thread の terminal・coordinator に送る 1 行。
 # status.json の at と違う（その後に次の報告をした）か、引き継ぎで superseded になった報告は、送らずに消す。
-# 本文は bin/message と同じく自分で <hc from="<thread の terminal>"> で包み、hc には包ませない（HC_TERMINAL_ID を外して送る）。
+# 本文は bin/message と同じく自分で <hc from="<thread の terminal>"> で包み、hc には包ませない（host_send_unsigned）。
 # coordinator には、thread が自分で送ったときと同じ形で届く。
 #
 # usage: resend-reports <project のフォルダ> [<thread の id>]
@@ -35,7 +35,7 @@ else
 fi
 [[ ${#files[@]} -gt 0 ]] || exit 0
 
-unset HC_TERMINAL_ID
+host_send_unsigned
 coordinator="$(jq -r '.coordinator.terminal // empty' "$PROJECT_DIR/project.json")"
 ready=""
 if [[ -n "$coordinator" ]] && is_claude_with "$coordinator" "$PROJECT_DIR/coordinator-prompt.md"; then ready=1; fi

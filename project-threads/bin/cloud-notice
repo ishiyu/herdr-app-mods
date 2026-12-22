@@ -3,7 +3,7 @@
 # 拾った出来事を 3 秒まとめて呼ぶ（1 回の送信が coordinator の 1 ターンになるため）。
 # 送れなかった知らせ（coordinator が動いていない・許可待ちなど）は <project>/cloud-notice-pending に残し、次の呼び出しで先頭に
 # 足して送り直す。知らせを渡さずに呼ぶと、残っている知らせだけを送り直す（常駐が 60 秒ごとに呼ぶ）。
-# 送り方は bin/pr-watch と同じ: HC_TERMINAL_ID を外して <hc from> で包ませず、目印で始まる入力にし、相手が coordinator の claude
+# 送り方は bin/pr-watch と同じ: 送り手の印（<hc from>）を付けさせず、目印で始まる入力にし、相手が coordinator の claude
 # であることを確かめてから send_keeping_draft で送る（user の書きかけと混ぜない）。
 #
 # usage: cloud-notice <project のフォルダ> [<知らせの 1 件>...]
@@ -39,7 +39,7 @@ done
 text=""
 for line in "${NOTES[@]}"; do text+="${text:+ / }$line"; done
 
-unset HC_TERMINAL_ID
+host_send_unsigned
 coordinator="$(jq -r '.coordinator.terminal // empty' "$PROJECT_DIR/project.json")"
 if [[ -n "$coordinator" ]] && is_claude_with "$coordinator" "$PROJECT_DIR/coordinator-prompt.md" &&
   send_keeping_draft "$coordinator" "$CLOUD_TAG クラウドのセッションの知らせです。user の指示ではありません。次を user に 1 回で短く伝えてください（gh で状態を確かめるのは、知らせにそう書いたものだけ）: $text" >/dev/null; then

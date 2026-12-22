@@ -1,6 +1,9 @@
 # open / start / message / report が source する共通の関数。単体では実行しない。
 # shellcheck shell=bash
 
+# shellcheck source=SCRIPTDIR/_host.sh
+source "${BASH_SOURCE[0]%/*}/_host.sh"
+
 # 全 project 共通の決まり（user が手で書く。無くてもよい）のフォルダ。coordinator-rules.md は coordinator だけが従い、
 # thread-rules.md は thread が従う（start が thread の prompt に写す）。repo 固有は <repo の元の checkout>/.local/hc-projects/ の
 # repo-coordinator-rules.md と repo-thread-rules.md。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
@@ -169,27 +172,67 @@ auto_memory_index_of() { # <フォルダ>
 }
 
 # terminal の前面で、この prompt ファイルを渡された claude が動いているか。
-# hc send は相手がシェルだと本文をコマンドとして実行させてしまうので、送る前に必ず確かめる。
-# terminal が無い（再起動で消えた）のは普通に起きる状態なので、hc get の失敗も「動いていない」に数える
+# host_send は相手がシェルだと本文をコマンドとして実行させてしまうので、送る前に必ず確かめる。
+# terminal が無い（再起動で消えた）のは普通に起きる状態なので、「動いていない」に数える
 # 終了コードは、動いている 0・動いていない 1（terminal がもう無い not_found を含む）・hc から読めなかった 2。
 # 2 を「動いていない」と同じに扱うと、message が動いている claude の横に同じ会話をもう 1 本起こす（external-data の t083）
 is_claude_with() { # <terminal> <prompt ファイル>
   local got
-  got="$(hc get "$1" --json 2>/dev/null)" || { if (($? == 3)); then return 1; fi; return 2; }
+  got="$(host_get "$1" 2>/dev/null)" || { if (($? == 3)); then return 1; fi; return 2; }
   jq -e --arg prompt "$2" "$CLAUDE_WITH_JQ" <<<"$got" >/dev/null
 }
-# hc get の JSON が、前面で $prompt を渡された claude が動いている terminal か。is_claude_with と concurrent_threads_section が使う
+# host_get の JSON が、前面で $prompt を渡された claude が動いている terminal か。is_claude_with と concurrent_threads_section が使う
 # shellcheck disable=SC2016  # $prompt は jq の変数
 CLAUDE_WITH_JQ='
   .state == "live"
   and ((.foreground.argv[0] // "") | split("/") | last) == "claude"
   and ((.foreground.argv // []) | index($prompt) != null)'
 
+# 報告の印: thread の最後の報告の後に、続きの依頼を受けていないことを表す、thread のフォルダのファイル。中身は
+# 「<status> <報告の時刻（status.json の at）>」の 1 行。report が置き、入力を受けると bin/prompt-submitted が消し、done の後の
+# 入力に返事だけで答えたターンの終わりに bin/turn-stopped が置き直す。status.json は入力を受けても残るので、代わりにならない。
+# 一覧（state.js の groupOf）・cleanup・concurrent_threads_section が読む。名前は state.js の currentReportOf の読み手とそろえる
+CURRENT_REPORT_FILE=report-current
+# thread が最後に受けた入力の id を書くファイル（bin/prompt-submitted が書く）。bin/turn-stopped が、判定の間に次の入力が来たかを見る
+INPUT_ID_FILE=input-id
+
+# 報告の印の中身を REPLY に入れる。無ければ空
+current_report_of() { # <thread のフォルダ>
+  REPLY=""
+  if [[ -f "$1/$CURRENT_REPORT_FILE" ]]; then
+    # 読む前に消された（入力を受けた）ら、無いのと同じ
+    { read -r REPLY < "$1/$CURRENT_REPORT_FILE"; } 2>/dev/null || true
+  fi
+}
+
+# 1 行をファイルに書く。読み手が書きかけを読まないよう、書き終えてから置き換える。同時に書く相手と一時ファイルを分ける。
+# && でつなぐのは、呼び出し側が条件の中（|| など）で呼ぶと set -e が効かず、書き終えられなかった中身で置き換えるため
+write_line() { # <ファイル> <中身>
+  printf '%s\n' "$2" > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"
+}
+
+set_current_report() { # <thread のフォルダ> <status> <報告の時刻>
+  write_line "$1/$CURRENT_REPORT_FILE" "$2 $3"
+}
+
+clear_current_report() { # <thread のフォルダ>
+  rm -f "$1/$CURRENT_REPORT_FILE"
+}
+
+# 印を変えた後に、terminal の写しのラベルをそろえる（status と時刻を省くと消す）。写しなので、変えられなくても、何が変わるかを
+# stderr に出して先へ進む（失敗の理由は hc が先に stderr に出す）。ここで止めると、report は記録だけして coordinator に送らずに、
+# message は送った後に質問を未回答のまま残して終わる
+show_report_or_warn() { # <terminal> [<status> <時刻>]
+  if ! host_show_report "$@"; then
+    echo "terminal ${1} の報告のラベルを変えられませんでした（上の hc の出力が理由です）。報告の印（${CURRENT_REPORT_FILE}）は変えてあるので、一覧の見出しと cleanup の判定は正しいままです。sidebar（my-agents）の子の行だけが、次の報告か入力まで、変える前の印（要対応かどうか）のままになります。対応は要りません" >&2
+  fi
+}
+
 # 起動の時点で同じ project で動いている thread を、brief の末尾に添える節として書き出す。並行する thread が同じファイルを
 # 触って取り込みで衝突するのと、テストの全件を重ねて流すのを、起動した thread が前もって判断できるようにする。
 # 動いているとみなすのは、引き継いでおらず（supersededBy なし）、terminal の前面で thread の claude が動いていて（is_claude_with と
-# 同じ判定）、done を報告した後に止まっていない（報告のラベルが done でない。一覧が「報告済み」に入れ、cleanup が「done の後に
-# 追加の依頼」を見るのと同じラベル）thread。needs-you・waiting で止まっている thread は、続きで同じ worktree を触るので含める。
+# 同じ判定）、done を報告した後に止まっていない（報告の印が done でない。一覧が「報告済み」に入れ、cleanup が「done の後に
+# 追加の依頼」を見るのと同じ印）thread。needs-you・waiting で止まっている thread は、続きで同じ worktree を触るので含める。
 # hc から状態を読めなかった thread は、動いていないと決めつけずにそう添える。<除く id> は自分と引き継ぎ元。無ければ何も書かない
 concurrent_threads_section() { # <project のフォルダ> [<除く id>...]
   local project="$1" dir id meta terminal title got rc line paths lines=""
@@ -202,7 +245,7 @@ concurrent_threads_section() { # <project のフォルダ> [<除く id>...]
     IFS=$'\t' read -r terminal title <<<"$meta"
     [[ -n "$terminal" ]] || continue
     rc=0
-    got="$(hc get "$terminal" --json 2>/dev/null)" || rc=$?
+    got="$(host_get "$terminal" 2>/dev/null)" || rc=$?
     if [[ $rc -eq 3 ]]; then continue; fi
     paths=""
     if [[ -f "$dir/worktrees.txt" ]]; then
@@ -213,8 +256,9 @@ concurrent_threads_section() { # <project のフォルダ> [<除く id>...]
     line="- ${id}「${title}」: ${paths:-worktree の記録なし}"
     if [[ $rc -ne 0 ]]; then
       lines+="${line}（hc から状態を読めず、動いているかは分からない）"$'\n'
-    elif jq -e --arg prompt "$dir/system-prompt.md" "($CLAUDE_WITH_JQ) and .labels.report != \"done\"" <<<"$got" >/dev/null; then
-      lines+="$line"$'\n'
+    elif jq -e --arg prompt "$dir/system-prompt.md" "$CLAUDE_WITH_JQ" <<<"$got" >/dev/null; then
+      current_report_of "$dir"
+      if [[ "$REPLY" != "done "* ]]; then lines+="$line"$'\n'; fi
     fi
   done
   [[ -n "$lines" ]] || return 0
@@ -321,11 +365,11 @@ input_box_stashed() { # <画面>
 # 入力欄が DRAFT_WAIT_SEC 秒変わらなければ、人が書きかけを置いたまま離れたとみて押す。人の最後の打鍵の時刻は hc から
 # 取れないので、入力欄の変化で代える。空になれば（人が送ったか消した）押さない
 draft_to_stash() { # <terminal>
-  local terminal="$1" got screen last="" still=0 waited=0
-  got="$(hc get "$terminal" --json)" || return 2
-  [[ "$(jq -r '.status.state // empty' <<<"$got")" != "blocked" ]] || return 1
+  local terminal="$1" status screen last="" still=0 waited=0
+  status="$(host_status "$terminal")" || return 2
+  [[ "$status" != "blocked" ]] || return 1
   while :; do
-    screen="$(hc read "$terminal" --lines 0)" || return 2
+    screen="$(host_screen "$terminal")" || return 2
     ! input_box_stashed "$screen" || return 1
     input_box_of "$screen" || return 1
     ! input_box_is_empty "$REPLY" || return 1
@@ -341,8 +385,8 @@ draft_to_stash() { # <terminal>
     waited=$((waited + DRAFT_POLL_SEC))
   done
   # 待っている間に許可の確認などが出ていたら押さない
-  got="$(hc get "$terminal" --json)" || return 2
-  [[ "$(jq -r '.status.state // empty' <<<"$got")" != "blocked" ]]
+  status="$(host_status "$terminal")" || return 2
+  [[ "$status" != "blocked" ]]
 }
 
 # claude の terminal に本文を送る。相手の入力欄に user の書きかけがあっても、書きかけと混ぜずに本文だけを送り、
@@ -359,14 +403,14 @@ draft_to_stash() { # <terminal>
 #   - blocked（許可の確認など）: hc send が断るので送らずに失敗する。ダイアログにキーを送らない
 #   - 入力欄が画面に見えない、または DRAFT_GIVE_UP_SEC 秒たっても変わり続ける: hc send の待ちに任せる
 # 押した後に hc send が失敗しても、書きかけは退避に残り、user の次の送信の後に入力欄へ戻る（画面には退避の印が出る）
-send_keeping_draft() { # [hc send のオプション...] <terminal> <本文>
+send_keeping_draft() { # [--wait <秒>] <terminal> <本文>
   local terminal="${*: -2:1}" decision=0
   draft_to_stash "$terminal" || decision=$?
   case "$decision" in
-    0) hc keys "$terminal" ctrl+s >/dev/null || return 1 ;;
+    0) host_keys "$terminal" ctrl+s || return 1 ;;
     2) return 1 ;;
   esac
-  hc send "$@"
+  host_send "$@"
 }
 
 # 人が相手の入力欄で打っていないと分かっているときに、待たずに書きかけを退避して送る。一覧の回答欄（bin/answer）が使う。
@@ -377,14 +421,14 @@ send_keeping_draft() { # [hc send のオプション...] <terminal> <本文>
 # blocked（許可の確認など）なら送らずに 3 を返す（hc send が断る。ダイアログにキーを送らない）。hc が失敗したら 1 を返す。
 # 人が最後に相手の入力欄で打ってから DRAFT_WAIT_SEC 秒たっていなければ、退避した後も hc send がその秒数まで待つ
 send_now_keeping_draft() { # <terminal> <本文>
-  local got screen
-  got="$(hc get "$1" --json)" || return 1
-  [[ "$(jq -r '.status.state // empty' <<<"$got")" != "blocked" ]] || return 3
-  screen="$(hc read "$1" --lines 0)" || return 1
+  local status screen
+  status="$(host_status "$1")" || return 1
+  [[ "$status" != "blocked" ]] || return 3
+  screen="$(host_screen "$1")" || return 1
   if ! input_box_stashed "$screen" && input_box_of "$screen" && ! input_box_is_empty "$REPLY"; then
-    hc keys "$1" ctrl+s >/dev/null || return 1
+    host_keys "$1" ctrl+s || return 1
   fi
-  hc send "$1" "$2"
+  host_send "$1" "$2"
 }
 
 # 会話の記録ファイルのパスを返す。無ければ失敗する。
@@ -735,32 +779,30 @@ remember_thread_skill_names() { # <会話の id> <バイト数>
 TURN_START_WAIT_SEC=5
 # API に送る前に取り消されて入力欄に戻った最初のメッセージを、Enter で送り直す回数の上限
 TURN_RESEND_MAX=2
-# thread の claude の terminal に付ける、会話の id のラベルの名前。hc run が失敗を返したときに、それでも作られた terminal を探す
-SESSION_LABEL=thread.session
-# hc run が失敗を返した後に、作られた terminal を探す回数（1 秒おき）
+# host_launch が失敗を返した後に、作られた terminal を探す回数（1 秒おき）
 UNCONFIRMED_LAUNCH_TRIES=5
 
-# その会話の claude が前面で動いている terminal の番号を 1 行ずつ出す。会話の id のラベルで探す。ラベルは claude が終わって
+# その会話の claude が前面で動いている terminal の番号を 1 行ずつ出す。会話の id の印で探す。印は claude が終わって
 # シェルが残った terminal（hc keep）にも残るので、前面の argv も見る
 terminals_of_session() { # <会話の id>
   local listed address got
-  listed="$(hc ls --json --label "$SESSION_LABEL=$1")" || return 1
+  listed="$(host_find "$1")" || return 1
   while IFS= read -r address; do
     [[ -n "$address" ]] || continue
     # not_found（3）は探した後に消えた
-    got="$(hc get "$address" --json 2>/dev/null)" || { if (($? == 3)); then continue; fi; return 1; }
+    got="$(host_get "$address" 2>/dev/null)" || { if (($? == 3)); then continue; fi; return 1; }
     jq -r --arg session "$1" '
       select(.state == "live"
         and ((.foreground.argv[0] // "") | split("/") | last) == "claude"
         and ((.foreground.argv // []) | index($session) != null))
       | .address' <<<"$got"
-  done < <(jq -r '.terminals[].address' <<<"$listed")
+  done <<<"$listed"
 }
 
-# hc run が失敗を返しても、terminal は作られていることがある（hc は「registry persistence timed out; the operation may
+# host_launch が失敗を返しても、terminal は作られていることがある（hc は「registry persistence timed out; the operation may
 # already have completed」を返す）。残すと、呼び出し側（start）が thread を起動できなかったものとして扱うので、記録に無い
-# claude が thread のフォルダで動き続ける（mail-notify の t164 の terminal t216）。会話の id のラベルで探して止める
-stop_unconfirmed_launch() { # <会話の id> <hc run の出力>
+# claude が thread のフォルダで動き続ける（mail-notify の t164 の terminal t216）。会話の id の印で探して止める
+stop_unconfirmed_launch() { # <会話の id> <host_launch の出力>
   local session="$1" run_out="$2" found="" try address stopped=() unstopped=()
   for ((try = 1; try <= UNCONFIRMED_LAUNCH_TRIES; try++)); do
     if found="$(terminals_of_session "$session")" && [[ -n "$found" ]]; then break; fi
@@ -768,7 +810,7 @@ stop_unconfirmed_launch() { # <会話の id> <hc run の出力>
   done
   while IFS= read -r address; do
     [[ -n "$address" ]] || continue
-    if hc kill "$address" >/dev/null; then stopped+=("$address"); else unstopped+=("$address"); fi
+    if host_kill "$address" >/dev/null; then stopped+=("$address"); else unstopped+=("$address"); fi
   done <<<"$found"
   echo "hc が thread の claude の起動に失敗したと返しました（${run_out:-出力なし}）。" >&2
   if [[ ${#unstopped[@]} -gt 0 ]]; then
@@ -776,7 +818,7 @@ stop_unconfirmed_launch() { # <会話の id> <hc run の出力>
   elif [[ ${#stopped[@]} -gt 0 ]]; then
     echo "それでも作られていた terminal（${stopped[*]}）を止めました。thread を起動できていないので、同じコマンドで起動し直してください。" >&2
   elif ! terminals_of_session "$session" >/dev/null; then
-    echo "作られた terminal が残っていないかを hc から確かめられませんでした。thread を起動できていません。hc ls --label ${SESSION_LABEL}=${session} で残っていないかを確かめ、残っていれば止めてよいかを user に聞いてから起動し直してください。" >&2
+    echo "作られた terminal が残っていないかを hc から確かめられませんでした。thread を起動できていません。hc ls --label ${HOST_SESSION_LABEL}=${session} で残っていないかを確かめ、残っていれば止めてよいかを user に聞いてから起動し直してください。" >&2
   else
     echo "terminal は作られていませんでした。thread を起動できていないので、同じコマンドで起動し直してください。" >&2
   fi
@@ -808,7 +850,7 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   local dir="$1" bin="$2" model="$3" chrome="$4" lean="$5" display="$6" message="$7" session="$8"
   shift 8
   local settings address status notified="" screen transcript offset=0 progress=none received_at="" check_at=0 resent=0 reason="" i effort
-  local running="" run_out=""
+  local running=""
   local connectors_off chrome_flag=--no-chrome tools_off="$UNUSED_TOOLS" config_env=()
   effort="$(thread_effort "$model")" || return 1
   # project が Claude の設定フォルダ（アカウント）を持つなら、thread の claude に CLAUDE_CONFIG_DIR を渡す。hc run は呼び出し元の
@@ -829,9 +871,9 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   # 入力に載る。欄が無ければ切らない（欄ができる前に作った project。bin/open が新しく作る project は false から始まる）。
   # thread のフォルダは start が <project>/threads/<id> に作る
   connectors_off="$(jq '.threadConnectors == false' "${dir%/threads/*}/project.json")" || return 1
-  # 入力を受けた時点で前の報告は済んだことになるので、terminal の報告のラベルを消す（bin/prompt-submitted。
+  # 入力を受けた時点で前の報告は済んだことになるので、報告の印を消す（bin/prompt-submitted。
   # バックグラウンドの作業の終わりの知らせでは消さない）。done の後の入力に thread が報告せずに返事だけで答えたら、
-  # ターンの終わりに done のラベルを付け直す（Stop の hook の bin/turn-stopped）。
+  # ターンの終わりに done の印を置き直す（Stop の hook の bin/turn-stopped）。
   # auto-memory は切る。thread は auto-memory に書かず（学びは project memory に書く）、索引は要る場面でだけ読めばよいのに、
   # 切らないと索引（zumen-engine で約 10k トークン）が毎回の入力に載る。読む場面は prompt に書く（render_prompt の {auto_memory}）
   # 次の入力の候補（prompt suggestion）は切る。thread の入力は coordinator が送るので候補は使われないのに、ターンごとに
@@ -853,7 +895,7 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   # 説明を残すと決めた skill のほかは、説明を一覧から外す（coordinator は open が別の一覧で外す）
   settings="$(with_thread_skills "$settings" "$dir" "${bin%/*}/templates")" || return 1
   # 再開では、同じ会話を 2 つの claude で動かさない。記録に無い terminal で動いている（message が動いている claude を見落とした）
-  # なら、起動せずに知らせる。terminal には起動のときに会話の id のラベルを付けてある（付ける前に起動した terminal は見つからない）。
+  # なら、起動せずに知らせる。terminal には起動のときに会話の id の印を付けてある（付ける前に起動した terminal は見つからない）。
   # start は会話の id を新しく作るので確かめない
   if [[ "${1:-}" == --resume ]] && ! running="$(terminals_of_session "$session")"; then
     echo "同じ会話の claude が動いていないかを hc から確かめられなかったので、thread の claude を起動していません。少し待って同じコマンドを繰り返してください。" >&2
@@ -863,19 +905,22 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
     echo "この thread の会話（${session}）の claude が、thread.json に記録の無い terminal（$(printf '%s' "$running" | tr '\n' ' ')）で動いているので、もう 1 本は起動していません。user に伝えて判断を仰いでください。" >&2
     return 1
   fi
+  # 再開では、前の terminal で受けた入力と報告の印を持ち越さない。最初のメッセージの hook も消すが、hook が動く前の一覧に
+  # 前の報告を出さないよう、起動の前に消す
+  clear_current_report "$dir" || return 1
+  rm -f "$dir/$INPUT_ID_FILE" || return 1
   # 呼び出し側が if や $(...) の中で呼ぶと set -e が効かないので、失敗は 1 つずつ return で返す。
-  # --outlive-parent: hc の子は既定で親と一緒に終わる。coordinator を閉じても thread を残す。
   # defer-artifact は Artifact を遅延ロードにする Claude Code の plugin。coordinator 用の command がある plugin/ は渡さない
-  if ! run_out="$(hc run --bg --json --outlive-parent --cwd "$dir" --label "$SESSION_LABEL=$session" -- \
+  if ! address="$(host_launch "$dir" "$session" \
     ${config_env[@]+"${config_env[@]}"} claude --model "$model" --effort "$effort" "$chrome_flag" --permission-mode auto --disallowedTools "$tools_off" --name "$display" \
     --append-system-prompt-file "$dir/system-prompt.md" --settings "$settings" --plugin-dir "${bin%/*}/defer-artifact" \
-    "$@" "$message")" || ! address="$(jq -er '.address' <<<"$run_out")"; then
-    stop_unconfirmed_launch "$session" "$run_out"
+    "$@" "$message")"; then
+    stop_unconfirmed_launch "$session" "$address"
     return 1
   fi
   # 待ちは hc がテンプレートの起動で準備を待つ 60 秒に合わせる
   for i in $(seq 1 60); do
-    if ! status="$(hc get "$address" --json | jq -r '.status.state // empty')" || ! turn_progress_after "$session" "$offset"; then
+    if ! status="$(host_status "$address")" || ! turn_progress_after "$session" "$offset"; then
       reason="thread の claude（terminal ${address}）の状態か会話の記録を読めなかったので終わらせました。"
       break
     fi
@@ -886,12 +931,12 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
       # 通知はメッセージの記録とほぼ同時に来るので、記録から少し待っても来なければ、この会話では来ないとみなす
       if [[ -n "$notified" ]] || ((i - received_at >= 5)); then break; fi
     elif [[ "$progress" == received ]] && ((i - received_at >= TURN_START_WAIT_SEC && i >= check_at)) &&
-      screen="$(hc read "$address" --lines 0)" && input_box_holds "$screen" "$message"; then
+      screen="$(host_screen "$address")" && input_box_holds "$screen" "$message"; then
       if ((resent >= TURN_RESEND_MAX)); then
         reason="thread の claude の最初のターンが、Enter で ${TURN_RESEND_MAX} 回送り直しても API に送られる前に取り消され、本文が入力欄に戻ったので終わらせました。"
         break
       fi
-      if ! hc keys "$address" enter >/dev/null; then
+      if ! host_keys "$address" enter; then
         reason="thread の claude の最初のターンが API に送られる前に取り消され、入力欄に戻った本文を送り直せなかったので終わらせました。"
         break
       fi
@@ -921,8 +966,8 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   elif [[ -z "$reason" ]]; then
     reason="thread の claude が起動後 60 秒たっても、最初のメッセージが会話の記録に入っていないので終わらせました（信頼確認などのダイアログで止まっていた可能性があります）。"
   fi
-  screen="$(hc read "$address" --lines 0)"
-  hc kill "$address" >/dev/null
+  screen="$(host_screen "$address")"
+  host_kill "$address" >/dev/null
   echo "$reason 最後の画面:" >&2
   printf '%s\n' "$screen" >&2
   echo "thread の claude を起動できていません。上の理由と画面を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。" >&2

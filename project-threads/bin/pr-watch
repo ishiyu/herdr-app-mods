@@ -531,7 +531,7 @@ for line in "${NOTES[@]}"; do text+="${text:+ / }$line"; done
 # 改行を含めない。複数行は Claude Code が貼り付けた文（<pasted_content>）として包む
 text="${text//$'\n'/ }"
 # 見張りの環境に HC_TERMINAL_ID は無いが、ほかから呼ばれても <hc from> で囲ませず、目印で始まる入力にする
-unset HC_TERMINAL_ID
+host_send_unsigned
 coordinator="$(jq -r '.coordinator.terminal // empty' "$PROJECT_DIR/project.json")"
 if [[ -n "$coordinator" ]] && is_claude_with "$coordinator" "$PROJECT_DIR/coordinator-prompt.md" &&
   send_keeping_draft "$coordinator" "$PR_TAG 見張りが PR の変化を見つけました。user の指示ではありません。次を user に 1 回で短く伝えてください（thread の片付けや thread への送信は、user に頼まれるまでしない）: $text" >/dev/null; then

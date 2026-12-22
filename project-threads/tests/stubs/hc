@@ -22,6 +22,7 @@
 #                        zsh にする。claude が終わり、terminal に hc-pj を打ったシェルが残った形）
 #   get-error            あれば hc get が not_found 以外の理由で失敗する（終了コード 1）
 #   kill-fails           あれば hc kill が失敗する
+#   label-fails          あれば hc label が失敗する
 #   wait-states          hc wait のたびに先頭の 1 行を取り出し、待った terminal の status.state にする
 #   read-screen          hc read が出す画面。無ければ信頼確認のダイアログの画面の代わりの 1 行
 #   read-screens/        hc read が呼ばれた回数（記録を空にしてから数える）番目のファイル（名前の順）を出す。足りなければ最後のファイル。
@@ -245,6 +246,10 @@ hc() (
       rm "$STUB_STATE/get-$1.json"
       ;;
     label)
+      if [[ -f "$STUB_STATE/label-fails" ]]; then
+        echo "connection refused" >&2
+        exit 1
+      fi
       terminal="$1"
       shift
       if [[ -f "$STUB_STATE/get-$terminal.json" ]]; then

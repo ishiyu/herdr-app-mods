@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyHcMessage, readTriggers, threadIdOfCwd, listTerminal } from "../lib/hc-terminals.mjs";
+import { applyHcMessage, newThreadIds, threadIdOfCwd, listTerminal } from "../lib/hc-terminals.mjs";
 
 const P = "/repo/.local/hc-projects/p";
 const term = (address, id, extra = {}) => ({ address, cwd: `${P}/threads/${id}`, state: "live", status: null, labels: {}, argv: ["claude"], ...extra });
@@ -21,17 +21,16 @@ test("写しは project の thread の terminal だけを持ち、status の obj
   ] }, P);
   assert.equal(changed, true);
   assert.deepEqual([...table.keys()], ["t1"]);
-  assert.deepEqual(table.get("t1"), { address: "t1", state: "live", status: "blocked", labels: {}, cwd: `${P}/threads/t001` });
+  assert.deepEqual(table.get("t1"), { address: "t1", state: "live", status: "blocked", cwd: `${P}/threads/t001` });
 });
 
-test("差分: created・status・labels・finished・removed を当て、ほかの terminal と関係ない種類は無視する", () => {
+test("差分: created・status・finished・removed を当て、ほかの terminal と関係ない種類は無視する", () => {
   let { table } = applyHcMessage(new Map(), { terminals: [] }, P);
   ({ table } = applyHcMessage(table, event("created", "t1", term("t1", "t001")), P));
   assert.equal(table.get("t1").state, "live");
   ({ table } = applyHcMessage(table, event("status", "t1", { status: { app: "claude-code", state: "working" }, status_ms: 1 }), P));
   assert.equal(table.get("t1").status, "working");
-  ({ table } = applyHcMessage(table, event("labels", "t1", { labels: { report: "done", "report.at": "2026-12-05T00:00:00Z" } }), P));
-  assert.equal(table.get("t1").labels.report, "done");
+  assert.equal(applyHcMessage(table, event("labels", "t1", { labels: { report: "done" } }), P).changed, false);
   const same = applyHcMessage(table, event("turn", "t1", { turn: 3 }), P);
   assert.equal(same.changed, false);
   assert.equal(applyHcMessage(table, event("status", "t9", { status: { state: "working" } }), P).changed, false);
@@ -49,12 +48,11 @@ test("取りこぼしの後の新しい写しで表を置き換える", () => {
   assert.deepEqual([...table.keys()], ["t2"]);
 });
 
-test("報告の時刻のラベルが変わった thread と新しく出た thread を、ファイルを読み直すきっかけにする", () => {
-  const prev = new Map([["t1", listTerminal(term("t1", "t001", { labels: { "report.at": "a" } }))], ["t2", listTerminal(term("t2", "t002"))]]);
+test("新しく出た thread だけを、ファイルを読み直すきっかけにする", () => {
+  const prev = new Map([["t1", listTerminal(term("t1", "t001"))]]);
   const next = new Map([
-    ["t1", listTerminal(term("t1", "t001", { labels: { "report.at": "b" } }))],
-    ["t2", listTerminal(term("t2", "t002", { status: { state: "working" } }))],
+    ["t1", listTerminal(term("t1", "t001", { status: { state: "working" } }))],
     ["t3", listTerminal(term("t3", "t003"))],
   ]);
-  assert.deepEqual(readTriggers(prev, next, P), [{ id: "t001", why: "report" }, { id: "t003", why: "new" }]);
+  assert.deepEqual(newThreadIds(prev, next, P), ["t003"]);
 });

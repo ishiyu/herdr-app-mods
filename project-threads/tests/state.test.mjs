@@ -1,50 +1,59 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { GROUPS, TABS, groupOf, tabOf, tabColorOf, tabCountsOf, tabLabel, summaryOf, signatureOf, unreadThreadIds, rowsOf, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, threadsChanged, textKey } from "../state.js";
+import { GROUPS, TABS, currentReportOf, groupOf, tabOf, tabColorOf, tabCountsOf, tabLabel, summaryOf, signatureOf, unreadThreadIds, rowsOf, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, threadsChanged, textKey } from "../state.js";
 
-const live = (status, labels = {}) => ({ address: "t7", state: "live", status, labels, cwd: "/p/threads/t001" });
+const live = (status) => ({ address: "t7", state: "live", status, cwd: "/p/threads/t001" });
+// 報告の印（threads/<id>/report-current）を読んだ形
+const marked = (status, at = "2026-11-10T01:00:00Z") => ({ status, at });
+
+test("currentReportOf: bin が書く 1 行を読み、無い・空・書きかけは印なしにする", () => {
+  assert.deepEqual(currentReportOf("needs-you 2026-11-10T01:00:00Z\n"), { status: "needs-you", at: "2026-11-10T01:00:00Z" });
+  assert.equal(currentReportOf(null), null);
+  assert.equal(currentReportOf(""), null);
+  assert.equal(currentReportOf("done"), null);
+});
 
 test("groupOf: terminal が無ければ停止", () => {
   assert.equal(groupOf(null), "停止");
 });
 
-test("groupOf: 許可待ち・エラーは報告のラベルより優先する", () => {
-  assert.equal(groupOf(live("blocked", { report: "done" })), "許可待ち");
-  assert.equal(groupOf(live("error", { report: "done" })), "エラー");
+test("groupOf: 許可待ち・エラーは報告の印より優先する", () => {
+  assert.equal(groupOf(live("blocked"), false, marked("done")), "許可待ち");
+  assert.equal(groupOf(live("error"), false, marked("done")), "エラー");
 });
 
-test("groupOf: 報告のラベルが残っている working は報告の見出しに入れる", () => {
-  // 入力のたびにラベルは消える（返事だけのターンでは done に付け直す）ので、残っていれば報告の後に続きの作業をしていない。報告したターンで run_in_background の
+test("groupOf: 報告の印が残っている working は報告の見出しに入れる", () => {
+  // 入力のたびに印は消える（返事だけのターンでは done に付け直す）ので、残っていれば報告の後に続きの作業をしていない。報告したターンで run_in_background の
   // コマンドを起動したまま終えると、ターンを終えても working と出続ける（dot-claude の t037 は done の翌日まで作業中と出た）
-  assert.equal(groupOf(live("working", { report: "done" })), "報告済み");
-  assert.equal(groupOf(live("working", { report: "needs-you" })), "あなた待ち");
-  assert.equal(groupOf(live("working", { report: "blocked" })), "行き詰まり");
-  assert.equal(groupOf(live("working", { report: "waiting" })), "待機中");
-  // ラベルが無ければ（報告の後に入力を受けて動いている・まだ報告していない）作業中
+  assert.equal(groupOf(live("working"), false, marked("done")), "報告済み");
+  assert.equal(groupOf(live("working"), false, marked("needs-you")), "あなた待ち");
+  assert.equal(groupOf(live("working"), false, marked("blocked")), "行き詰まり");
+  assert.equal(groupOf(live("working"), false, marked("waiting")), "待機中");
+  // 印が無ければ（報告の後に入力を受けて動いている・まだ報告していない）作業中
   assert.equal(groupOf(live("working")), "作業中");
-  assert.equal(groupOf(live("working", { report: "" })), "作業中");
 });
 
-test("groupOf: 止まっているときは報告のラベルで分ける", () => {
-  assert.equal(groupOf(live("done", { report: "needs-you" })), "あなた待ち");
-  assert.equal(groupOf(live("idle", { report: "blocked" })), "行き詰まり");
-  assert.equal(groupOf(live("done", { report: "waiting" })), "待機中");
-  assert.equal(groupOf(live("idle", { report: "done" })), "報告済み");
+test("groupOf: 止まっているときは報告の印で分ける", () => {
+  assert.equal(groupOf(live("done"), false, marked("needs-you")), "あなた待ち");
+  assert.equal(groupOf(live("idle"), false, marked("blocked")), "行き詰まり");
+  assert.equal(groupOf(live("done"), false, marked("waiting")), "待機中");
+  assert.equal(groupOf(live("idle"), false, marked("done")), "報告済み");
 });
 
-test("groupOf: 報告のラベルが無ければ未報告", () => {
+test("groupOf: 報告の印が無ければ未報告", () => {
   assert.equal(groupOf(live("done")), "未報告");
   assert.equal(groupOf(live(null)), "未報告");
   assert.equal(groupOf({ address: "t7", state: "live", status: "idle" }), "未報告");
 });
 
 test("groupOf: 返す見出しはすべて GROUPS にある", () => {
-  const cases = [null, live("blocked"), live("error"), live("working"), live("done"),
-    ...["needs-you", "blocked", "waiting", "done"].map((report) => live("idle", { report }))];
-  for (const c of cases) assert.ok(GROUPS.includes(groupOf(c)));
-  // map に groupOf をそのまま渡すと、添字が第 2 引数（質問があるか）に入る
-  assert.equal(new Set(cases.map((c) => groupOf(c))).size, GROUPS.length);
+  const groups = [
+    ...[null, live("blocked"), live("error"), live("working"), live("done")].map((terminal) => groupOf(terminal)),
+    ...["needs-you", "blocked", "waiting", "done"].map((report) => groupOf(live("idle"), false, marked(report))),
+  ];
+  for (const group of groups) assert.ok(GROUPS.includes(group));
+  assert.equal(new Set(groups).size, GROUPS.length);
 });
 
 test("tabOf: 見出しを 4 つのタブに割り当てる", () => {
@@ -67,16 +76,16 @@ test("tabColorOf: どのタブにも theme の色の名前がある", () => {
 });
 
 test("tabOf: thread の状態から入るタブ", () => {
-  const tabOfTerminal = (terminal) => tabOf(groupOf(terminal));
-  assert.equal(tabOfTerminal(live("blocked")), "要対応");
-  assert.equal(tabOfTerminal(live("idle", { report: "needs-you" })), "要対応");
-  assert.equal(tabOfTerminal(live("idle", { report: "blocked" })), "要対応");
-  assert.equal(tabOfTerminal(live("working")), "作業中");
-  assert.equal(tabOfTerminal(live("working", { report: "done" })), "対応完了");
-  assert.equal(tabOfTerminal(live("idle", { report: "waiting" })), "待ち");
-  assert.equal(tabOfTerminal(live("idle")), "待ち");
-  assert.equal(tabOfTerminal(live("done", { report: "done" })), "対応完了");
-  assert.equal(tabOfTerminal(null), "対応完了");
+  const tabOfThread = (terminal, report) => tabOf(groupOf(terminal, false, report ? marked(report) : null));
+  assert.equal(tabOfThread(live("blocked")), "要対応");
+  assert.equal(tabOfThread(live("idle"), "needs-you"), "要対応");
+  assert.equal(tabOfThread(live("idle"), "blocked"), "要対応");
+  assert.equal(tabOfThread(live("working")), "作業中");
+  assert.equal(tabOfThread(live("working"), "done"), "対応完了");
+  assert.equal(tabOfThread(live("idle"), "waiting"), "待ち");
+  assert.equal(tabOfThread(live("idle")), "待ち");
+  assert.equal(tabOfThread(live("done"), "done"), "対応完了");
+  assert.equal(tabOfThread(null), "対応完了");
 });
 
 test("tabCountsOf: タブごとに数え、0 件のタブも出す", () => {
@@ -96,11 +105,11 @@ test("summaryOf: 報告が無ければ空", () => {
   assert.equal(summaryOf(null, null), "");
 });
 
-test("summaryOf: ラベルの時刻が status.json と合う報告だけを出す", () => {
+test("summaryOf: 報告の印の時刻が status.json と合う報告だけを出す", () => {
   const report = { status: "done", summary: "直した", at: "2026-11-10T01:00:00Z" };
-  assert.equal(summaryOf(live("done", { report: "done", "report.at": report.at }), report), "直した");
+  assert.equal(summaryOf(live("done"), report, marked("done", report.at)), "直した");
   assert.equal(summaryOf(live("working"), report), "");
-  assert.equal(summaryOf(live("done", { report: "done", "report.at": "2026-11-10T02:00:00Z" }), report), "");
+  assert.equal(summaryOf(live("done"), report, marked("done", "2026-11-10T02:00:00Z")), "");
 });
 
 test("summaryOf: 止まった thread には最後の報告を出す", () => {
@@ -108,15 +117,26 @@ test("summaryOf: 止まった thread には最後の報告を出す", () => {
   assert.equal(summaryOf(null, report), "最後の報告 needs-you: 案を選んでほしい");
 });
 
-test("signatureOf: project の thread の terminal だけを数え、状態と報告の時刻で変わる", () => {
+test("signatureOf: project の thread の terminal だけを数え、増減と状態で変わる", () => {
   const other = { address: "t1", state: "live", status: "working", cwd: "/other/threads/t001" };
   const sibling = { address: "t2", state: "live", status: "working", cwd: "/p-2/threads/t001" };
   const base = signatureOf("/p", [other, sibling, live("working")]);
   assert.equal(base, signatureOf("/p", [live("working")]));
   assert.notEqual(base, signatureOf("/p", [live("done")]));
-  assert.notEqual(base, signatureOf("/p", [live("working", { "report.at": "2026-11-10T01:00:00Z" })]));
   assert.notEqual(base, signatureOf("/p", []));
   assert.equal(signatureOf("/p", [{ address: "t9", state: "live" }]), "[]");
+});
+
+test("signatureOf: threads/ の監視が止まっていても、報告・入力・done の付け直しによる写しのラベルの変化で読み直す", () => {
+  // どれも terminal の状態が変わらないまま起きうる（返事だけのターンの done は、ターンが終わった後に付け直される）
+  const labeled = (at) => ({ ...live("done"), labels: at === null ? {} : { report: "done", "report.at": at } });
+  const signature = (at) => signatureOf("/p", [labeled(at)]);
+  assert.notEqual(signature(null), signature("2026-11-10T01:00:00Z"));
+  // 同じ status を続けて報告した
+  assert.notEqual(signature("2026-11-10T01:00:00Z"), signature("2026-11-10T02:00:00Z"));
+  // きっかけにするだけで、見出しと要約は報告の印で決める
+  const thread = { id: "t001", terminal: "t7", report: { status: "done", at: "2026-11-10T01:00:00Z", summary: "直した" }, question: null, current: null };
+  assert.deepEqual(rowsOf([thread], [labeled("2026-11-10T01:00:00Z")]).map((r) => [r.group, r.summary]), [["未報告", ""]]);
 });
 
 test("unreadThreadIds: thread.json を読む前の thread の terminal だけを返す", () => {
@@ -226,40 +246,40 @@ test("policyCount と policyLabel: 項目の数か未設定", () => {
 test("groupOf: 未回答の質問がある thread は、terminal が無くてもあなた待ち", () => {
   assert.equal(groupOf(null, true), "あなた待ち");
   assert.equal(groupOf(null, false), "停止");
-  // 動いている（報告のラベルが無い）・許可待ち・エラーの thread は、質問があっても hc の状態で決める
+  // 動いている（報告の印が無い）・許可待ち・エラーの thread は、質問があっても hc の状態で決める
   assert.equal(groupOf(live("working"), true), "作業中");
-  // 報告のラベルが残っている working は止まっている thread と同じ
-  assert.equal(groupOf(live("working", { report: "done" }), true), "あなた待ち");
-  assert.equal(groupOf(live("blocked", { report: "done" }), true), "許可待ち");
+  // 報告の印が残っている working は止まっている thread と同じ
+  assert.equal(groupOf(live("working"), true, marked("done")), "あなた待ち");
+  assert.equal(groupOf(live("blocked"), true, marked("done")), "許可待ち");
   assert.equal(groupOf(live("error"), true), "エラー");
 });
 
-test("groupOf: 止まっている thread に未回答の質問があれば、報告のラベルが何でもあなた待ち", () => {
+test("groupOf: 止まっている thread に未回答の質問があれば、報告の印が何でもあなた待ち", () => {
   // done の要約に残った判断を coordinator が質問にした（inquiry の t012・t013）
-  assert.equal(groupOf(live("done", { report: "done" }), true), "あなた待ち");
-  assert.equal(groupOf(live("idle", { report: "waiting" }), true), "あなた待ち");
-  // 入力でラベルが消えた後
+  assert.equal(groupOf(live("done"), true, marked("done")), "あなた待ち");
+  assert.equal(groupOf(live("idle"), true, marked("waiting")), "あなた待ち");
+  // 入力で印が消えた後
   assert.equal(groupOf(live("done"), true), "あなた待ち");
   assert.equal(groupOf(live(null), true), "あなた待ち");
   // 要対応の報告はそのまま
-  assert.equal(groupOf(live("done", { report: "needs-you" }), true), "あなた待ち");
-  assert.equal(groupOf(live("done", { report: "blocked" }), true), "行き詰まり");
+  assert.equal(groupOf(live("done"), true, marked("needs-you")), "あなた待ち");
+  assert.equal(groupOf(live("done"), true, marked("blocked")), "行き詰まり");
   // 質問が無ければ変わらない
-  assert.equal(groupOf(live("done", { report: "done" }), false), "報告済み");
+  assert.equal(groupOf(live("done"), false, marked("done")), "報告済み");
 });
 
 test("rowsOf: 動いている terminal でも、done の後に書いた質問のある thread を要対応に入れる", () => {
   const threads = [
-    { id: "t012", terminal: "t12z", report: { status: "done", at: "2026-11-12T08:49:03Z" }, question: "# 仕上げ 3 点" },
-    { id: "t011", terminal: "t11z", report: { status: "done", at: "2026-11-12T08:00:00Z" }, question: null },
+    { id: "t012", terminal: "t12z", report: { status: "done", at: "2026-11-12T08:49:03Z", summary: "仕上げた" }, question: "# 仕上げ 3 点", current: marked("done", "2026-11-12T08:49:03Z") },
+    { id: "t011", terminal: "t11z", report: { status: "done", at: "2026-11-12T08:00:00Z", summary: "直した" }, question: null, current: marked("done", "2026-11-12T08:00:00Z") },
   ];
   const terminals = [
-    { address: "t12z", state: "live", status: "done", labels: { report: "done", "report.at": "2026-11-12T08:49:03Z" } },
-    { address: "t11z", state: "live", status: "done", labels: { report: "done", "report.at": "2026-11-12T08:00:00Z" } },
+    { address: "t12z", state: "live", status: "done" },
+    { address: "t11z", state: "live", status: "done" },
   ];
-  assert.deepEqual(rowsOf(threads, terminals).map((r) => [r.thread.id, r.group, tabOf(r.group)]), [
-    ["t012", "あなた待ち", "要対応"],
-    ["t011", "報告済み", "対応完了"],
+  assert.deepEqual(rowsOf(threads, terminals).map((r) => [r.thread.id, r.group, tabOf(r.group), r.summary]), [
+    ["t012", "あなた待ち", "要対応", "仕上げた"],
+    ["t011", "報告済み", "対応完了", "直した"],
   ]);
 });
 
@@ -333,6 +353,12 @@ test("threadsChanged: 質問の書き込み・移動と、溢れた束（threads
   // 監視が返すパスは /private の付いた実体のことがある
   assert.equal(threadsChanged("/p", ["/private/p/threads/t012/question.md"]), true);
   assert.equal(threadsChanged("/p", []), false);
+});
+
+test("threadsChanged: 報告の印の出入り（報告と、続きの入力）で読み直す", () => {
+  assert.equal(threadsChanged("/p", ["/p/threads/t001/report-current"]), true);
+  // 書き終える前の一時ファイルと、一覧が使わない入力の id では読み直さない
+  assert.equal(threadsChanged("/p", ["/p/threads/t001/report-current.tmp.123", "/p/threads/t001/input-id"]), false);
 });
 
 test("threadsChanged: thread のフォルダが消えた（片付けで .deleted/ へ移った）ら読み直す", () => {

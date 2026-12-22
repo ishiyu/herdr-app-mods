@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# 報告の印を terminal のラベル（hc の report・report.at）で持っていた版の thread に、印のファイル（report-current）を作る。
+# この版の bin/ に入れ替えた直後に 1 回だけ流す。流さないと、入れ替える前に報告した thread が一覧で未報告（待ち）に出て、
+# cleanup でも「done の後に追加の依頼」として残る（次に報告すれば直る）。
+#
+# 印を作るのは、thread.json の terminal が動いていて、報告のラベルの時刻が status.json と合い、入れ替えの後に報告も入力も
+# 受けていない（印も input-id も無い）thread だけ。何度流しても結果は同じ。
+# hc のラベルから移すためのものなので、host_get の JSON から、hc だけが持つ labels を読む。
+# 入れ替える・戻すの手順の全体は README の「報告の印の版の入れ替え」。
+#
+# usage: adopt-report-labels [--dry-run]
+# stdout: 印を作った（--dry-run なら作る）thread を 1 行ずつ「<project>/<id> <status> <時刻>」で出し、最後に件数
+# 終了コード: 確かめられなかった・印を作れなかった thread があれば 1（理由は stderr。ほかの thread の印は作ってある。流し直してよい）
+set -euo pipefail
+
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --dry-run ) ]]; then
+  echo "usage: $0 [--dry-run]" >&2
+  exit 1
+fi
+DRY_RUN="${1:-}"
+
+# shellcheck source=SCRIPTDIR/_lib.sh
+source "${BASH_SOURCE[0]%/*}/_lib.sh"
+
+if ! listed="$(host_list)"; then
+  echo "terminal の一覧を hc から読めないので、印を 1 つも作っていません。少し待って、同じコマンドをもう一度流してください" >&2
+  exit 1
+fi
+count=0
+failed=0
+# 確かめられない・書けない thread を黙って飛ばすと、印の無いまま移行が済んだように見える。理由を出して数え、残りの thread へ進む。
+# bash は [[ ]] や <<< の中の $(...) の失敗では止まらないので、読むときは必ず代入で受けて終了コードを見る。jq の -e は、
+# 中身が空のファイルと、欄が無いときも失敗にする
+skip_failed() { # <理由>
+  echo "${dir}: $1" >&2
+  failed=$((failed + 1))
+}
+# 作った印を取り消す。その間に thread が次の報告をして置き換えた印は消さない
+withdraw_mark() {
+  current_report_of "$dir"
+  if [[ "$REPLY" == "$status $at" ]] && ! clear_current_report "$dir"; then
+    skip_failed "作っている間に続きの依頼を受けましたが、印を消せません。$mark を手で消してください"
+  fi
+}
+while IFS=$'\t' read -r terminal dir; do
+  # フォルダが無いのは、片付けた thread のフォルダで動き続けている terminal
+  [[ "$dir" =~ /\.local/hc-projects/[^/]+/threads/t[0-9]+$ && -d "$dir" ]] || continue
+  [[ ! -e "$dir/$CURRENT_REPORT_FILE" && ! -e "$dir/$INPUT_ID_FILE" ]] || continue
+  rc=0
+  got="$(host_get "$terminal" 2>/dev/null)" || rc=$?
+  # 3 は一覧を取った後に消えた terminal
+  if ((rc == 3)); then continue; fi
+  if ((rc != 0)) || ! labels="$(jq -er '[.labels.report // "", .labels["report.at"] // ""] | join("\t")' <<<"$got")"; then
+    skip_failed "terminal ${terminal} のラベルを hc から読めません（hc get が exit ${rc}）"
+    continue
+  fi
+  IFS=$'\t' read -r status at <<<"$labels"
+  # 報告のラベルが無ければ、移すものが無い
+  [[ -n "$status" && -n "$at" ]] || continue
+  if ! recorded_terminal="$(jq -er '.terminal' "$dir/thread.json")"; then
+    skip_failed "thread.json の terminal を読めません"
+    continue
+  fi
+  [[ "$recorded_terminal" == "$terminal" ]] || continue
+  if ! recorded_at="$(jq -er '.at' "$dir/status.json")"; then
+    skip_failed "status.json の at を読めません"
+    continue
+  fi
+  [[ "$at" == "$recorded_at" ]] || continue
+  if [[ -z "$DRY_RUN" ]]; then
+    # set_current_report と違い、既にある印を置き換えない（ln は相手があると失敗する）。確かめてから作るまでの間に
+    # thread が次の報告をしていたら、その印が正しい
+    mark="$dir/$CURRENT_REPORT_FILE"
+    if ! printf '%s %s\n' "$status" "$at" > "$mark.tmp.$$"; then
+      skip_failed "印を書けません"
+      continue
+    fi
+    rc=0
+    ln "$mark.tmp.$$" "$mark" 2>/dev/null || rc=$?
+    rm -f "$mark.tmp.$$" || true
+    if ((rc != 0)); then
+      if [[ ! -e "$mark" ]]; then skip_failed "印を作れません（ln が exit ${rc}）"; fi
+      continue
+    fi
+    # 確かめてから作るまでの間に入力を受けた（bin/prompt-submitted は input-id を書いてから印を消す）
+    if [[ -e "$dir/$INPUT_ID_FILE" ]]; then
+      withdraw_mark
+      continue
+    fi
+    # 入れ替えの前に始まった前の版の入力の hook は、input-id を書かずにラベルだけを消すので、ラベルも読み直す
+    if ! now="$(host_get "$terminal" 2>/dev/null | jq -er '.labels["report.at"] // ""')"; then
+      withdraw_mark
+      skip_failed "印を作った後に terminal ${terminal} のラベルを hc から読み直せないので、印を取り消しました"
+      continue
+    fi
+    if [[ "$now" != "$at" ]]; then
+      withdraw_mark
+      continue
+    fi
+  fi
+  project="${dir%/threads/*}"
+  echo "${project##*/}/${dir##*/} $status $at"
+  count=$((count + 1))
+done <<<"$listed"
+echo "${DRY_RUN:+（確認だけ）}報告の印: $count 件"
+if ((failed > 0)); then
+  echo "印を確かめられなかった・作れなかった thread が $failed 件あります（上の理由）。hc から読めなかったものは少し待って、ファイルを読めない・書けないものは直してから、同じコマンドをもう一度流してください" >&2
+  exit 1
+fi

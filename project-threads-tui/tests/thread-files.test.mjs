@@ -29,6 +29,8 @@ test("fs.watch のパスを読み直す対象にする", () => {
   assert.deepEqual(changeOf("t3/question.md"), { id: "t3", file: "question" });
   assert.deepEqual(changeOf("t3/status.json"), { id: "t3", file: "status" });
   assert.deepEqual(changeOf("t3/thread.json"), { id: "t3", file: "thread" });
+  assert.deepEqual(changeOf("t3/report-current"), { id: "t3", file: "current" });
+  assert.equal(changeOf("t3/input-id"), null);
   assert.deepEqual(changeOf("t3"), { id: "t3", file: "dir" });
   assert.deepEqual(changeOf(".deleted/t3"), { id: "t3", file: "dir" });
   assert.deepEqual(changeOf("t3/questions/20261205T000000Z.md"), { id: "t3", file: "question" });
@@ -98,6 +100,31 @@ test("見比べは変わったファイルだけを開き、質問の出入り�
     await thread(dir, "t3");
     await files.sweep();
     assert.deepEqual(files.threads().map((t) => t.id), ["t2", "t3"]);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("報告の印の出入りを拾い、印の変化では status.json も読み直す", async () => {
+  const dir = await project();
+  try {
+    await thread(dir, "t1", { status: { status: "waiting", at: "a", summary: "前" } });
+    const files = new ThreadFiles(dir);
+    await files.loadAll();
+    assert.equal(files.threads()[0].current, null);
+    // bin/report: status.json を書き終えてから印を置く。status.json の変化の知らせは取りこぼした
+    const status = join(dir, "threads", "t1", "status.json");
+    await writeFile(status, JSON.stringify({ status: "done", at: "b", summary: "後" }));
+    await touch(status, 5);
+    await writeFile(join(dir, "threads", "t1", "report-current"), "done b\n");
+    await files.handleWatch("t1/report-current");
+    assert.deepEqual(files.threads()[0].current, { status: "done", at: "b" });
+    assert.equal(files.threads()[0].report.summary, "後");
+    // 入力を受けた
+    await rm(join(dir, "threads", "t1", "report-current"));
+    await files.handleWatch("t1/report-current");
+    assert.equal(files.threads()[0].current, null);
+    assert.equal(files.threads()[0].report.summary, "後");
   } finally {
     await rm(dir, { recursive: true });
   }

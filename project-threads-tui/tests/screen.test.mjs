@@ -17,14 +17,14 @@ function screen() {
   s.bin = "/mods/project-threads/bin";
   s.setData({
     threads: [
-      { id: "t001", title: "報告済みの thread", terminal: "a1", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:30:00Z", summary: "終わりました" }, question: null },
-      { id: "t002", title: "質問のある thread", terminal: "a2", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "needs-you", at: "2026-12-05T00:40:00Z", summary: "聞きたい" }, question: QUESTION },
+      { id: "t001", title: "報告済みの thread", terminal: "a1", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:30:00Z", summary: "終わりました" }, question: null, current: { status: "done", at: "2026-12-05T00:30:00Z" } },
+      { id: "t002", title: "質問のある thread", terminal: "a2", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "needs-you", at: "2026-12-05T00:40:00Z", summary: "聞きたい" }, question: QUESTION, current: { status: "needs-you", at: "2026-12-05T00:40:00Z" } },
       { id: "t003", title: "作業中の thread", terminal: "a3", model: "sonnet", startedAt: "2026-12-05T00:50:00Z", report: null, question: null },
     ],
     terminals: [
-      { address: "a1", state: "live", status: "done", labels: { report: "done", "report.at": "2026-12-05T00:30:00Z" }, cwd: `${P}/threads/t001` },
-      { address: "a2", state: "live", status: "done", labels: { report: "needs-you", "report.at": "2026-12-05T00:40:00Z" }, cwd: `${P}/threads/t002` },
-      { address: "a3", state: "live", status: "working", labels: {}, cwd: `${P}/threads/t003` },
+      { address: "a1", state: "live", status: "done", cwd: `${P}/threads/t001` },
+      { address: "a2", state: "live", status: "done", cwd: `${P}/threads/t002` },
+      { address: "a3", state: "live", status: "working", cwd: `${P}/threads/t003` },
     ],
   });
   return s;
@@ -92,13 +92,13 @@ function colorScreen() {
   s.loading = false;
   s.setData({
     threads: [
-      { id: "t010", title: "選んだ行の背景を幅いっぱいに塗って日本語の題名でも幅をそろえる", terminal: "b1", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:30:00Z", summary: "日本語の要約がここに入ります。長いので途中で切れることがあります" }, question: null },
-      { id: "t011", title: "二つ目の行", terminal: "b2", model: "sonnet", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:20:00Z", summary: "終わりました" }, question: null },
-      { id: "t012", title: "止まった thread の題名", terminal: "gone", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:10:00Z", summary: "止まる前の要約" }, question: null },
+      { id: "t010", title: "選んだ行の背景を幅いっぱいに塗って日本語の題名でも幅をそろえる", terminal: "b1", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:30:00Z", summary: "日本語の要約がここに入ります。長いので途中で切れることがあります" }, question: null, current: { status: "done", at: "2026-12-05T00:30:00Z" } },
+      { id: "t011", title: "二つ目の行", terminal: "b2", model: "sonnet", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:20:00Z", summary: "終わりました" }, question: null, current: { status: "done", at: "2026-12-05T00:20:00Z" } },
+      { id: "t012", title: "止まった thread の題名", terminal: "gone", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:10:00Z", summary: "止まる前の要約" }, question: null, current: { status: "done", at: "2026-12-05T00:10:00Z" } },
     ],
     terminals: [
-      { address: "b1", state: "live", status: "done", labels: { report: "done", "report.at": "2026-12-05T00:30:00Z" }, cwd: `${P}/threads/t010` },
-      { address: "b2", state: "live", status: "done", labels: { report: "done", "report.at": "2026-12-05T00:20:00Z" }, cwd: `${P}/threads/t011` },
+      { address: "b1", state: "live", status: "done", cwd: `${P}/threads/t010` },
+      { address: "b2", state: "live", status: "done", cwd: `${P}/threads/t011` },
     ],
   });
   s.key("4", key(), NOW);
