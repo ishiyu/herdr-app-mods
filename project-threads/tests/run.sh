@@ -196,7 +196,8 @@ test_open_creates_project_and_starts_coordinator() {
   # coordinator は user が打つので、次の入力の候補を残す
   eq "null" "$(jq -r '.[index("--settings") + 1] | fromjson | .promptSuggestionEnabled' "$args")" "coordinator では次の入力の候補を切らない"
   eq "true" "$(jq -r '.[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$args")" "coordinator で claude.ai の connector を切る"
-  eq '{"OTEL_RESOURCE_ATTRIBUTES":"hc.project=demo,hc.role=coordinator"}' "$(jq -c '.[index("--settings") + 1] | fromjson | .env' "$args")" "coordinator のテレメトリの属性"
+  # --model opus のまま、opus の指す版を env で 5.5 に固定する（#20）
+  eq '{"OTEL_RESOURCE_ATTRIBUTES":"hc.project=demo,hc.role=coordinator","ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-5-5"}' "$(jq -c '.[index("--settings") + 1] | fromjson | .env' "$args")" "coordinator のテレメトリの属性と Opus の版"
   eq "[\"Bash($BIN/start *)\",\"Bash($BIN/message *)\",\"Bash($BIN/relay *)\",\"Bash($BIN/relay-received *)\",\"Bash($BIN/projects *)\",\"Bash($BIN/describe *)\",\"Bash($BIN/cleanup *)\",\"Bash($BIN/handoff *)\",\"Bash($BIN/umbrella *)\",\"Bash($BIN/next-actions *)\",\"Bash($BIN/close-question *)\",\"Bash($BIN/ask *)\",\"Bash($BIN/connectors *)\",\"Bash($BIN/thread-count *)\",\"Bash($BIN/memory *)\",\"Bash($BIN/overview *)\"]" "$(jq -r '.[index("--settings") + 1] | fromjson | .permissions.allow | tojson' "$args")" "許可リスト"
   eq "null" "$(jq -r 'index("--continue")' "$args")" "初回は --continue を付けない"
   eq "$PROJECT/coordinator-plugin
@@ -268,6 +269,7 @@ test_open_again_continues_and_replaces_list_pane() {
   [[ "$(jq -r 'index("--strict-mcp-config")' "$STUB_STATE/claude-args.json")" != "null" ]] || ng "開き直しで MCP を切っていない"
   eq "true" "$(jq -r '.[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$STUB_STATE/claude-args.json")" "開き直しでも claude.ai の connector を切る"
   eq "hc.project=demo,hc.role=coordinator" "$(jq -r '.[index("--settings") + 1] | fromjson | .env.OTEL_RESOURCE_ATTRIBUTES' "$STUB_STATE/claude-args.json")" "開き直しでもテレメトリの属性を付ける"
+  eq "claude-opus-5-5" "$(jq -r '.[index("--settings") + 1] | fromjson | .env.ANTHROPIC_DEFAULT_OPUS_MODEL' "$STUB_STATE/claude-args.json")" "開き直しでも Opus の版を固定する"
 }
 
 # threadConnectors を書くのは作るときだけ。欄の無い既存の project も、user が on にした project も、開き直しで変えない
@@ -442,7 +444,8 @@ DIR=$PROJECT/threads/t001" "$out" "start の出力"
   eq "true" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$argv")" "新しい project の thread では claude.ai の connector を切る"
   eq '["autoMemoryEnabled","disableClaudeAiConnectors","env","hooks","permissions","promptSuggestionEnabled"]' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | keys' "$argv")" "settings の欄"
   # テレメトリの event に作業フォルダが付かないので、どの project のどの thread かを resource の属性で付ける
-  eq '{"OTEL_RESOURCE_ATTRIBUTES":"hc.project=demo,hc.thread=t001"}' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | .env' "$argv")" "thread のテレメトリの属性"
+  # --model opus のまま、opus の指す版を env で 5.5 に固定する（#20）
+  eq '{"OTEL_RESOURCE_ATTRIBUTES":"hc.project=demo,hc.thread=t001","ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-5-5"}' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | .env' "$argv")" "thread のテレメトリの属性と Opus の版"
   # coordinator で切る MCP（repo の .mcp.json など）は、thread では読む
   eq "null" "$(jq -r '.foreground.argv | index("--strict-mcp-config")' "$argv")" "thread では MCP を切らない"
   eq "$(cat "$T/brief.md")" "$(jq -r '.foreground.argv | last' "$argv")" "最初のメッセージは brief"
@@ -1250,6 +1253,8 @@ test_start_sonnet_uses_high_effort() {
   eq "sonnet" "$(jq -r '.foreground.argv | .[index("--model") + 1]' "$argv")" "モデル"
   eq "high" "$(jq -r '.foreground.argv | .[index("--effort") + 1]' "$argv")" "sonnet の effort"
   eq "high" "$(jq -r .effort "$PROJECT/threads/t001/thread.json")" "thread.json の effort"
+  # Opus の版の固定は sonnet の thread にも同じに渡す。env は opus の指す先だけを変えるので、--model は sonnet のまま
+  eq "claude-opus-5-5" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.ANTHROPIC_DEFAULT_OPUS_MODEL' "$argv")" "sonnet の thread にも Opus の版の固定を渡す"
 }
 
 # ブラウザで画面を確かめる thread だけ、--chrome で Claude in Chrome を有効にする。--model とはどちらの順でも付けられる
@@ -1520,6 +1525,7 @@ test_message_resumes_stopped_thread() {
   eq "null" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$argv")" "再開でも claude.ai の connector を切らない"
   eq '["autoMemoryEnabled","env","hooks","permissions","promptSuggestionEnabled"]' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | keys' "$argv")" "再開の settings の欄"
   eq "hc.project=demo,hc.thread=t001" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.OTEL_RESOURCE_ATTRIBUTES' "$argv")" "再開でもテレメトリの属性を付ける"
+  eq "claude-opus-5-5" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.ANTHROPIC_DEFAULT_OPUS_MODEL' "$argv")" "再開でも Opus の版を固定する"
 }
 
 # 起動した後に project の設定を変えても、再開する thread は再開した時点の設定で起こす
@@ -4501,6 +4507,7 @@ THREAD_ID=t002" "$out" "出力"
   local argv="$STUB_STATE/get-t901.json" brief
   eq "null" "$(jq -r '.foreground.argv | index("--resume")' "$argv")" "前の会話を再開しない"
   eq "hc.project=demo,hc.thread=t002" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.OTEL_RESOURCE_ATTRIBUTES' "$argv")" "引き継ぎ先のテレメトリの属性"
+  eq "claude-opus-5-5" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.ANTHROPIC_DEFAULT_OPUS_MODEL' "$argv")" "引き継ぎ先でも Opus の版を固定する"
   brief="$(cat "$new/brief.md")"
   eq "$brief" "$(jq -r '.foreground.argv | last' "$argv")" "最初のメッセージは brief"
   [[ "$brief" == "# 前の thread（t001「README の修正」）の続き"* ]] || ng "brief の見出し: $brief"

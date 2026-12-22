@@ -687,6 +687,14 @@ thread_effort() { # <model>
   esac
 }
 
+# coordinator（open）と thread（launch_thread）の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。
+# --model opus は Claude Code が決める最新の Opus を指すので、版を固定するためにこの env で opus の指す先を差し替える。
+# --model と thread.json の model は opus のまま残すので、受け付ける model・effort の組・一覧の表示は変わらない。
+# sonnet の thread にも同じ設定を渡すが、この env は opus の指す先だけを変えるので sonnet の版は変わらない。
+# model を変えたターンは会話の cache を読めず全体を書き直す（開き直した coordinator・再開した thread の最初のターン）。
+# 新しい Opus に戻すときは、この値を変えるか、env の欄ごと消す
+PINNED_OPUS_MODEL=claude-opus-5-5
+
 # coordinator（open）と thread（launch_thread）の claude から外す組み込みのツール。coordinator と thread では一度も
 # 使われていないのに、定義が API 呼び出しのたびの入力に載る。外す前に始めた会話も、再開（--resume・--continue）すると外れる。
 # --disallowedTools は可変長の引数で、後ろの位置引数まで飲み込む（thread の最初のメッセージが deny のルールとして
@@ -882,11 +890,12 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
     --arg clear "$(printf '%q' "$bin/prompt-submitted")" --arg restore "$(printf '%q' "$bin/turn-stopped")" \
     --argjson connectorsOff "$connectors_off" \
     --arg otel "$(otel_resource_attributes "${dir%/threads/*}" "hc.thread=${dir##*/}")" \
+    --arg opusModel "$PINNED_OPUS_MODEL" \
     '{permissions: {allow: [$report]},
       hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: $clear}]}], Stop: [{hooks: [{type: "command", command: $restore}]}]},
       autoMemoryEnabled: false,
       promptSuggestionEnabled: false,
-      env: {OTEL_RESOURCE_ATTRIBUTES: $otel}}
+      env: {OTEL_RESOURCE_ATTRIBUTES: $otel, ANTHROPIC_DEFAULT_OPUS_MODEL: $opusModel}}
       + if $connectorsOff then {disableClaudeAiConnectors: true} else {} end')"
   # --resume では記録に追記されるので、起動前の大きさより後ろだけを見る
   if transcript="$(transcript_of "$session")"; then
