@@ -120,6 +120,7 @@ thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submit
 - 印を置かなかった報告は、thread のフォルダの `report-unmarked.log` に 1 件 1 行（時刻・終了コード（いつも 1）・理由のタブ区切り。理由は報告の status、印を置く前と置いた後のどちらで見たか、`input-transcript-size` の値、その時点の会話の記録の大きさ）で残る。直近の 50 件だけを持つ。thread には出さない（出すと thread が報告を打ち直す）。続きの依頼を送っていない thread に行が増えていたら、入力の hook が記録の書き込みより前に動くという前提が Claude Code の版で崩れている。全 thread の分は `tail -n 5 .local/hc-projects/<name>/threads/*/report-unmarked.log` で読める
 - 作業中に送った質問に thread が同じターンの中で返事だけで答えると、印が付かず、Stop の hook も付け直さない（`queued_command` を人の入力に数えないため）。一覧では未報告に出て、`cleanup` は残す
 - 順番待ちに入れた入力を取り下げると（入力の hook は動いたが、入力が会話の記録に渡らない）、次の人の入力が記録に書かれるまで報告の印が付かず、一覧では未報告に出て、`cleanup` は残す
+- 続きの入力が 2 件、ごく短い間に重なると見分けられない。2 件目の入力の hook が記録の大きさを測ってから 2 件目が順番待ちに入るまで（Claude Code 2.1.355 で約 40 ミリ秒）の間に、1 件目だけが thread に渡り、その時点で前の依頼を報告すると、2 件目が残っていても印が付く。その後に 2 件目を報告せずに終えるか terminal が消えると、`cleanup` の「消せる」に入りうる。2 件をまとめて順番待ちに入れた場合（間が 0.2 秒でも）は一緒に渡るので起きない
 - `cleanup` は、terminal が無い・止まっている thread でも、`input-id` があれば印で続きの依頼を見分けて残す。`input-id` の無い thread（入力で印を消す版より前に報告した）は、terminal が動いているときだけ見る
 
 ## project-threads の報告の印の版の入れ替え
