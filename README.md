@@ -113,6 +113,13 @@ thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submit
 - 判定の間に次の入力が来ていたら付け直さない。`bin/prompt-submitted` が thread のフォルダの `input-id` に書く入力の id と、会話の記録にある最後の人の入力の id を比べて見分ける
 - 後ろのプロセスの失敗は、thread のフォルダの `turn-stopped.log` に 1 件 1 行（時刻・終了コード・理由のタブ区切り）で残る。直近の 50 件だけを持つ。失敗しなければファイルはできない。全 thread の分は `tail -n 5 .local/hc-projects/<name>/threads/*/turn-stopped.log` で読める
 
+作業中に送った続きの依頼は、入力の hook が送った時点で動いて印を消し、会話の記録には同じターンの途中（実行中のツールの結果の後ろ）に `queued_command` として渡る。渡る前に thread が前の依頼を報告すると、印が続きの入力より後に付く。
+
+- `bin/prompt-submitted` は、入力を受けた時点の会話の記録の大きさ（バイト数）を thread のフォルダの `input-transcript-size` に書く。`report` は、記録のその位置より後ろに人の入力（`bin/turn-stopped` と同じ user の行と、`queued_command`）が無ければ、印とラベルを置かない。`status.json`・詳細の写し・coordinator への送信はこれまでどおり行う
+- `input-transcript-size` が無い（この版より前の hook が動いた）・会話の記録が読めないときは、これまでどおり印を置く
+- 作業中に送った質問に thread が同じターンの中で返事だけで答えると、印が付かず、Stop の hook も付け直さない（`queued_command` を人の入力に数えないため）。一覧では未報告に出て、`cleanup` は残す
+- `cleanup` は、terminal が無い・止まっている thread でも、`input-id` があれば印で続きの依頼を見分けて残す。`input-id` の無い thread（入力で印を消す版より前に報告した）は、terminal が動いているときだけ見る
+
 ## project-threads の報告の印の版の入れ替え
 
 報告の印をファイル（`report-current`）で持つ版と、hc のラベルだけで持つ前の版を入れ替える手順。coordinator と thread は main の checkout の `bin/` を直接使うので、main を変えた瞬間に、動いている thread の全部に効く。衝突の解消や revert のやり直しは main の checkout で行わず、作業用の worktree で済ませてから取り込む。見張り・coordinator・thread の開き直しは、どの向きでも要らない。

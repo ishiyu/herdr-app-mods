@@ -14,7 +14,7 @@
 #
 # 人の入力は、記録の本体の user の行のうち、isMeta でなく、本文（文字列か text の塊）があり、bin/prompt-submitted が印を
 # 消さない入力（バックグラウンドの作業の終わりの知らせ <task-notification>、見張りが cache を延ばす [project-threads keepalive]）で
-# ないもの。延ばす入力を人の入力に数えると、続きの作業で印が消えたままの done の thread が、延ばす入力に「.」だけを返した
+# ないもの（_lib.sh の HUMAN_INPUT_JQ_DEFS の human_user_line）。延ばす入力を人の入力に数えると、続きの作業で印が消えたままの done の thread が、延ばす入力に「.」だけを返した
 # ターンで done に戻る。
 # 入力は claude が stdin に渡す JSON（transcript_path に会話の記録のパス、last_assistant_message にターンの最後の返事の文。
 # Claude Code 2.1.337 で実測）。
@@ -87,16 +87,10 @@ fi
 # last_assistant_message は最後の塊で終わる。
 # human は最後の人の入力の id。passed は、判定しているターンの入力（prompt_id）より後に別の人の入力の行があるか
 judge() {
-  jq -nc --arg last "$last_message" --arg turn "$prompt_id" '
-    def prompt_text:
-      if (.message.content | type) == "string" then .message.content
-      else [.message.content[]? | select(.type == "text") | .text] | first
-      end;
+  jq -nc --arg last "$last_message" --arg turn "$prompt_id" "$HUMAN_INPUT_JQ_DEFS"'
     reduce (inputs | select(.isSidechain != true)) as $line ({used: null, text: null, human: null, started: false, passed: false};
       if $line.promptId == $turn then .started = true else . end
-      | if $line.type == "user" and $line.isMeta != true
-        and ($line | prompt_text) != null
-        and (($line | prompt_text) | startswith("<task-notification>") or startswith("[project-threads keepalive]") | not) then
+      | if ($line | human_user_line) then
         {used: false, text: null, human: $line.promptId, started, passed: (.passed or (.started and $line.promptId != $turn))}
       elif $line.type == "assistant" then
         (if .used != null and any($line.message.content[]?; .type == "tool_use") then .used = true else . end)

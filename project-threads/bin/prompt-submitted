@@ -13,7 +13,12 @@
 # 次の入力が来ていることを見分け、作業中の thread に done を付けない。順番を逆にすると、消した後・書く前に bin/turn-stopped が
 # 印を置き直し、入力に気づかないまま残す。
 #
-# 入力は claude が stdin に渡す JSON（prompt に入力の本文、prompt_id に入力の id。会話の記録の promptId と同じ）。stdout は claude への入力に足されるので、何も出さない。
+# 同じく消す前に、入力を受けた時点の会話の記録の大きさを input-transcript-size に書く。report が、この入力が記録に渡る前に
+# 報告しているか（作業中に送られた入力が順番待ちのまま、前の依頼の報告をしているか）を見分け、印を置かない。消した後に書くと、
+# 間に動いた report が古い大きさで見て印を置き、続きの入力に気づかないまま残す。
+#
+# 入力は claude が stdin に渡す JSON（prompt に入力の本文、prompt_id に入力の id。会話の記録の promptId と同じ。transcript_path に
+# 会話の記録のパス）。hook はその入力を記録に書く前に動く（2.1.355 で実測）。stdout は claude への入力に足されるので、何も出さない。
 # 中身はこのファイルにあるので、直すと動いている thread にも次の入力から効く
 set -euo pipefail
 
@@ -28,10 +33,23 @@ if [[ "$prompt" == "<task-notification>"* || "$prompt" == "[project-threads keep
   exit 0
 fi
 prompt_id="$(jq -r '.prompt_id // empty' <<<"$input")"
-# id を書けなくても（ディスクの空きが無いなど）印とラベルは消し、最後に失敗で終わる。ここで止めると、続きの作業を終えた thread が
-# 報告済みに見え、cleanup の消せる側に入る
+transcript="$(jq -r '.transcript_path // empty' <<<"$input")"
+# id と大きさを書けなくても（ディスクの空きが無いなど）印とラベルは消し、最後に失敗で終わる。ここで止めると、続きの作業を終えた
+# thread が報告済みに見え、cleanup の消せる側に入る
 written=0
 write_line "$DIR/$INPUT_ID_FILE" "$prompt_id" || written=$?
+# 大きさを測れなければ、前の入力の大きさを残さない（report は大きさが無ければ前の版と同じく印を置く）。新しい会話の最初の入力では
+# 記録がまだ無く、この入力より前に書かれたものは無い
+if [[ -z "$transcript" ]]; then
+  echo "hook の入力に transcript_path が無いので、入力を受けた時点の会話の記録の大きさを残していません" >&2
+  rm -f "$DIR/$INPUT_SIZE_FILE"
+  written=1
+elif [[ ! -e "$transcript" ]]; then
+  write_line "$DIR/$INPUT_SIZE_FILE" 0 || written=$?
+elif ! size="$(wc -c < "$transcript")" || ! write_line "$DIR/$INPUT_SIZE_FILE" "${size//[[:space:]]/}"; then
+  rm -f "$DIR/$INPUT_SIZE_FILE"
+  written=1
+fi
 clear_current_report "$DIR"
 host_self
 host_show_report "$REPLY"
