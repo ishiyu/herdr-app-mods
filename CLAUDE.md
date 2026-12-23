@@ -10,5 +10,4 @@
 - 手元では、変えた所に関係するテストだけを名前で絞って流す: `project-threads/tests/run.sh <テスト名の一部>...`（例: `project-threads/tests/run.sh test_cleanup`）
 - node のテストは手元で全部流してよい
   - `node --test project-threads/tests/*.test.mjs`
-  - `node --test my-agents/tests/*.test.mjs`
   - `node --test project-threads-tui/tests/*.test.mjs`
