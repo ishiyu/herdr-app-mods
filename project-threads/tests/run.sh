@@ -18,7 +18,7 @@ for stub in hc gh herdr-app ghq uuidgen sleep; do
   # shellcheck source=/dev/null
   source "$HERE/stubs/$stub"
 done
-export -f stub_json_array stub_json_string stub_log stub_cat hc gh herdr-app ghq uuidgen sleep
+export -f stub_json_array stub_json_string stub_log stub_replace stub_cat hc gh herdr-app ghq uuidgen sleep
 
 # 1 件ごとに空の repo と偽物の状態を作る。テストは subshell で動かすので、失敗は exit 1 で返す
 setup() {
@@ -8388,6 +8388,29 @@ test_message_handoff_keeps_thread_json_when_write_fails() {
   [[ "$(cat "$T/err")" == *"t001 の thread.json に引き継ぎ先を書けませんでした"* ]] || ng "知らせていない: $(cat "$T/err")"
   [[ "$out" == *"THREAD_ID=t002" ]] || ng "引き継ぎ先を出していない: $out"
   kept_original "$dir/thread.json" "$T/keep" "message の引き継ぎ"
+}
+
+# 偽の hc は get-<terminal>.json を書き終えてから置き換える。同じファイルに上書きすると、並行して呼んだ hc get・hc ls が
+# 空や途中で切れた JSON を読む（main の run 50948806364 で test_stop_hook_does_not_label_after_new_input が落ちた）。
+# 書く前のファイルに別の名前（ハードリンク）を付けておき、その中身が変わらないこと（上書きしていない）を確かめる
+test_stub_hc_replaces_terminal_state_without_overwriting() {
+  local file="$STUB_STATE/get-t900.json" args
+  echo t900 > "$STUB_STATE/next-address"
+  echo '{"address":"t900","state":"live","labels":{}}' > "$file"
+  echo idle > "$STUB_STATE/wait-states"
+  for args in "run --json -- claude" "label t900 report=done" "wait t900" "send t900 /exit" "kill t900"; do
+    cp "$file" "$T/before"
+    /bin/rm -f "$T/held"
+    ln "$file" "$T/held"
+    # shellcheck disable=SC2086  # 引数の並びを 1 つの文字列で持つ
+    hc $args >/dev/null || ng "hc $args が失敗"
+    cmp -s "$T/before" "$T/held" || ng "hc $args が get-t900.json を上書きした"
+    ! cmp -s "$T/before" "$file" || ng "hc $args が get-t900.json を書き換えていない"
+    jq -e . "$file" >/dev/null || ng "hc $args の後の get-t900.json が JSON でない: $(cat "$file")"
+  done
+  # 置き換えに使った一時ファイルを残さない
+  local files=("$STUB_STATE"/get-*)
+  eq "$file" "${files[*]}" "状態のフォルダの get- で始まるファイル"
 }
 
 # --- 実行
