@@ -232,6 +232,19 @@ test("参照の見つからないファイルは、.js なら node のテスト�
   assert.equal(run(["project-threads/mod.json"]).mode, "all");
 });
 
+test(".ts は node のテストだけにせず、_lib.sh の関数から呼ばれていればその関数を使うテストを選ぶ。参照が無ければ全件", () => {
+  const TS = "project-threads/bin/render-prompt.ts";
+  const withTs = {
+    ...files,
+    [LIB]: lib.replace('  cat "$MOD_DIR/prompts/commands"/*.md\n', '  cat "$MOD_DIR/prompts/commands"/*.md\n  node "${BASH_SOURCE[0]%/*}/render-prompt.ts" "$@"\n'),
+    [TS]: 'import { readFileSync } from "node:fs";\nexport function renderPrompt(src: string): string { return readFileSync(src, "utf8"); }\n',
+  };
+  const got = select({ paths: [TS], files: withTs, libraryDiffs: {} });
+  assert.equal(got.mode, "some");
+  assert.deepEqual(got.tests, ["test_message_sends", "test_open_makes_project"]);
+  assert.equal(select({ paths: [TS], files: { ...files, [TS]: withTs[TS] }, libraryDiffs: {} }).mode, "all");
+});
+
 test("project-threads の外は、テストが参照するものだけを見る", () => {
   assert.deepEqual(run(["README.md"]).tests, ["test_readme_has_no_old_name"]);
   assert.equal(run(["my-agents/main.js"]).mode, "none");
