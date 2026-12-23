@@ -550,6 +550,12 @@ hours_cover() { # <時間帯> <曜日> <時刻>
   ((${days%-*} <= $2 && $2 <= ${days#*-} && 10#${from/:/} <= 10#$3 && 10#$3 < 10#${to/:/}))
 }
 
+# <epoch 秒> の手元の時刻を、hours_cover に渡す「<曜日> <時刻>」の形で出す。
+# date -r <秒> は BSD にしか無い（GNU の -r はファイルを取る）ので jq でする
+weekday_hhmm_at() { # <epoch 秒>
+  jq -nr --argjson t "$1" '$t | strflocaltime("%u %H%M")'
+}
+
 # 会話の最後の要求の cache の寿命（cacheControl の最後の ttl。読めなければ unknown）と、最後の応答が API のエラーかを
 # 「<寿命> <true|false>」で出す。利用枠を超えて usage credits を使う間は寿命が 5m になり、延ばす入力を送る前に切れている。
 # 利用枠の上限などで断られている間は、送っても断られる

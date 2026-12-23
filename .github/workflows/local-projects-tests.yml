@@ -25,14 +25,16 @@ permissions:
   contents: read
 
 jobs:
-  # 作業ブランチ（tmp/**）では、main から分かれた後の変更に関係するテストだけを選ぶ。main と手での実行は全件。
-  # macOS の runner は割り当てを待つことがあるので、選ぶのは Linux で済ませ、流すものが無ければ macOS の job を起こさない
+  # 作業ブランチ（tmp/**）では、main から分かれた後の変更に関係するテストだけを選び、Linux（test-linux）で流す。
+  # main と手での実行は全件を macOS（test）で流す。macOS の runner は割り当てを待つことがあるので、選ぶのは Linux で済ませ、
+  # 作業ブランチでは macOS の job を起こさない
   select:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.select.outputs.mode }}
       tests: ${{ steps.select.outputs.tests }}
+      runner: ${{ steps.select.outputs.runner }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,9 +47,11 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != refs/heads/tmp/* ]]; then
             echo "mode=all" >> "$GITHUB_OUTPUT"
-            echo "$GITHUB_EVENT_NAME の $GITHUB_REF は全件" >> "$GITHUB_STEP_SUMMARY"
+            echo "runner=macos" >> "$GITHUB_OUTPUT"
+            echo "$GITHUB_EVENT_NAME の $GITHUB_REF は全件（macOS）" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          echo "runner=linux" >> "$GITHUB_OUTPUT"
           node core/tests/select-tests.mjs origin/main > "$RUNNER_TEMP/selected.json"
           jq -r '"mode=\(.mode)", "tests=\(.tests | map("^\(.)$") | join(" "))"' "$RUNNER_TEMP/selected.json" >> "$GITHUB_OUTPUT"
           jq -r '"## 流すテスト: \(.mode)（bin のテスト \(.tests | length) 件）", "", "main との分岐点: \(.base)", "",
@@ -71,11 +75,12 @@ jobs:
       - name: TUI のテスト
         run: node --test tui/tests/*.test.mjs
 
+  # main と手での実行の全件。bin/ は手元の Mac（macOS 26・/bin/bash 3.2・BSD のコマンド）で動かすので、手元と同じ環境で確かめる。
+  # Linux で build した bash 3.2.57 は macOS の /bin/bash 3.2.57 と set -e の振る舞いが違い（失敗した ( … ) で止まらない）、
+  # test-linux は手元の完全な写しではない。macos-latest は指す版が変わるので版を固定する
   test:
     needs: select
-    if: needs.select.outputs.mode != 'none'
-    # bin/ は手元の Mac（macOS 26・/bin/bash 3.2・BSD のコマンド）で動くものとして書いてあり、Linux の runner では
-    # BSD 専用のコマンド（bin/relay の stat -f など）で落ちる。macos-latest は指す版が変わるので版を固定する
+    if: needs.select.outputs.mode != 'none' && needs.select.outputs.runner == 'macos'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -99,6 +104,59 @@ jobs:
           bash --version | head -n 1
           jq --version; node --version; git --version; perl -e 'print "perl $^V\n"'
           sw_vers -productVersion
+      - name: テスト
+        working-directory: core
+        env:
+          MODE: ${{ needs.select.outputs.mode }}
+          TESTS: ${{ needs.select.outputs.tests }}
+        # node は bin/ のテストを動かさず、最後の node のテストだけを流す。TESTS は空白で区切った ^test_<名前>$ の並び
+        run: |
+          # shellcheck disable=SC2086
+          case "$MODE" in
+            all) bash tests/run.sh < /dev/null ;;
+            node) bash tests/run.sh '^$' < /dev/null ;;
+            some) bash tests/run.sh $TESTS < /dev/null ;;
+            *) echo "選んだ結果が読めません: $MODE" >&2; exit 1 ;;
+          esac
+
+  # 作業ブランチ（tmp/**）の選んだ分。macOS の runner の割り当てを待たないよう、Linux で手元と同じ版の bash（3.2.57）を
+  # tarball から build して流す。bin/ とテストは BSD と GNU の両方で動く書き方に保つ
+  test-linux:
+    needs: select
+    if: needs.select.outputs.mode != 'none' && needs.select.outputs.runner == 'linux'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: build した bash 3.2.57 を cache から戻す
+        id: bash32
+        uses: actions/cache@v6
+        with:
+          path: ~/bash32
+          key: bash-3.2.57-${{ runner.os }}-${{ runner.arch }}-v1
+      - name: bash 3.2.57 を build する
+        if: steps.bash32.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          # ftpmirror.gnu.org は振り分け先のミラーの証明書が通らないことがある（2026-12-23）
+          curl -fsSL -o bash-3.2.57.tar.gz https://ftp.gnu.org/gnu/bash/bash-3.2.57.tar.gz
+          echo "3fa9daf85ebf35068f090ce51283ddeeb3c75eb5bc70b1a4a7cb05868bfe06a4  bash-3.2.57.tar.gz" | shasum -a 256 -c -
+          tar xzf bash-3.2.57.tar.gz
+          cd bash-3.2.57
+          ./configure --prefix="$HOME/bash32" --without-bash-malloc CFLAGS="-O2 -std=gnu89 -Wno-implicit-function-declaration -Wno-error" > /dev/null
+          make -j4 > /dev/null
+          make install > /dev/null
+      - name: bash を 3.2 にそろえる
+        run: echo "$HOME/bash32/bin" >> "$GITHUB_PATH"
+      # bash 3.2 には command -v -a が無い
+      - name: 環境
+        run: |
+          bash --version | head -n 1
+          jq --version; node --version
+          locale
       - name: テスト
         working-directory: core
         env:

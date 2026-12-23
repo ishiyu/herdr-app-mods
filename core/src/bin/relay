@@ -111,8 +111,9 @@ for ((i = 0; i < ATTACH_COUNT; i++)); do
   name="${path##*/}"
   # .env は中身を読まない決まり。名前だけで断る
   ! is_env_name "$name" || attach_fail ".env は添えられません: $path"
+  # 大きさは wc -c と perl の -s で測る。stat -f は BSD にしか無く、Linux の runner（GNU の stat）で動かない
   if [[ -f "$path" ]]; then
-    TOTAL_BYTES=$((TOTAL_BYTES + $(stat -f %z "$path")))
+    TOTAL_BYTES=$((TOTAL_BYTES + $(wc -c < "$path")))
     TOTAL_FILES=$((TOTAL_FILES + 1))
   elif [[ -d "$path" ]]; then
     # 送り先の relays/ の中へ自分を写し続けないように
@@ -125,7 +126,8 @@ for ((i = 0; i < ATTACH_COUNT; i++)); do
     while IFS= read -r size; do
       TOTAL_BYTES=$((TOTAL_BYTES + size))
       TOTAL_FILES=$((TOTAL_FILES + 1))
-    done < <(find "$path" -type f -exec stat -f %z {} +)
+    # 空のファイルは -s が偽（空の文字列）になるので 0 にする
+    done < <(find "$path" -type f -exec perl -e 'print +(-s $_ || 0), "\n" for @ARGV' {} +)
   else
     attach_fail "通常のファイルかフォルダでないものは添えられません: $path"
   fi

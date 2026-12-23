@@ -892,8 +892,9 @@ judge_relays() { # [<見ない thread の id>...]
     done
     [[ -n "$skip" ]] || briefs+=("$brief")
   done
-  # 回送 id は UTC の時刻（YYYYmmddTHHMMSSZ）なので、文字の並びで比べられる
-  cutoff="$(date -u -v-"${RELAY_KEEP_DAYS}"d +%Y%m%dT%H%M%SZ)"
+  # 回送 id は UTC の時刻（YYYYmmddTHHMMSSZ）なので、文字の並びで比べられる。
+  # 日付の計算は jq でする。date -v は BSD にしか無く、Linux の runner（GNU の date）で動かない
+  cutoff="$(jq -nr --argjson days "$RELAY_KEEP_DAYS" 'now - $days * 86400 | strftime("%Y%m%dT%H%M%SZ")')"
   for dir in "$PROJECT_DIR"/relays/*; do
     id="${dir##*/}"
     [[ -d "$dir" && "$id" =~ ^[0-9]{8}T[0-9]{6}Z$ && "$id" < "$cutoff" ]] || continue
