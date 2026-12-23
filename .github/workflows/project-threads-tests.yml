@@ -51,6 +51,23 @@ jobs:
             "### 変わったファイル", (.paths[] | "- \(.)"), "", "### 選んだ理由", (.reasons[] | "- \(.)")' \
             "$RUNNER_TEMP/selected.json" >> "$GITHUB_STEP_SUMMARY"
 
+  # 一覧の画面（project-threads-tui）のテスト。本物の pj ls --json の一覧と TUI が読む項目の突き合わせ（listing-contract.test.mjs）を
+  # 含むので、選び方に依らず中核だけの変更でも流す。node と、pj ls・偽の hc の bash・jq だけで動き、bin/ の BSD 専用のコマンドを
+  # 通らないので、割り当てを待つことのある macOS ではなく Linux で流す
+  tui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: TUI の依存を入れる
+        working-directory: project-threads-tui
+        run: npx --yes pnpm@11.25.0 install --frozen-lockfile
+      - name: TUI のテスト
+        run: node --test project-threads-tui/tests/*.test.mjs
+
   test:
     needs: select
     if: needs.select.outputs.mode != 'none'

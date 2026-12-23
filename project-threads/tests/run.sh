@@ -8448,10 +8448,15 @@ test_pj_shows_usage_for_missing_or_unknown_subcommand() {
   make_project
   fails "$BIN/pj"
   [[ "$ERR" == *"pj ls <project のフォルダ> [--json]"* && "$ERR" == *"pj attach <project のフォルダ> <id>"* ]] || ng "usage が出ていない: $ERR"
+  [[ "$ERR" == *"pj ls <project のフォルダ> --json --watch"* && "$ERR" == *"pj answer <project のフォルダ> <id> <1 行>"* ]] ||
+    ng "usage に --watch・answer が出ていない: $ERR"
   fails "$BIN/pj" bogus
   [[ "$ERR" == *"pj open <name>"* ]] || ng "知らないサブコマンドで usage が出ていない: $ERR"
   fails pj_ls "$T/nowhere"
   fails pj_ls "$PROJECT" --yaml
+  # --watch は --json と一緒のときだけ受ける
+  fails pj_ls "$PROJECT" --watch
+  fails pj_ls "$PROJECT" --watch --json
   fails "$BIN/pj" attach "$PROJECT" .deleted
 }
 
@@ -8481,11 +8486,13 @@ DIR=$PROJECT/threads/t001" "$out" "pj start の出力"
 }
 
 # 見出し・タブ・要約は一覧（state.js）の決まりで付け、並びは見出しの順、同じ見出しの中は新しい id が上。
-# thread.json の無い thread と threads/.deleted/ は出さない。terminal の様子は thread の動いている terminal の分だけ host に問う
+# thread.json の無い thread と threads/.deleted/ は出さない。terminal の様子は thread の動いている terminal の分だけ host に問う。
+# 画面が thread のファイルと project.json を読まずに描けるよう、モデル・質問の全文・context の大きさ・umbrella も出す。
 # watch は一覧が変わりうるときに中身が変わるフォルダ（my-agents が監視する）
 test_pj_ls_json_lists_threads_with_tabs() {
-  make_project
+  make_project '.umbrella = "ishiyu/demo#5" | .umbrellaTitle = "通知を届ける"'
   pj_thread t001 t901
+  jq '.model = "opus"' "$PROJECT/threads/t001/thread.json" > "$T/thread.json" && mv "$T/thread.json" "$PROJECT/threads/t001/thread.json"
   live_terminal t901 working
   pj_thread t007 t907
   live_terminal t907 working
@@ -8505,17 +8512,21 @@ test_pj_ls_json_lists_threads_with_tabs() {
   live_terminal t905 working
   local out
   out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
-  eq "$(jq -Scn --arg p "$PROJECT" '{version: 1, project: $p, watch: "\($p)/threads", tabs: {"要対応": 1, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
-      {id: "t002", title: "題 t002", startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "許可待ち", terminal: "t902", status: "blocked",
-       summary: "", report: null, question: "どちらで進めるか"},
-      {id: "t007", title: "題 t007", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t907", status: "working",
-       summary: "", report: null, question: null},
-      {id: "t001", title: "題 t001", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t901", status: "working",
-       summary: "", report: null, question: null},
-      {id: "t004", title: "題 t004", startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "報告済み", terminal: "t904", status: "idle",
-       summary: "終えた", report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null}, question: null},
-      {id: "t003", title: "題 t003", startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "停止", terminal: null, status: null,
-       summary: "最後の報告 done: 直した", report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md"}, question: null}]}')" \
+  eq "$(jq -Scn --arg p "$PROJECT" '{version: 1, project: $p, umbrella: "ishiyu/demo#5 通知を届ける", watch: "\($p)/threads",
+    tabs: {"要対応": 1, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
+      {id: "t002", title: "題 t002", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "許可待ち", terminal: "t902",
+       status: "blocked", summary: "", report: null, question: "どちらで進めるか",
+       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n"},
+      {id: "t007", title: "題 t007", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t907",
+       status: "working", summary: "", report: null, question: null, questionText: null},
+      {id: "t001", title: "題 t001", model: "opus", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t901",
+       status: "working", summary: "", report: null, question: null, questionText: null},
+      {id: "t004", title: "題 t004", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "報告済み", terminal: "t904",
+       status: "idle", summary: "終えた",
+       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null},
+      {id: "t003", title: "題 t003", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "停止", terminal: null,
+       status: null, summary: "最後の報告 done: 直した",
+       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null}]}')" \
     "$(jq -Sc . <<<"$out")" "pj ls --json"
   logged '["hc","ls","--json"]'
   not_logged '"get","t905"'
@@ -8559,6 +8570,240 @@ test_pj_ls_fails_when_host_fails() {
   [[ "$ERR" == *"thread の terminal の様子を host から読めませんでした"* ]] || ng "hc get の失敗で理由が出ていない: $ERR"
 }
 
+# host が応答しなければ、待ち続けずに host の失敗として終わる。固まった host のコマンドも残さない
+test_pj_ls_fails_when_host_hangs() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 working
+  touch "$STUB_STATE/ls-hangs"
+  local started=$SECONDS
+  fails pj_ls "$PROJECT" --json
+  eq "thread の terminal の様子を host から読めませんでした: 10 秒待っても応答がありませんでした" "$ERR" "理由"
+  [[ $((SECONDS - started)) -lt 30 ]] || ng "hc ls が終わるまで待った（$((SECONDS - started)) 秒）"
+  local pid i
+  pid="$(cat "$STUB_STATE/ls-hangs-pid")"
+  for ((i = 0; i < 20; i++)); do
+    if ! kill -0 "$pid" 2>/dev/null; then return 0; fi
+    /bin/sleep 0.1
+  done
+  kill "$pid"
+  ng "固まった hc ls（$pid）が残った"
+}
+
+# 読めないファイルがあれば、誤った一覧を出さずに、理由を 1 行出して失敗する（node のスタックトレースを出さない）
+test_pj_ls_fails_with_one_line_on_unreadable_files() {
+  make_project
+  pj_thread t001 t901
+  printf '{"id":' > "$PROJECT/threads/t001/thread.json"
+  fails pj_ls "$PROJECT" --json
+  [[ "$ERR" == "読めないファイルがあります: threads/t001/thread.json を JSON として読めません: "* && "$ERR" != *$'\n'* ]] ||
+    ng "壊れた thread.json の理由: $ERR"
+  pj_thread t001 t901
+  printf '{"status":' > "$PROJECT/threads/t001/status.json"
+  fails pj_ls "$PROJECT"
+  [[ "$ERR" == "読めないファイルがあります: threads/t001/status.json を JSON として読めません: "* && "$ERR" != *$'\n'* ]] ||
+    ng "壊れた status.json の理由: $ERR"
+  rm -r "$PROJECT/threads"
+  fails pj_ls "$PROJECT" --json
+  [[ "$ERR" == "threads/ を読めません: "*"no such file or directory"* && "$ERR" != *$'\n'* ]] || ng "threads/ が無い理由: $ERR"
+  not_logged '"hc"'
+}
+
+# status.json に欠けた項目があっても、report の項目を消さずに null で出す
+test_pj_ls_json_keeps_missing_report_fields_as_null() {
+  make_project
+  pj_thread t001 t901
+  echo '{"status":"done"}' > "$PROJECT/threads/t001/status.json"
+  local out
+  out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq '{"at":null,"contextTokens":null,"detail":null,"status":"done","summary":null}' "$(jq -Sc '.threads[0].report' <<<"$out")" "report"
+}
+
+test_pj_answer_passes_to_bin_answer() {
+  make_answer_project
+  "$BIN/pj" answer "$PROJECT" t001 "$ANSWER_LINE" >/dev/null || ng "pj answer が失敗"
+  logged '["hc","send","t100","'"$ANSWER_LINE"'"]'
+  [[ "$(cat "$PROJECT/threads/t001/answers.log")" == *$'\t'"$ANSWER_LINE" ]] || ng "送った文の記録: $(cat "$PROJECT/threads/t001/answers.log")"
+}
+
+# pj ls --json --watch を裏で動かす。出力は $T/watch.out・$T/watch.err。テストが途中で失敗しても止める
+start_ls_watch() {
+  STUB_LOG_FD9='' "$BIN/pj" ls "$PROJECT" --json --watch > "$T/watch.out" 2> "$T/watch.err" &
+  LS_WATCH_PID=$!
+  trap 'kill "$LS_WATCH_PID" 2>/dev/null; rm -rf "$T"' EXIT
+}
+stop_ls_watch() {
+  kill "$LS_WATCH_PID" 2>/dev/null
+  wait "$LS_WATCH_PID" 2>/dev/null
+}
+# <ファイル> が <行数> 行になるまで待つ（上限 10 秒）。sleep は偽物なので本物を呼ぶ
+wait_lines() { # <ファイル> <行数>
+  local i
+  for ((i = 0; i < 100; i++)); do
+    if [[ "$(wc -l < "$1")" -ge "$2" ]]; then return 0; fi
+    /bin/sleep 0.1
+  done
+  ng "$1 が $2 行にならない: $(cat "$1")
+stderr: $(cat "$T/watch.err")"
+}
+# watch.out の最後の行が jq の条件に合うまで待つ（上限 10 秒）。ファイルを順に書くと、途中の一覧が間に出ることがある
+wait_last() { # <jq の条件>
+  local i
+  for ((i = 0; i < 100; i++)); do
+    if tail -n 1 "$T/watch.out" | jq -e "$1" >/dev/null 2>&1; then return 0; fi
+    /bin/sleep 0.1
+  done
+  ng "最後の行が $1 にならない: $(tail -n 1 "$T/watch.out")
+stderr: $(cat "$T/watch.err")"
+}
+watch_lines() {
+  wc -l < "$T/watch.out" | tr -d ' '
+}
+# hc events の差分の 1 行を、偽物の hc events が流す行に足す
+hc_event() { # <terminal> <種類> <data の JSON>
+  jq -nc --arg t "$1" --arg type "$2" --argjson data "$3" '{jsonrpc: "2.0", method: "event", params: {type: $type, terminal: $t, data: $data, seq: 2}}' \
+    >> "$STUB_STATE/events"
+}
+hc_heartbeat() {
+  echo '{"jsonrpc":"2.0","method":"heartbeat","params":{"seq":3}}' >> "$STUB_STATE/events"
+}
+
+# 起動してすぐ pj ls --json と同じ一覧を 1 行出し、threads/・terminal・project.json が変わったときだけ次の 1 行を出す。
+# 何も起きていない間と、一覧が変わらない変化では、出さず、host にも問い合わせない
+test_pj_ls_watch_prints_listing_when_changed() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 working
+  local once n
+  once="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  : > "$STUB_LOG"
+  start_ls_watch
+  wait_lines "$T/watch.out" 1
+  eq "$(jq -Sc . <<<"$once")" "$(head -n 1 "$T/watch.out" | jq -Sc .)" "最初の 1 行"
+  logged '["hc","events","--json"]'
+  # 何も起きていない間（thread.json をまだ読めていない thread を読み直す 1 秒より長く待つ）
+  : > "$STUB_LOG"
+  /bin/sleep 2
+  eq 1 "$(watch_lines)" "何も起きていない間の行数"
+  eq "" "$(cat "$STUB_LOG")" "何も起きていない間の host への問い合わせ"
+  # threads/ の変化（報告）
+  jq -n '{status: "done", summary: "終えた", at: "2026-12-01T02:00:00Z"}' > "$PROJECT/threads/t001/status.json"
+  echo "done 2026-12-01T02:00:00Z" > "$PROJECT/threads/t001/report-current"
+  wait_last '.threads[0] | .group == "報告済み" and .summary == "終えた"'
+  # terminal の変化
+  n="$(watch_lines)"
+  hc_event t901 status '{"status":{"app":"claude-code","state":"blocked"}}'
+  wait_last '.threads[0].status == "blocked"'
+  eq "許可待ち 要対応 1" "$(tail -n 1 "$T/watch.out" | jq -r '"\(.threads[0].group) \(.threads[0].tab) \(.tabs["要対応"])"')" "terminal の変化の後の行"
+  eq $((n + 1)) "$(watch_lines)" "terminal の変化 1 つで出す行数"
+  # project.json の変化
+  jq '.umbrella = "ishiyu/demo#5"' "$PROJECT/project.json" > "$T/p.json" && mv "$T/p.json" "$PROJECT/project.json"
+  wait_last '.umbrella == "ishiyu/demo#5"'
+  # 一覧が変わらない変化（同じ中身の書き直し・一覧に出さない種類の terminal の差分・heartbeat）
+  n="$(watch_lines)"
+  cp "$PROJECT/threads/t001/thread.json" "$T/thread.json" && mv "$T/thread.json" "$PROJECT/threads/t001/thread.json"
+  hc_event t901 labels '{"labels":{"report":"done"}}'
+  hc_heartbeat
+  /bin/sleep 1
+  eq "$n" "$(watch_lines)" "一覧が変わらないときの行数"
+  # どの行も、改行を含まない 1 行の JSON
+  eq "$n" "$(jq -c . "$T/watch.out" | wc -l | tr -d ' ')" "JSON の数"
+  not_logged '"get"'
+  not_logged '["hc","ls"'
+  stop_ls_watch
+}
+
+# 読めないファイルがある間は、理由を stderr に 1 行出してその回の一覧を出さず（読めた thread だけの一覧や前の値の一覧を出さない）、
+# 監視を続ける。直ったら次の変化で出す
+test_pj_ls_watch_skips_listing_while_files_are_unreadable() {
+  make_project
+  pj_thread t001 t901
+  mkdir -p "$PROJECT/threads/t002"
+  printf '{"id":' > "$PROJECT/threads/t002/thread.json"
+  start_ls_watch
+  wait_lines "$T/watch.err" 1
+  [[ "$(cat "$T/watch.err")" == "読めないファイルがあります: threads/t002/thread.json を JSON として読めません: "* ]] ||
+    ng "起動したときの理由: $(cat "$T/watch.err")"
+  /bin/sleep 1
+  eq 0 "$(watch_lines)" "読めない間の行数"
+  pj_thread t002 t902
+  wait_last '[.threads[].id] == ["t002", "t001"]'
+  eq 1 "$(watch_lines)" "直った後の行数"
+  printf '{"status":' > "$PROJECT/threads/t001/status.json"
+  wait_lines "$T/watch.err" 2
+  [[ "$(tail -n 1 "$T/watch.err")" == "読めないファイルがあります: threads/t001/status.json を JSON として読めません: "* ]] ||
+    ng "理由: $(cat "$T/watch.err")"
+  jq -n '{status: "done", summary: "直した", at: "2026-12-01T01:00:00Z"}' > "$PROJECT/threads/t001/status.json"
+  wait_last '.threads[1].summary == "最後の報告 done: 直した"'
+  eq 2 "$(watch_lines)" "直った後の行数"
+  eq 2 "$(wc -l < "$T/watch.err" | tr -d ' ')" "理由の行数"
+  # 壊す前と同じ中身に戻して一覧が前と同じでも、直ったことを伝えるために出し直す（呼び出し側は一覧の行で理由を消す）
+  cp "$PROJECT/threads/t001/status.json" "$T/status.json"
+  printf '{"status":' > "$PROJECT/threads/t001/status.json"
+  wait_lines "$T/watch.err" 3
+  cp "$T/status.json" "$PROJECT/threads/t001/status.json"
+  wait_lines "$T/watch.out" 3
+  eq "$(awk 'NR == 2' "$T/watch.out")" "$(awk 'NR == 3' "$T/watch.out")" "同じ中身に戻した後の行"
+  kill -0 "$LS_WATCH_PID" || ng "監視が終わった"
+  stop_ls_watch
+}
+
+# bin/start は terminal を起動してから thread.json を書く。thread.json を書いた知らせを取りこぼしても、cwd が threads/<id> の
+# 動いている terminal があれば、thread.json を読めるまで読み直して、取りこぼしに備えた 30 秒の見比べより前に一覧に出す。
+# 知らせが届かない形は、threads/<id> を project の外のフォルダへの symlink にして作る（fs.watch は symlink の先の変化を知らせない）
+test_pj_ls_watch_rereads_thread_of_live_terminal_without_notice() {
+  make_project
+  mkdir -p "$T/outside/t005"
+  ln -s "$T/outside/t005" "$PROJECT/threads/t005"
+  jq -n --arg cwd "$PROJECT/threads/t005" '{address: "t905", state: "live", cwd: $cwd, status: {app: "claude-code", state: "working"}}' \
+    > "$STUB_STATE/get-t905.json"
+  start_ls_watch
+  wait_lines "$T/watch.out" 1
+  eq '[]' "$(head -n 1 "$T/watch.out" | jq -c '[.threads[].id]')" "thread.json を書く前の一覧"
+  jq -n '{id: "t005", title: "題 t005", terminal: "t905", startedAt: "2026-12-01T00:00:00Z"}' > "$T/outside/t005/thread.json"
+  wait_last '[.threads[].id] == ["t005"]'
+  stop_ls_watch
+}
+
+# host から terminal の変化を受けられなくなったら、理由を stderr に 1 行出して 1 で終わる（つなぎ直すのは呼び出し側）
+test_pj_ls_watch_fails_when_host_events_ends() {
+  make_project
+  touch "$STUB_STATE/events-ends"
+  start_ls_watch
+  local i code
+  for ((i = 0; i < 100; i++)); do
+    if ! kill -0 "$LS_WATCH_PID" 2>/dev/null; then break; fi
+    /bin/sleep 0.1
+  done
+  kill -0 "$LS_WATCH_PID" 2>/dev/null && ng "host から受けられなくなった後も終わらない"
+  wait "$LS_WATCH_PID"
+  code=$?
+  eq 1 "$code" "終了コード"
+  # 最後の 1 行（TUI が出す理由）に、host のコマンドが出した理由が入る
+  eq "terminal の様子を host から受けられなくなりました（connection reset）" "$(tail -n 1 "$T/watch.err")" "最後の理由"
+}
+
+# host_events は hc の行を host に依らない形（host_terminals と同じ 1 件の形の配列）にして、host の terminal 全部を変わったときだけ出す。
+# heartbeat・一覧に出さない種類の差分・前と同じ結果になる差分では出さない
+test_host_events_prints_terminals_when_changed() {
+  live_terminal t901 working
+  jq -n '{address: "t902", state: "finished", cwd: "/x", status: null}' > "$STUB_STATE/get-t902.json"
+  hc_event t901 status '{"status":{"app":"claude-code","state":"idle"}}'
+  hc_heartbeat
+  hc_event t901 title '{"title":"x"}'
+  hc_event t903 created '{"cwd":"/y","state":"live","status":null}'
+  hc_event t901 status '{"status":{"app":"claude-code","state":"idle"}}'
+  touch "$STUB_STATE/events-ends"
+  local out code=0
+  out="$(STUB_LOG_FD9='' bash -c 'source "$0" && host_events' "$BIN/_host.sh" 2>"$T/err")" || code=$?
+  eq 1 "$code" "流れが終わったときの終了コード"
+  eq '[{"address":"t901","state":"live","status":"working","cwd":"/somewhere"},{"address":"t902","state":"finished","status":null,"cwd":"/x"}]
+[{"address":"t901","state":"live","status":"idle","cwd":"/somewhere"},{"address":"t902","state":"finished","status":null,"cwd":"/x"}]
+[{"address":"t901","state":"live","status":"idle","cwd":"/somewhere"},{"address":"t902","state":"finished","status":null,"cwd":"/x"},{"address":"t903","state":"live","status":null,"cwd":"/y"}]' \
+    "$out" "出した行"
+  eq "connection reset" "$(cat "$T/err")" "理由"
+}
+
 test_pj_attach_opens_live_thread_terminal() {
   make_project
   pj_thread t001 t901
@@ -8588,10 +8833,11 @@ test_pj_attach_fails_without_thread_or_live_terminal() {
   not_logged '"attach"'
 }
 
-# pj ls・pj attach は terminal の様子と開き方を host（bin/_host.sh）から取り、hc を直接呼ばない
+# pj ls・pj attach は terminal の様子と開き方を host（bin/_host.sh）から取り、hc を直接呼ばない。
+# hc の行の読み替え（hc-terminals.mjs・hc-events.mjs）は host の hc の実装の一部なので除く
 test_pj_does_not_call_hc_directly() {
   local found
-  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send)' "$BIN/pj" "$BIN/pj-ls.mjs" || true)"
+  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.mjs" "$BIN/thread-files.mjs" || true)"
   eq "" "$found" "pj の hc の直接の呼び出し"
 }
 
@@ -8643,6 +8889,7 @@ for name in $(declare -F | awk '{print $3}' | grep '^test_' | grep "${PATTERNS[@
 done
 echo "bin: $COUNT 件中 $FAILED 件失敗"
 
-node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" "$HERE/question-view.test.mjs" "$HERE/cloud-watch.test.mjs" "$HERE/umbrella.test.mjs" "$HERE/select-tests.test.mjs" "$HERE/render-prompt.test.mjs" || FAILED=$((FAILED + 1))
+node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" "$HERE/question-view.test.mjs" "$HERE/cloud-watch.test.mjs" "$HERE/umbrella.test.mjs" "$HERE/select-tests.test.mjs" \
+  "$HERE/thread-files.test.mjs" "$HERE/hc-terminals.test.mjs" "$HERE/render-prompt.test.mjs" || FAILED=$((FAILED + 1))
 
 [[ "$FAILED" -eq 0 ]]

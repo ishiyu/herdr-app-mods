@@ -11,22 +11,23 @@ const QUESTION = "# t002 の質問: どちらにするか\n\n## 選択肢\n\n###
 // Ink の useInput と同じ形の key
 const key = (over = {}) => ({ upArrow: false, downArrow: false, leftArrow: false, rightArrow: false, pageUp: false, pageDown: false, home: false, end: false, return: false, escape: false, ctrl: false, shift: false, tab: false, backspace: false, delete: false, meta: false, super: false, ...over });
 
+// pj ls --json の thread の 1 件。省いた項目は、報告の無い・質問の無い・動いている thread の値
+const row = (over) => ({
+  title: null, model: null, startedAt: "2026-12-05T00:00:00Z", terminal: "a0", status: "idle", summary: "",
+  report: null, question: null, questionText: null, ...over,
+});
+const report = (status, at, summary) => ({ status, at, summary, detail: null, contextTokens: null });
+const listing = (tabs, threads, umbrella = "") => ({ version: 1, project: P, umbrella, tabs: { 要対応: 0, 作業中: 0, 待ち: 0, 対応完了: 0, ...tabs }, threads });
+
 function screen() {
   const s = new Screen({ project: P, chalk: new Chalk({ level: 0 }) });
-  s.loading = false;
-  s.bin = "/mods/project-threads/bin";
-  s.setData({
-    threads: [
-      { id: "t001", title: "報告済みの thread", terminal: "a1", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:30:00Z", summary: "終わりました" }, question: null, current: { status: "done", at: "2026-12-05T00:30:00Z" } },
-      { id: "t002", title: "質問のある thread", terminal: "a2", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "needs-you", at: "2026-12-05T00:40:00Z", summary: "聞きたい" }, question: QUESTION, current: { status: "needs-you", at: "2026-12-05T00:40:00Z" } },
-      { id: "t003", title: "作業中の thread", terminal: "a3", model: "sonnet", startedAt: "2026-12-05T00:50:00Z", report: null, question: null },
-    ],
-    terminals: [
-      { address: "a1", state: "live", status: "done", cwd: `${P}/threads/t001` },
-      { address: "a2", state: "live", status: "done", cwd: `${P}/threads/t002` },
-      { address: "a3", state: "live", status: "working", cwd: `${P}/threads/t003` },
-    ],
-  });
+  s.setListing(listing({ 要対応: 1, 作業中: 1, 対応完了: 1 }, [
+    row({ id: "t002", title: "質問のある thread", model: "opus", tab: "要対応", group: "あなた待ち", terminal: "a2", status: "done",
+      report: report("needs-you", "2026-12-05T00:40:00Z", "聞きたい"), question: "t002 の質問: どちらにするか", questionText: QUESTION }),
+    row({ id: "t003", title: "作業中の thread", model: "sonnet", startedAt: "2026-12-05T00:50:00Z", tab: "作業中", group: "作業中", terminal: "a3", status: "working" }),
+    row({ id: "t001", title: "報告済みの thread", model: "opus", tab: "対応完了", group: "報告済み", terminal: "a1", status: "done",
+      summary: "終わりました", report: report("done", "2026-12-05T00:30:00Z", "終わりました") }),
+  ]));
   return s;
 }
 
@@ -89,18 +90,15 @@ function painted(line) {
 // 対応完了のタブに、日本語の長い題名の行・報告の要約のある行・停止した行（terminal が無い）を並べる
 function colorScreen() {
   const s = new Screen({ project: P, chalk: COLOR });
-  s.loading = false;
-  s.setData({
-    threads: [
-      { id: "t010", title: "選んだ行の背景を幅いっぱいに塗って日本語の題名でも幅をそろえる", terminal: "b1", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:30:00Z", summary: "日本語の要約がここに入ります。長いので途中で切れることがあります" }, question: null, current: { status: "done", at: "2026-12-05T00:30:00Z" } },
-      { id: "t011", title: "二つ目の行", terminal: "b2", model: "sonnet", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:20:00Z", summary: "終わりました" }, question: null, current: { status: "done", at: "2026-12-05T00:20:00Z" } },
-      { id: "t012", title: "止まった thread の題名", terminal: "gone", model: "opus", startedAt: "2026-12-05T00:00:00Z", report: { status: "done", at: "2026-12-05T00:10:00Z", summary: "止まる前の要約" }, question: null, current: { status: "done", at: "2026-12-05T00:10:00Z" } },
-    ],
-    terminals: [
-      { address: "b1", state: "live", status: "done", cwd: `${P}/threads/t010` },
-      { address: "b2", state: "live", status: "done", cwd: `${P}/threads/t011` },
-    ],
-  });
+  s.setListing(listing({ 対応完了: 3 }, [
+    row({ id: "t011", title: "二つ目の行", model: "sonnet", tab: "対応完了", group: "報告済み", terminal: "b2", status: "done",
+      summary: "終わりました", report: report("done", "2026-12-05T00:20:00Z", "終わりました") }),
+    row({ id: "t010", title: "選んだ行の背景を幅いっぱいに塗って日本語の題名でも幅をそろえる", model: "opus", tab: "対応完了", group: "報告済み",
+      terminal: "b1", status: "done", summary: "日本語の要約がここに入ります。長いので途中で切れることがあります",
+      report: report("done", "2026-12-05T00:30:00Z", "日本語の要約がここに入ります。長いので途中で切れることがあります") }),
+    row({ id: "t012", title: "止まった thread の題名", model: "opus", tab: "対応完了", group: "停止", terminal: null, status: null,
+      summary: "最後の報告 done: 止まる前の要約", report: report("done", "2026-12-05T00:10:00Z", "止まる前の要約") }),
+  ]));
   s.key("4", key(), NOW);
   return s;
 }
@@ -167,13 +165,44 @@ test("選んでいない行・見出し・足のヘルプには、選んだ行�
   assert.match(moved[0], /t010/);
 });
 
-test("一覧: 質問の無い行で Enter を押すと、開かずに一言を出す", () => {
+test("一覧: 質問の無い行で Enter を押すと、thread の画面を開く action を返す。質問のある行では質問を開く", () => {
   const s = screen();
   s.key("4", key(), NOW);
   text(s);
-  s.key("", key({ return: true }), NOW);
+  assert.deepEqual(s.key("", key({ return: true }), NOW), { type: "attach", id: "t001" });
   assert.equal(s.detail, null);
-  assert.match(text(s).lines[1], /t001 には未回答の質問がありません/);
+  s.key("1", key(), NOW);
+  text(s);
+  assert.equal(s.key("", key({ return: true }), NOW), null);
+  assert.equal(s.detail.id, "t002");
+});
+
+test("一覧: thread の画面を開けなかった理由を一言で出す", () => {
+  const s = screen();
+  s.say("thread t001 の terminal（a1）は動いていません", NOW);
+  assert.match(text(s).lines[1], /^thread t001 の terminal（a1）は動いていません/);
+  assert.doesNotMatch(s.render(80, 24, NOW + 6000).lines[1], /動いていません/);
+});
+
+test("一覧: 見出し・タブ・要約・タブの件数は pj ls の値をそのまま出し、自分で判定しない", () => {
+  const s = new Screen({ project: P, chalk: new Chalk({ level: 0 }) });
+  // terminal も報告も無い thread でも、pj ls が許可待ちとしたものは許可待ちに出す（state.js の判定なら停止）
+  s.setListing(listing({ 要対応: 1, 対応完了: 7 }, [
+    row({ id: "t005", title: "題", tab: "要対応", group: "許可待ち", terminal: null, status: null, summary: "pj ls の要約" }),
+  ], "ishiyu/demo#5 通知を届ける"));
+  const { lines } = text(s);
+  assert.equal(lines[1], "ishiyu/demo#5 通知を届ける");
+  assert.equal(lines[2], " 要対応(1)   作業中(0)   待ち(0)   対応完了(7) ");
+  assert.equal(lines[3], "● 許可待ち 1");
+  assert.match(lines[5], /^ {4}pj ls の要約 +$/);
+});
+
+test("一覧: 最初の一覧が届くまでは読み込み中と出す", () => {
+  const s = new Screen({ project: P, chalk: new Chalk({ level: 0 }) });
+  const { lines } = text(s);
+  assert.match(lines[0], /^Threads · p（読み込み中）/);
+  assert.equal(lines[1], " 要対応(0)   作業中(0)   待ち(0)   対応完了(0) ");
+  assert.equal(lines[2], "読み込み中…");
 });
 
 test("質問: Markdown を出し、選択肢の記号で回答欄に入れ、Ctrl+S で mod と同じ 1 行を送る", () => {
@@ -203,7 +232,7 @@ test("質問: Markdown を出し、選択肢の記号で回答欄に入れ、Ctr
   s.key("", key({ return: true }), NOW);
   s.key("二行目", key(), NOW);
   const action = s.key("s", key({ ctrl: true }), NOW);
-  assert.deepEqual(action, { type: "send", id: "t002", line: "t002 は B。日本語の補足 / 二行目（一覧の回答欄から）", question: QUESTION, value: "B。日本語の補足\n二行目", bin: "/mods/project-threads/bin" });
+  assert.deepEqual(action, { type: "send", id: "t002", line: "t002 は B。日本語の補足 / 二行目（一覧の回答欄から）", question: QUESTION, value: "B。日本語の補足\n二行目" });
   assert.equal(s.answerState.kind, "sending");
   // 送信中は打鍵を受けず、二度押しも送らない
   s.key("x", key(), NOW);
@@ -237,16 +266,12 @@ test("質問: 送れなかったら画面に留まり、理由を出し、別の
   assert.equal(s.editor.value, "A。");
 });
 
-test("質問: 回答欄が空・送り先が分からないときは送らない", () => {
+test("質問: 回答欄が空なら送らない", () => {
   const s = screen();
   text(s);
   s.key("", key({ return: true }), NOW);
   assert.equal(s.key("s", key({ ctrl: true }), NOW), null);
   assert.equal(s.answerState.text, "回答欄が空です");
-  s.bin = null;
-  s.key("A", key(), NOW);
-  assert.equal(s.key("s", key({ ctrl: true }), NOW), null);
-  assert.match(s.answerState.text, /coordinator を開き直してください/);
 });
 
 test("質問: 質問が回答済みになったら、その旨と報告の要約を出す", () => {
@@ -254,7 +279,7 @@ test("質問: 質問が回答済みになったら、その旨と報告の要約
   text(s);
   s.key("", key({ return: true }), NOW);
   text(s);
-  s.threads = s.threads.map((t) => (t.id === "t002" ? { ...t, question: null } : t));
+  s.setListing({ ...s.listing, threads: s.listing.threads.map((t) => (t.id === "t002" ? { ...t, question: null, questionText: null } : t)) });
   const { lines } = text(s);
   assert.match(lines[2], /質問は回答済みになりました（threads\/t002\/questions\/ に残っています）/);
   assert.ok(lines.some((l) => l.includes("聞きたい")));
