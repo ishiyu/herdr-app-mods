@@ -261,11 +261,13 @@ if [[ -n "$HANDOFF_NOTE" ]]; then
 fi
 
 if [[ -n "$CLAUDE_RUNNING" && -z "$CHROME_NOTE" ]]; then
-  # 包むのは WRAPPED の 1 回だけにする（送り手の印を付けさせると host も包む）
+  # 包むのは WRAPPED の 1 回だけにする（送り手の印を付けさせると host も包む）。
+  # 失敗は || exit で親に伝える。set -e だけに任せると、GNU の bash 3.2.57 は失敗した ( … ) で止まらず、
+  # 送れていないのに質問を閉じる
   (
     host_send_unsigned
     send_keeping_draft "$TERMINAL" "$WRAPPED"
-  )
+  ) || exit
   # 答えを送った時点で前の報告は済んだことになる。残すと、一覧が作業の終わった後も「あなた待ち」のままになる
   clear_current_report "$DIR"
   show_report_or_warn "$TERMINAL"
