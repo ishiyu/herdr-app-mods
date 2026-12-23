@@ -40,6 +40,15 @@ stub_log() {
   fi
 }
 
+# 中身を terminal の状態のファイル（get-<terminal>.json）に書く。同時に呼ばれた hc get・hc ls が空や書きかけを読まないよう、
+# 書き終えてから置き換える。一時ファイルの名前は、hc ls が読む get-*.json に当たらない形にする。$RANDOM も付けるのは、
+# bin/ のスクリプトが & で裏に回した subshell（$$ が同じ）からも hc を呼ぶため。
+# mv ではなく /bin/mv を呼ぶのは、テストが mv を関数で差し替えて割り込みを作るため
+stub_replace() { # <ファイル> <中身>
+  local tmp="$1.tmp.$$.$RANDOM"
+  printf '%s\n' "$2" > "$tmp" && /bin/mv -f "$tmp" "$1"
+}
+
 # ファイルの中身を stdout に出す。cat を起動しない
 stub_cat() {
   local line

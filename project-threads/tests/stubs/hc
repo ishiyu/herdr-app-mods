@@ -125,8 +125,9 @@ hc() (
       stub_json_string "$cwd"
       cwd_json="$REPLY"
       stub_json_array "${argv[@]}"
-      printf '{"address":"%s","state":"live","cwd":%s,"status":%s,"labels":{%s},"foreground":{"argv":%s,"cwd":%s}}\n' \
-        "$address" "$cwd_json" "$status" "$labels" "$REPLY" "$cwd_json" > "$STUB_STATE/get-$address.json"
+      printf -v got '{"address":"%s","state":"live","cwd":%s,"status":%s,"labels":{%s},"foreground":{"argv":%s,"cwd":%s}}' \
+        "$address" "$cwd_json" "$status" "$labels" "$REPLY" "$cwd_json"
+      stub_replace "$STUB_STATE/get-$address.json" "$got"
       if [[ -f "$STUB_STATE/run-then-touch" ]]; then
         while IFS= read -r name; do : > "$STUB_STATE/$name"; done < "$STUB_STATE/run-then-touch"
       fi
@@ -208,7 +209,7 @@ hc() (
         { read -r next; while IFS= read -r line; do rest+=("$line"); done; } < "$STUB_STATE/wait-states"
         if [[ ${#rest[@]} -gt 0 ]]; then printf '%s\n' "${rest[@]}" > "$STUB_STATE/wait-states"; else : > "$STUB_STATE/wait-states"; fi
         got="$(jq --arg state "$next" '.status = {app: "claude-code", state: $state}' "$STUB_STATE/get-$1.json")"
-        printf '%s\n' "$got" > "$STUB_STATE/get-$1.json"
+        stub_replace "$STUB_STATE/get-$1.json" "$got"
       fi
       ;;
     send)
@@ -221,7 +222,7 @@ hc() (
       terminal="${*: -2:1}"
       if [[ "${*: -1}" == /exit && ! -f "$STUB_STATE/exit-ignored" && -f "$STUB_STATE/get-$terminal.json" ]]; then
         got="$(jq '.foreground = {argv: ["zsh"]} | .status = null' "$STUB_STATE/get-$terminal.json")"
-        printf '%s\n' "$got" > "$STUB_STATE/get-$terminal.json"
+        stub_replace "$STUB_STATE/get-$terminal.json" "$got"
       fi
       ;;
     kill)
@@ -231,7 +232,7 @@ hc() (
       fi
       if [[ -f "$STUB_STATE/get-$1.json" ]]; then
         got="$(jq '.state = "finished"' "$STUB_STATE/get-$1.json")"
-        printf '%s\n' "$got" > "$STUB_STATE/get-$1.json"
+        stub_replace "$STUB_STATE/get-$1.json" "$got"
       fi
       ;;
     rm)
@@ -257,7 +258,7 @@ hc() (
           reduce ($ARGS.positional[] | {k: sub("=.*"; ""; "s"), v: sub("^[^=]*="; ""; "s")}) as $p (.;
             if $p.v == "" then del(.labels[$p.k]) else .labels[$p.k] = $p.v end)
         ' "$STUB_STATE/get-$terminal.json" --args -- "$@")"
-        printf '%s\n' "$got" > "$STUB_STATE/get-$terminal.json"
+        stub_replace "$STUB_STATE/get-$terminal.json" "$got"
       fi
       # 本物は terminal の JSON を stdout に出す
       printf '{"address":"%s"}\n' "$terminal"

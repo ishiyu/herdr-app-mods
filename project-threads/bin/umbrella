@@ -17,13 +17,16 @@ usage() {
 PROJECT_DIR="$(cd "$1" && pwd)"
 GIVEN="$2"
 CONFIG="$PROJECT_DIR/project.json"
+
+# shellcheck source=SCRIPTDIR/_lib.sh
+source "${BASH_SOURCE[0]%/*}/_lib.sh"
 # project は open が <repo>/.local/hc-projects/<name> に作る
 REPO_ROOT="$(cd "$PROJECT_DIR/../../.." && pwd)"
 PREVIOUS="$(jq -r '.umbrella // empty' "$CONFIG")"
 
 if [[ "$GIVEN" == "--clear" ]]; then
   updated="$(jq 'del(.umbrella, .umbrellaTitle)' "$CONFIG")"
-  printf '%s\n' "$updated" > "$CONFIG"
+  write_line "$CONFIG" "$updated"
   # 外した umbrella の結果を、いまの次の一手として読ませない
   rm -f "$PROJECT_DIR/next-actions.md"
   echo "umbrella を外しました"
@@ -57,7 +60,7 @@ if ! TITLE="$(gh issue view "$NUMBER" -R "$ISSUE_REPO" --json title -q .title)";
 fi
 
 updated="$(jq --arg umbrella "$UMBRELLA" --arg title "$TITLE" '.umbrella = $umbrella | .umbrellaTitle = $title' "$CONFIG")"
-printf '%s\n' "$updated" > "$CONFIG"
+write_line "$CONFIG" "$updated"
 # 別の umbrella の結果を、いまの次の一手として読ませない
 if [[ "$PREVIOUS" != "$UMBRELLA" ]]; then
   rm -f "$PROJECT_DIR/next-actions.md"

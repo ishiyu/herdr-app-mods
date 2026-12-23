@@ -31,8 +31,9 @@ source "$MOD_DIR/bin/_lib.sh"
 new_thread_dir "$PROJECT_DIR" || exit 1
 THREAD_ID="$REPLY"
 DIR="$PROJECT_DIR/threads/$THREAD_ID"
-jq -n --arg id "$THREAD_ID" --arg title "$TITLE" --arg startedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  '{id: $id, title: $title, kind: "question", startedAt: $startedAt}' > "$DIR/thread.json"
+recorded="$(jq -n --arg id "$THREAD_ID" --arg title "$TITLE" --arg startedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  '{id: $id, title: $title, kind: "question", startedAt: $startedAt}')"
+write_line "$DIR/thread.json" "$recorded"
 # question.md を最後に置く。一覧は thread.json の無いフォルダを飛ばし、question.md の書き込みを読み直しのきっかけにする
 cp "$3" "$DIR/question.md"
 

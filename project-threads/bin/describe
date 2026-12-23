@@ -16,9 +16,12 @@ usage() {
 CONFIG="$(cd "$1" && pwd)/project.json"
 TEXT="$2"
 
+# shellcheck source=SCRIPTDIR/_lib.sh
+source "${BASH_SOURCE[0]%/*}/_lib.sh"
+
 if [[ "$TEXT" == "--clear" ]]; then
   updated="$(jq 'del(.description)' "$CONFIG")"
-  printf '%s\n' "$updated" > "$CONFIG"
+  write_line "$CONFIG" "$updated"
   echo "説明を外しました"
   exit 0
 fi
@@ -34,5 +37,5 @@ if [[ "$TEXT" == *$'\n'* ]]; then
 fi
 
 updated="$(jq --arg description "$TEXT" '.description = $description' "$CONFIG")"
-printf '%s\n' "$updated" > "$CONFIG"
+write_line "$CONFIG" "$updated"
 echo "説明: $TEXT"

@@ -106,7 +106,8 @@ if [[ ! -d "$PROJECT_DIR" ]]; then
   # 新しい project の thread は claude.ai の connector を切って始める（使う作業が出たら bin/connectors で on にする）。
   # 使わない会話でも、遅延ツールの名前の一覧と MCP の指示が thread と subagent の毎回の入力に載る。
   # 欄の無い既存の project は読み込むまま（開き直しでもこの欄には触れない）
-  jq -n --arg name "$NAME" '{name: $name, coordinator: {}, threadConnectors: false}' > "$PROJECT_DIR/project.json"
+  initial="$(jq -n --arg name "$NAME" '{name: $name, coordinator: {}, threadConnectors: false}')"
+  write_line "$PROJECT_DIR/project.json" "$initial"
   CREATED=true
   echo "project を作成: $PROJECT_DIR" >&2
 fi
@@ -156,7 +157,7 @@ recorded="$(jq --arg terminal "$OWN_TERMINAL" --arg pane "$LIST_PANE" --arg bin 
   --argjson configGiven "$CONFIG_DIR_GIVEN" --arg config "$CLAUDE_DIR" \
   '.coordinator.terminal = $terminal | .coordinator.bin = $bin | if $pane == "" then del(.listPane) else .listPane = $pane end
    | if $configGiven | not then . elif $config == "" then del(.claudeConfigDir) else .claudeConfigDir = $config end' "$PROJECT_DIR/project.json")"
-printf '%s\n' "$recorded" > "$PROJECT_DIR/project.json"
+write_line "$PROJECT_DIR/project.json" "$recorded"
 
 # cleanup は auto mode の判定に「取り消せない削除」として拒否される（一覧を出すだけの呼び出しも）ので許可に入れる。
 # 消す前に user の承認を取ることは prompt で決めている。
