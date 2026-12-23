@@ -216,7 +216,7 @@ hand_off() {
   # 前の報告の要約は summary に、詳細の写し（detail）と context の大きさは残す（一覧で開くと前の報告の詳細が出る）。
   # 一覧が読み直すきっかけは terminal の変化なので、前の thread を止める前に書く
   if ! updated="$(jq --arg id "$new_id" '.supersededBy = $id' "$DIR/thread.json")" ||
-    ! printf '%s\n' "$updated" > "$DIR/thread.json"; then
+    ! write_line "$DIR/thread.json" "$updated"; then
     echo "${new_id} を起動しましたが、${THREAD_ID} の thread.json に引き継ぎ先を書けませんでした。${THREAD_ID} には送らないでください" >&2
   fi
   if [[ -f "$DIR/status.json" ]]; then previous="$(cat "$DIR/status.json")"; fi
@@ -353,6 +353,6 @@ TERMINAL="$(launch_thread "$DIR" "$MOD_DIR/bin" "$MODEL" "$CHROME" "$LEAN" "$NAM
 # chrome は、欄の無い thread にも、起こした値を書く
 updated="$(jq --arg terminal "$TERMINAL" --arg effort "$(thread_effort "$MODEL")" --argjson chrome "$CHROME" \
   '.terminal = $terminal | .effort = $effort | .chrome = $chrome' "$DIR/thread.json")"
-printf '%s\n' "$updated" > "$DIR/thread.json"
+write_line "$DIR/thread.json" "$updated"
 echo "再開して送信 → $THREAD_ID ($TERMINAL)$CHROME_NOTE"
 close_question

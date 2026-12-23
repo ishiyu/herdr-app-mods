@@ -8305,6 +8305,91 @@ test_next_actions_rejects_bad_input() {
   [[ "$ERR" == *"読めません"* ]] || ng "理由が違う: $ERR"
 }
 
+# --- thread.json・project.json の書き込み
+
+# パスが <末尾> で終わるファイルへの置き換え（write_line の mv）だけを失敗させる。ディスクの空きが無いなどで書き終えられなかった形。
+# 直接上書きする実装は mv を呼ばないので、失敗せずに書き換える
+replace_fails_for() { # <パスの末尾>
+  export REPLACE_FAILS_FOR="$1"
+  mv() {
+    if [[ "${*: -1}" == *"/$REPLACE_FAILS_FOR" ]]; then echo "No space left on device" >&2; return 1; fi
+    /bin/mv "$@"
+  }
+  export -f mv
+}
+# <ファイル> が <元の中身のファイル> と同じで、置き換えに使った一時ファイルが残っていない
+kept_original() { # <ファイル> <元の中身のファイル> <何をしたときか>
+  cmp -s "$2" "$1" || ng "$3: 元の中身が残っていない: $(cat "$1")"
+  local left=("$1".tmp.*)
+  [[ ! -e "${left[0]}" ]] || ng "$3: 一時ファイルが残っている: ${left[*]}"
+}
+
+# project.json を書き終えられなかったら、元の中身を残して失敗する。書く間に空のファイルを読んだ report は、coordinator が
+# いないと判断して報告を送らずに成功で終わる
+test_project_json_kept_when_write_fails() {
+  open_project 2>/dev/null
+  echo "ishiyu/demo" > "$STUB_STATE/gh-repo"
+  echo "題名" > "$STUB_STATE/gh-issue-title"
+  # どの書き込みでも中身が変わる値にしておく（open は coordinator.terminal を t100 に書く）
+  jq '.coordinator.terminal = "t050" | .description = "前の説明" | .threadConnectors = true
+    | .umbrella = "ishiyu/demo#4" | .umbrellaTitle = "前の題名"' "$PROJECT/project.json" > "$T/keep"
+  cp "$T/keep" "$PROJECT/project.json"
+  replace_fails_for project.json
+  fails "$BIN/describe" "$PROJECT" "新しい説明"
+  [[ "$ERR" == *"No space left on device"* ]] || ng "失敗の理由が出ていない: $ERR"
+  kept_original "$PROJECT/project.json" "$T/keep" "describe"
+  fails "$BIN/describe" "$PROJECT" --clear
+  kept_original "$PROJECT/project.json" "$T/keep" "describe --clear"
+  fails "$BIN/connectors" "$PROJECT" off
+  kept_original "$PROJECT/project.json" "$T/keep" "connectors off"
+  fails "$BIN/umbrella" "$PROJECT" ishiyu/demo#5
+  kept_original "$PROJECT/project.json" "$T/keep" "umbrella"
+  fails "$BIN/umbrella" "$PROJECT" --clear
+  kept_original "$PROJECT/project.json" "$T/keep" "umbrella --clear"
+  fails open_project
+  kept_original "$PROJECT/project.json" "$T/keep" "open の開き直し"
+  # 新しく作る project では、project.json を置かずに失敗する
+  rm -rf "$PROJECT"
+  fails open_project
+  [[ ! -e "$PROJECT/project.json" ]] || ng "新しい project の project.json を置いた"
+}
+
+# thread.json を書き終えられなかったら、元の中身を残して失敗する。書く間に一覧の mod が読むと JSON.parse に失敗する
+test_thread_json_kept_when_write_fails() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  local dir="$PROJECT/threads/t001"
+  cp "$dir/thread.json" "$T/keep"
+  rm "$STUB_STATE/get-t900.json"
+  echo t901 > "$STUB_STATE/next-address"
+  replace_fails_for thread.json
+  fails "$BIN/message" "$PROJECT" t001 "続きをお願い"
+  [[ "$ERR" == *"No space left on device"* ]] || ng "失敗の理由が出ていない: $ERR"
+  kept_original "$dir/thread.json" "$T/keep" "message の再開"
+  local written=("$PROJECT"/threads/t*/thread.json)
+  fails start_thread
+  eq "${written[*]}" "$(echo "$PROJECT"/threads/t*/thread.json)" "start が失敗した後の thread.json"
+  draft_question
+  fails ask_row
+  eq "${written[*]}" "$(echo "$PROJECT"/threads/t*/thread.json)" "ask が失敗した後の thread.json"
+}
+
+# 引き継ぎでは新しい thread を起動した後なので、前の thread.json に引き継ぎ先を書けなくても止めずに知らせる。前の中身は残す
+test_message_handoff_keeps_thread_json_when_write_fails() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  answered_ago t001 56 300000
+  rm "$STUB_STATE/get-t900.json"
+  next_thread t901 "$NEW_SESSION"
+  local dir="$PROJECT/threads/t001" out
+  cp "$dir/thread.json" "$T/keep"
+  replace_fails_for threads/t001/thread.json
+  out="$("$BIN/message" "$PROJECT" t001 "A で進めて" 2>"$T/err")" || ng "message が失敗"
+  [[ "$(cat "$T/err")" == *"t001 の thread.json に引き継ぎ先を書けませんでした"* ]] || ng "知らせていない: $(cat "$T/err")"
+  [[ "$out" == *"THREAD_ID=t002" ]] || ng "引き継ぎ先を出していない: $out"
+  kept_original "$dir/thread.json" "$T/keep" "message の引き継ぎ"
+}
+
 # --- 実行
 
 FAILED=0

@@ -16,6 +16,9 @@ usage() {
 [[ ($# -eq 1 || $# -eq 2) && -f "$1/project.json" ]] || usage
 CONFIG="$(cd "$1" && pwd)/project.json"
 
+# shellcheck source=SCRIPTDIR/_lib.sh
+source "${BASH_SOURCE[0]%/*}/_lib.sh"
+
 # 動いている thread の claude は起動時の設定のままなので、効くのは次の起動から
 WHEN="次に起動・再開する thread から効きます（動いている thread はそのまま）"
 
@@ -30,13 +33,13 @@ case "${2:-}" in
     ;;
   off)
     updated="$(jq '.threadConnectors = false' "$CONFIG")"
-    printf '%s\n' "$updated" > "$CONFIG"
+    write_line "$CONFIG" "$updated"
     # 再開した会話では connector のツールは消えるが、会話の冒頭に入った名前の一覧は履歴に残り、入力は減らない
     echo "thread の claude.ai の connector を切るようにしました。${WHEN}。入力が減るのは新しく起動した thread からです"
     ;;
   on)
     updated="$(jq '.threadConnectors = true' "$CONFIG")"
-    printf '%s\n' "$updated" > "$CONFIG"
+    write_line "$CONFIG" "$updated"
     echo "thread の claude.ai の connector を読み込むようにしました。${WHEN}"
     ;;
   *)
