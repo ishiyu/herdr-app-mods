@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# project の umbrella の配下の進み具合を GitHub から取り直し（bin/umbrella-status）、Herdr アプリの terminal の中なら、
+# 一覧の mod を進み具合のタブに開く（<repo>/herdr-mod/src/bin/open-overview）。coordinator が /pj-threads:overview で呼ぶ。GitHub は読むだけ。
+#
+# usage: overview <project のフォルダ>
+set -euo pipefail
+
+if [[ $# -ne 1 || ! -f "$1/project.json" ]]; then
+  echo "usage: $0 <project のフォルダ>" >&2
+  exit 1
+fi
+PROJECT_DIR="$(cd "$1" && pwd)"
+HERE="$(dirname "${BASH_SOURCE[0]}")"
+
+"$HERE/umbrella-status" "$PROJECT_DIR"
+
+# タブを開く処理は Herdr の画面の側（<repo>/herdr-mod/src/bin/）に置く。ほかの terminal では開く先が無い
+if [[ -z "${HERDR_SESSION:-}" ]]; then
+  echo "Herdr アプリの terminal の外なので、進み具合のタブは開きません（取り直した結果は ${PROJECT_DIR}/umbrella/status.json）" >&2
+  exit 0
+fi
+# repo は物理のパスで決める。古いパス（repo の symlink project-threads → core/src）から呼んでも、cd -P が symlink を解いてから .. をたどる
+REPO_DIR="$(cd -P "$HERE/../../.." && pwd)"
+exec "$REPO_DIR/herdr-mod/src/bin/open-overview" "$PROJECT_DIR" "$(jq -r '.name' "$PROJECT_DIR/project.json")"
