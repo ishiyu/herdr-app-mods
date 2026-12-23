@@ -4039,6 +4039,21 @@ test_cleanup_relay_copies_without_listing() {
   eq "20200102T000000Z" "$(relay_names)" "残した写し"
 }
 
+# 7 日の境目の前後: 8 日前に届いた写しは消し、6 日前に届いた写しは残す
+test_cleanup_relay_copies_keeps_7_days() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 needs-you "案を選んでほしい" >/dev/null
+  local old young out
+  old="$(jq -nr 'now - 8 * 86400 | strftime("%Y%m%dT%H%M%SZ")')"
+  young="$(jq -nr 'now - 6 * 86400 | strftime("%Y%m%dT%H%M%SZ")')"
+  relay_copy "$old"
+  relay_copy "$young"
+  out="$(HC_TERMINAL_ID=t100 "$BIN/cleanup" "$PROJECT" --merged)" || ng "--merged が失敗: $out"
+  [[ "$out" == *"回送の写しを消した（1 件。"*"）: relays/$old" ]] || ng "--merged の結果: $out"
+  eq "$young" "$(relay_names)" "残した写し"
+}
+
 # Claude Code が会話ごとに作る一時フォルダ（scratchpad と、裏で動かしたコマンドの出力の tasks）を、本物と同じ形で
 # $CLAUDE_CODE_TMPDIR/claude-<uid>/<作業フォルダの絶対パスの英数字以外を - にした名前>/<会話の id>/ に作り、そのパスを返す
 SID=aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb # 偽の uuidgen の id を start が小文字にしたもの
@@ -4630,7 +4645,7 @@ cloud_once() {
 }
 # <分> 分前の時刻（ISO 8601、UTC）
 iso_ago() { # <分>
-  date -u -v-"$1"M +%Y-%m-%dT%H:%M:%SZ
+  jq -nr --argjson m "$1" 'now - $m * 60 | strftime("%Y-%m-%dT%H:%M:%SZ")'
 }
 # fire-impl-routine.sh と同じ形の「呼んだ」の記録を足す
 fire_record() { # <セッション> <issue> <何分前に呼んだか>
@@ -5422,8 +5437,8 @@ test_relay_attach_problems_send_nothing() {
   ln -s "$ok" "$T/with-link/l.md"
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/with-link"
   [[ "$ERR" == *"通常のファイルでないもの"* ]] || ng "フォルダのシンボリックリンクの理由: $ERR"
-  # 中身を書かずに 11 MB の大きさにする
-  dd if=/dev/zero of="$T/big.bin" bs=1 count=0 seek=11m 2>/dev/null
+  # 中身を書かずに 11 MB の大きさにする。seek=11m の m は BSD の dd にしか無い
+  dd if=/dev/zero of="$T/big.bin" bs=1048576 count=0 seek=11 2>/dev/null
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/big.bin"
   [[ "$ERR" == *"大きすぎます"* ]] || ng "大きすぎるときの理由: $ERR"
   mkdir "$T/many"
@@ -7243,6 +7258,15 @@ test_keepalive_hours_cover_weekdays_from_9_to_21() {
   done
   hours_cover "$KEEPALIVE_ALWAYS" 7 2359 || ng "いつでもの時間帯に入らない"
   ! hours_cover "$KEEPALIVE_NEVER" 1 0000 || ng "どこでもない時間帯に入った"
+}
+
+# 時間帯は手元の時刻の曜日と時刻で見る。日曜は 0 ではなく 7
+test_keepalive_weekday_hhmm_at_uses_local_time() {
+  # shellcheck source=../bin/_lib.sh
+  source "$BIN/_lib.sh"
+  # 2025-12-21T15:00:00Z は、日本時間では月曜 0:00、UTC では日曜 15:00
+  eq "1 0000" "$(TZ=Asia/Tokyo weekday_hhmm_at 1766329200)" "日本時間の曜日と時刻"
+  eq "7 1500" "$(TZ=UTC weekday_hhmm_at 1766329200)" "UTC の曜日と時刻"
 }
 
 test_keepalive_hours_reads_setting() {

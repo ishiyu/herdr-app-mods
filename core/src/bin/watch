@@ -318,7 +318,7 @@ keep_cache_warm() { # <会話の id> <最後の応答の epoch 秒> <分> <conte
   keepalive_state_of "$session" "$last"
   state="$REPLY"
   if ((idle >= CACHE_NOTICE_LATEST_MIN)) && [[ "$state" != decided ]]; then
-    read -r weekday hhmm <<<"$(date -r $((last + CACHE_NOTICE_IDLE_MIN * 60)) '+%u %H%M')"
+    read -r weekday hhmm <<<"$(weekday_hhmm_at $((last + CACHE_NOTICE_IDLE_MIN * 60)))"
   fi
   if ! hours_cover "$5" "$weekday" "$hhmm"; then
     keepalive_decided "$session" "$last" skipped outside-hours "$idle" "$tokens"

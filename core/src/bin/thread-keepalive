@@ -130,9 +130,9 @@ keep_thread_warm() { # <thread のフォルダ>
   fi
   # 機会を逃した後に初めて見た機会は、逃した時刻（最後の応答から IDLE_MIN 分）で時間帯を見る
   if ((idle >= LATEST_MIN)); then
-    read -r weekday hhmm <<<"$(date -r $((last + IDLE_MIN * 60)) '+%u %H%M')"
+    read -r weekday hhmm <<<"$(weekday_hhmm_at $((last + IDLE_MIN * 60)))"
   else
-    read -r weekday hhmm <<<"$(date -r "$NOW" '+%u %H%M')"
+    read -r weekday hhmm <<<"$(weekday_hhmm_at "$NOW")"
   fi
   if ! hours_cover "$HOURS" "$weekday" "$hhmm"; then
     decided "$dir" "$session" "$last" skipped outside-hours "$idle" "$tokens"
