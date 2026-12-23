@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -214,6 +214,21 @@ test("決まりのファイルは、コメントと題名を除き、本文の�
 
 test("索引のフォルダの名前は、英数字以外を 1 字ずつ - にする。サロゲートのペアの字も 1 字", () => {
   assert.equal(memoryDirNameOf("/Users/a.b_c=1/日本語🎉"), "-Users-a-b-c-1-----");
+});
+
+// node は import.meta.url を symlink を解いたパスにする。入口の判定がそれと argv[1] をそのまま比べると、main を呼ばずに
+// 何も書かず 0 で終わる。macOS の /tmp・/var も symlink なので、bin の置き場のどこかに symlink があれば起きる
+test("bin のフォルダへの symlink を通したパスで呼んでも、prompt を書く", () => {
+  const t = tempDir();
+  const link = join(t, "bin-link");
+  symlinkSync(fileURLToPath(new URL("../bin", import.meta.url)), link);
+  writeFileSync(join(t, "a.md"), "{bin}\n");
+  const r = spawnSync(process.execPath, [join(link, "render-prompt.ts"), "/b", "/p", "/r", "0", join(t, "a.md"), join(t, "a.out")], {
+    encoding: "utf8",
+    env: { ...process.env, CLAUDE_CONFIG_DIR: join(t, "config"), HOME: join(t, "home") },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readFileSync(join(t, "a.out")), lines("/b"));
 });
 
 test("元のファイルが読めない・引数が足りないときは、理由を stderr に出して 0 でない終了コードで終わる", () => {

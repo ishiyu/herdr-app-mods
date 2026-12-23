@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseRefs, mentions, activeEvidence, buildStatus, countsOf, bandsOf, graphOf, waitingOn, labelOf, missingRefs, refsOf } from "../umbrella-model.js";
 import { collect, write } from "../bin/umbrella-status.mjs";
 
@@ -194,4 +196,16 @@ test("write は status.json を置き換え、本文を issue ごとに書いて
   assert.deepEqual(JSON.parse(readFileSync(join(dir, "umbrella", "status.json"), "utf8")), { fetchedAt: "T" });
   assert.deepEqual(readdirSync(join(dir, "umbrella", "bodies")), ["o__app__1.md"]);
   assert.deepEqual(readdirSync(join(dir, "umbrella")).sort(), ["bodies", "status.json"]);
+});
+
+// node は import.meta.url を symlink を解いたパスにする。入口の判定がそれと argv[1] をそのまま比べると、main を呼ばずに
+// status.json を書かず 0 で終わる。main が動いたことは、GitHub に触れる前の umbrella の未登録の止まり方で見る
+test("bin のフォルダへの symlink を通したパスで呼んでも、main が動く", () => {
+  const t = mkdtempSync(join(tmpdir(), "umbrella-"));
+  writeFileSync(join(t, "project.json"), "{}");
+  const link = join(t, "bin-link");
+  symlinkSync(fileURLToPath(new URL("../bin", import.meta.url)), link);
+  const r = spawnSync(process.execPath, [join(link, "umbrella-status.mjs"), t], { encoding: "utf8" });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /umbrella が登録されていません/);
 });
