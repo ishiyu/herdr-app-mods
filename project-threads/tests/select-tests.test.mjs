@@ -1,5 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { changedSymbolsOfDiff, parseShellFile, select } from "./select-tests.mjs";
 
 const RUN_SH = "project-threads/tests/run.sh";
@@ -249,4 +254,18 @@ test("project-threads の外は、テストが参照するものだけを見る"
   assert.deepEqual(run(["README.md"]).tests, ["test_readme_has_no_old_name"]);
   assert.equal(run(["my-agents/main.js"]).mode, "none");
   assert.equal(run(["CLAUDE.md"]).mode, "none");
+});
+
+// node は import.meta.url を symlink を解いたパスにする。入口の判定がそれと argv[1] をそのまま比べると、main を呼ばずに
+// 何も出さず 0 で終わる
+test("tests のフォルダへの symlink を通したパスで呼んでも、選んだ結果を出す", () => {
+  const t = mkdtempSync(join(tmpdir(), "select-tests-"));
+  const repo = join(t, "repo");
+  execFileSync("git", ["init", "-q", "--template=", repo]);
+  execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"]);
+  const link = join(t, "tests-link");
+  symlinkSync(fileURLToPath(new URL(".", import.meta.url)), link);
+  const r = spawnSync(process.execPath, [join(link, "select-tests.mjs"), "HEAD"], { cwd: repo, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).mode, "none");
 });

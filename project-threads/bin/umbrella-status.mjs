@@ -4,7 +4,8 @@
 import { execFile } from "node:child_process";
 import { readFile, writeFile, mkdir, rename, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { buildStatus, missingRefs, refsOf, keyOf, bodyFileOf, countsOf, REF_LABEL } from "../umbrella-model.js";
 
 // devflow の走査（scan.sh）の既定の深さと同じ
@@ -161,6 +162,9 @@ async function main() {
   console.log(`書き出し: ${join(projectDir, "umbrella", "status.json")}`);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+// node は import.meta.url を symlink を解いたパスにし、process.argv[1] は解かない。呼ぶパスに symlink が入っても
+// main を呼ぶよう、実体のパスどうしで比べる（呼ばれないと status.json を書かずに 0 で終わり、呼び出し側が気づけない）。
+// argv[1] が無い（node -e・REPL から import した）ときは CLI ではないので比べない。同じ判定が render-prompt.ts・select-tests.mjs にある
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((e) => { console.error(e.message ?? String(e)); process.exit(1); });
 }
