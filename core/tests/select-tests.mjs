@@ -26,6 +26,9 @@ const TESTS = "core/tests/";
 const RUN_SH = `${TESTS}run.sh`;
 // 関数と変数を 1 つずつ参照の単位にするファイル。どれも、bin/ のスクリプトかテストの全部が source する
 const LIBRARIES = [RUN_SH, `${SRC}bin/_lib.sh`, `${SRC}bin/_host.sh`];
+// 参照元として読むもの（git ls-tree に渡すパス）。herdr-mod/install.sh は中核の一覧の判定のファイルを写すので、
+// それらを変えたら、写し漏れを捕まえる run.sh の test_herdr_install_* まで届くよう参照元に入れる
+export const REFERRERS = [`${SRC}bin`, RUN_SH, "herdr-mod/install.sh"];
 
 const ALWAYS_ALL = [
   /^core\/tests\/stubs\//,
@@ -181,7 +184,7 @@ function referenceText(path, text) {
     .join("\n");
 }
 
-// files: {<パス>: <新しい版の中身>}（bin/ と tests/run.sh）。libraryDiffs: {<パス>: {diff, oldText}}
+// files: {<パス>: <新しい版の中身>}（REFERRERS の下のファイル）。libraryDiffs: {<パス>: {diff, oldText}}
 export function select({ paths, files, libraryDiffs }) {
   const reasons = [];
   const all = (why) => ({ mode: "all", tests: [], reasons: [...reasons, why] });
@@ -260,7 +263,7 @@ function main(baseRef, head) {
   const base = git(["merge-base", baseRef, head]).trim();
   const paths = git(["diff", "--no-renames", "--name-only", base, head]).split("\n").filter(Boolean);
   const files = {};
-  for (const path of git(["ls-tree", "-r", "-z", "--name-only", head, "--", `${SRC}bin`, RUN_SH])
+  for (const path of git(["ls-tree", "-r", "-z", "--name-only", head, "--", ...REFERRERS])
     .split("\0")
     .filter(Boolean)) {
     files[path] = git(["show", `${head}:${path}`]);

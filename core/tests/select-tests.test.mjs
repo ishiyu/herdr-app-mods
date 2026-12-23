@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { changedSymbolsOfDiff, parseShellFile, select } from "./select-tests.mjs";
+import { REFERRERS, changedSymbolsOfDiff, parseShellFile, select } from "./select-tests.mjs";
 
 const RUN_SH = "core/tests/run.sh";
 const LIB = "core/src/bin/_lib.sh";
@@ -261,6 +261,19 @@ test("中核（core/）の外は、テストが参照するものだけを見る
   assert.equal(run(["tui/src/main.mjs"]).mode, "none");
   assert.equal(run(["tui/tests/screen.test.mjs", "tui/package.json"]).mode, "none");
   assert.equal(run(["CLAUDE.md"]).mode, "none");
+});
+
+// install.sh が写す中核のファイルを import が増える形で変えて写す一覧を直し忘れると、Herdr の mod が開かなくなる。
+// 写し漏れを捕まえる run.sh のテストに、その変更から届くことを、この repo の実際の参照元（REFERRERS）で確かめる
+test("install.sh が写す中核のファイル（core/src/state.js）を変えたら、install.sh のテストを選ぶ", () => {
+  const repo = fileURLToPath(new URL("../../", import.meta.url));
+  const real = {};
+  for (const path of execFileSync("git", ["-C", repo, "ls-files", "-z", "--", ...REFERRERS], { encoding: "utf8" }).split("\0").filter(Boolean)) {
+    real[path] = readFileSync(join(repo, path), "utf8");
+  }
+  const got = select({ paths: ["core/src/state.js"], files: real, libraryDiffs: {} });
+  assert.equal(got.mode, "some");
+  assert.ok(got.tests.includes("test_herdr_install_copies_every_relative_import"), got.tests.join(" "));
 });
 
 // node は import.meta.url を symlink を解いたパスにする。入口の判定がそれと argv[1] をそのまま比べると、main を呼ばずに

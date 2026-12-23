@@ -10,6 +10,9 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$(cd "$HERE/../src/bin" && pwd)"
 HERDR_DIR="$(cd "$HERE/../../herdr-mod/src/bin" && pwd)"
+# herdr-mod/install.sh は repo からのパスを含む形で書く。テストの選び方（select-tests.mjs）は repo の直下からのパスで
+# 参照を探すので、こう書くと、install.sh が写す中核のファイル（core/src/state.js など）の変更から install.sh のテストに届く
+HERDR_INSTALL="$HERE/../../herdr-mod/install.sh"
 
 # node の実体のフォルダを PATH の先頭に置く。open が prompt の書き出しに node を使うので、bin/ のテストの多くが node を起動する。
 # PATH の node が mise の shim だと、setup が XDG_STATE_HOME などを差し替えた後は shim が設定を読めずに落ちる
@@ -8896,7 +8899,7 @@ test_herdr_open_overview_opens_or_selects_tab() {
 
 # 置き先の Herdr アプリの設定フォルダは一時フォルダにする。HERDR_APP_HOME は herdr-app-config/install.sh と同じ
 install_herdr_mod() {
-  HERDR_APP_HOME="$T/herdr-app" "$HERDR_DIR/../../install.sh"
+  HERDR_APP_HOME="$T/herdr-app" "$HERDR_INSTALL"
 }
 
 test_herdr_install_copies_mod_and_core_files_flat() {
