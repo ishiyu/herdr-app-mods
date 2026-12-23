@@ -22,7 +22,7 @@ if [[ -n "$TAB_ID" ]]; then
   herdr-app do tab.select --id "$TAB_ID" >/dev/null
   echo "開いていたタブ「${TAB_NAME}」を選びました"
 else
-  herdr-app do tab.new --name "$TAB_NAME" --mod project-threads \
+  herdr-app do tab.new --name "$TAB_NAME" --mod local-projects \
     --props "$(jq -nc --arg project "$PROJECT_DIR" '{project: $project, view: "umbrella"}')" >/dev/null
   echo "タブ「${TAB_NAME}」に開きました"
 fi

@@ -187,7 +187,7 @@ test_open_creates_project_and_starts_coordinator() {
   done
   grep -qF "$BIN/next-actions $PROJECT" "$PROJECT/coordinator-prompt.md" || ng "prompt に next-actions が無い"
   grep -qF "$BIN/projects $PROJECT" "$PROJECT/coordinator-prompt.md" || ng "prompt に project の一覧が無い"
-  logged '"do","pane.split","--direction","right","--pane","pOWN","--mod","project-threads","--props","{\"project\":\"'"$PROJECT"'\"}"'
+  logged '"do","pane.split","--direction","right","--pane","pOWN","--mod","local-projects","--props","{\"project\":\"'"$PROJECT"'\"}"'
   logged '"do","pane.focus","--pane","pOWN"'
   not_logged '"pane.close"'
   eq "$PROJECT" "$(cat "$STUB_STATE/claude-cwd")" "claude の作業フォルダ"
@@ -304,7 +304,7 @@ test_open_from_old_path_opens_list_pane() {
   local old_bin
   old_bin="$(cd "$BIN/../../.." && pwd)/project-threads/bin"
   (cd "$REPO" && HC_TERMINAL_ID=t100 HERDR_SESSION=s1 HOME="$T/home" "$old_bin/open" demo 2>/dev/null) || ng "古いパスの open が失敗"
-  logged '"do","pane.split","--direction","right","--pane","pOWN","--mod","project-threads","--props","{\"project\":\"'"$PROJECT"'\"}"'
+  logged '"do","pane.split","--direction","right","--pane","pOWN","--mod","local-projects","--props","{\"project\":\"'"$PROJECT"'\"}"'
   eq "pLIST" "$(jq -r .listPane "$PROJECT/project.json")" "一覧の pane"
   # coordinator.bin は呼ばれたパスのまま（論理のパス）。古いパスから開いた project には古いパスが書かれる
   eq "$old_bin" "$(jq -r .coordinator.bin "$PROJECT/project.json")" "coordinator.bin"
@@ -7971,7 +7971,7 @@ test_overview_fetches_and_opens_tab() {
   out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
   eq "ishiyu/demo#5" "$(jq -r .umbrella "$PROJECT/umbrella/status.json")" "status.json の umbrella"
   eq "本文" "$(cat "$PROJECT/umbrella/bodies/ishiyu__demo__5.md")" "本文の写し"
-  logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"project-threads\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
+  logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"local-projects\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
   not_logged '"tab.select"'
   [[ "$out" == *"完了 0・着手中 0・未着手 0"* && "$out" == *"タブ「進み具合 · demo」に開きました"* ]] || ng "出力: $out"
 }
@@ -7981,7 +7981,7 @@ test_overview_from_old_path_opens_tab() {
   local old_bin out
   old_bin="$(cd "$BIN/../../.." && pwd)/project-threads/bin"
   out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$old_bin/overview" "$PROJECT")" || ng "古いパスの overview が失敗した: $out"
-  logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"project-threads\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
+  logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"local-projects\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
 }
 
 test_overview_selects_open_tab() {
@@ -8869,7 +8869,7 @@ test_herdr_open_list_closes_old_pane_and_prints_new_pane() {
   out="$("$HERDR_DIR/open-list" "$PROJECT" t100 pOLD)" || ng "open-list が失敗"
   eq "pLIST" "$out" "開いた pane の番号"
   logged '["herdr-app","do","pane.close","--pane","pOLD"]'
-  logged '["herdr-app","do","pane.split","--direction","right","--pane","pOWN","--mod","project-threads","--props","{\"project\":\"'"$PROJECT"'\"}"]'
+  logged '["herdr-app","do","pane.split","--direction","right","--pane","pOWN","--mod","local-projects","--props","{\"project\":\"'"$PROJECT"'\"}"]'
   logged '["herdr-app","do","pane.focus","--pane","pOWN"]'
 }
 
@@ -8885,7 +8885,7 @@ test_herdr_open_overview_opens_or_selects_tab() {
   local out
   out="$("$HERDR_DIR/open-overview" "$PROJECT" demo)" || ng "open-overview が失敗"
   eq "タブ「進み具合 · demo」に開きました" "$out" "出力"
-  logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"project-threads\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
+  logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"local-projects\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
   echo '{"spaces":[{"tabs":[{"id":"tbM","name":"進み具合 · demo","terminals":[]}]}]}' > "$STUB_STATE/ls.json"
   out="$("$HERDR_DIR/open-overview" "$PROJECT" demo)" || ng "open-overview が失敗"
   eq "開いていたタブ「進み具合 · demo」を選びました" "$out" "開いていたときの出力"

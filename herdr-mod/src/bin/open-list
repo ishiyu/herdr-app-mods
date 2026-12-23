@@ -24,7 +24,7 @@ if ! OWN_PANE="$(herdr-app ls | jq -er --arg t "$TERMINAL" 'first(.spaces[].tabs
   echo "この terminal の pane が herdr-app ls に見つからないので、thread の一覧は開きません" >&2
   exit 1
 fi
-if ! LIST_PANE="$(herdr-app do pane.split --direction right --pane "$OWN_PANE" --mod project-threads \
+if ! LIST_PANE="$(herdr-app do pane.split --direction right --pane "$OWN_PANE" --mod local-projects \
   --props "$(jq -nc --arg project "$PROJECT_DIR" '{project: $project}')" | jq -er '.pane')"; then
   echo "thread の一覧の pane を開けませんでした" >&2
   exit 1
