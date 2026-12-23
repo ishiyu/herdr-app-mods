@@ -2,7 +2,8 @@
 # project-threads のテスト。bin/ のスクリプトは hc・claude・herdr-app・gh を偽物（stubs/）に差し替えて、
 # 渡した引数と書いたファイルを確かめる。cleanup の git は本物を一時フォルダの repo に対して動かす。一覧の状態の判定（state.js）は node のテストで確かめる。
 #
-# usage: tests/run.sh [名前の一部]   名前の一部を渡すと、bin/ のテストのうち名前に含むものだけを動かす
+# usage: tests/run.sh [名前の一部...]   名前の一部（grep の正規表現）を渡すと、bin/ のテストのうち名前がどれかに合うものだけを動かす。
+#        CI は tests/select-tests.mjs が選んだテストを ^test_<名前>$ の形で並べて渡す。'^$' なら bin/ のテストは動かさない
 # shellcheck disable=SC1010  # done は report に渡す status で、シェルの done ではない
 set -uo pipefail
 
@@ -8666,7 +8667,9 @@ test_herdr_open_overview_opens_or_selects_tab() {
 
 FAILED=0
 COUNT=0
-for name in $(declare -F | awk '{print $3}' | grep '^test_' | grep -- "${1:-}"); do
+PATTERNS=(-e "${1:-}")
+for pattern in "${@:2}"; do PATTERNS+=(-e "$pattern"); done
+for name in $(declare -F | awk '{print $3}' | grep '^test_' | grep "${PATTERNS[@]}"); do
   COUNT=$((COUNT + 1))
   if (setup && "$name"); then
     echo "ok  $name"
@@ -8677,6 +8680,6 @@ for name in $(declare -F | awk '{print $3}' | grep '^test_' | grep -- "${1:-}");
 done
 echo "bin: $COUNT 件中 $FAILED 件失敗"
 
-node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" "$HERE/question-view.test.mjs" "$HERE/cloud-watch.test.mjs" "$HERE/umbrella.test.mjs" || FAILED=$((FAILED + 1))
+node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" "$HERE/question-view.test.mjs" "$HERE/cloud-watch.test.mjs" "$HERE/umbrella.test.mjs" "$HERE/select-tests.test.mjs" || FAILED=$((FAILED + 1))
 
 [[ "$FAILED" -eq 0 ]]
