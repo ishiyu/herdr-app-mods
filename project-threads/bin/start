@@ -98,7 +98,7 @@ DIR="$PROJECT_DIR/threads/$THREAD_ID"
 cp "$BRIEF_FILE" "$DIR/brief.md"
 # brief.md にも書く。最初のメッセージが取り消されたとき、thread は brief.md を読んで着手する
 concurrent_threads_section "$PROJECT_DIR" "$THREAD_ID" ${HANDOFF_FROM:+"$HANDOFF_FROM"} >> "$DIR/brief.md"
-render_prompt "$MOD_DIR/prompts/thread.md" "$DIR/system-prompt.md" "$MOD_DIR/bin" "$PROJECT_DIR" "${REPOS[@]}"
+render_prompt "$MOD_DIR/bin" "$PROJECT_DIR" "${#REPOS[@]}" "${REPOS[@]}" "$MOD_DIR/prompts/thread.md" "$DIR/system-prompt.md"
 # 会話の id を起動時に決めておく。terminal が消えた後に message が --resume で起こすときに使う
 SESSION_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
 

@@ -9,55 +9,10 @@ source "${BASH_SOURCE[0]%/*}/_host.sh"
 # repo-coordinator-rules.md と repo-thread-rules.md。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
 RULES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/project-threads"
 
-# {bin} と {project} と {rules_dir} と {auto_memory} を置き換えて prompt を書き出す。claude に渡すコマンドとファイルを絶対パスで示すため。
-# {auto_memory} は project を置いた repo の auto-memory の索引（auto_memory_index_of）。索引が無い repo では、{auto_memory} を
-# 含む行ごと書かない（読む物が無いのに読ませない）。
-# thread の prompt は <repo> に、thread 用の決まりを写す repo の元の checkout を渡す。{rules_repos} をその並びに、
-# {thread_rules} の行を thread_rules_section に置き換える。写す物が無ければ {thread_rules} の行ごと書かない
-render_prompt() { # <元のファイル> <書き出し先> <bin のフォルダ> <project のフォルダ> [<repo>...]
-  local text index line kept="" src="$1" dst="$2" bin="$3" project="$4" repos section sep="\`・\`"
-  local caller_lc_all="${LC_ALL-}"
-  # 置き換えと印を探すのは C の locale で行う。bash 3.2 の ${text//…/…} は UTF-8 の locale だと多バイトの字を見ながら比べ、
-  # prompt が長くなるほど大きく遅くなる。印はすべて ASCII なので、書き出すバイトは変わらない。
-  # 多バイトの字を 1 字として扱う関数（auto_memory_index_of の ${root//[^0-9A-Za-z]/-} など）は、$(…) の中で LC_ALL を呼び出し元の
-  # 値に代入し直してから呼ぶ。bash 3.2 は関数の呼び出しの前に付けた LC_ALL=<値> では locale を切り替えない。呼び出し元に LC_ALL が
-  # 無ければ空を代入し、空の LC_ALL は無いのと同じく LC_CTYPE・LANG に従う
-  local LC_ALL=C
-  shift 4
-  text="$(cat "$src")"
-  text="${text//\{bin\}/$bin}"
-  text="${text//\{project\}/$project}"
-  text="${text//\{rules_dir\}/$RULES_DIR}"
-  if [[ "$text" == *"{rules_repos}"* ]]; then
-    # 元のファイルでは 1 つの `{rules_repos}` と書くので、repo ごとに ` で囲んで ・ でつなぐ
-    printf -v repos "%s$sep" "$@"
-    repos="${repos%"$sep"}"
-    text="${text//\{rules_repos\}/$repos}"
-  fi
-  if [[ "$text" == *"{thread_rules}"* ]]; then
-    section="$(LC_ALL="$caller_lc_all"; thread_rules_section "$@")"
-    kept=""
-    while IFS= read -r line; do
-      if [[ "$line" != *"{thread_rules}"* ]]; then
-        kept+="$line"$'\n'
-      elif [[ -n "$section" ]]; then
-        kept+="$section"$'\n'
-      fi
-    done <<<"$text"
-    text="${kept%$'\n'}"
-  fi
-  if [[ "$text" == *"{auto_memory}"* ]]; then
-    if index="$(LC_ALL="$caller_lc_all"; auto_memory_index_of "$project")"; then
-      text="${text//\{auto_memory\}/$index}"
-    else
-      kept=""
-      while IFS= read -r line; do
-        [[ "$line" == *"{auto_memory}"* ]] || kept+="$line"$'\n'
-      done <<<"$text"
-      text="${kept%$'\n'}"
-    fi
-  fi
-  printf '%s\n' "$text" > "$dst"
+# 雛形の印を置き換えて prompt を書き出す。claude に渡すコマンドとファイルを絶対パスで示すため。本体と印の意味は render-prompt.ts。
+# 元と先の組を並べて渡すと、node を 1 回だけ起動して全部書く。<repo> は thread 用の決まりを写す repo の元の checkout（thread の prompt だけ）
+render_prompt() { # <bin のフォルダ> <project のフォルダ> <repo の数> [<repo>...] <元> <先> [<元> <先>...]
+  node "${BASH_SOURCE[0]%/*}/render-prompt.ts" "$1" "$2" "$RULES_DIR" "${@:3}"
 }
 
 # project memory の索引（memory/MEMORY.md）の 1 行の要約の上限の文字数。handoff と memory が数える
@@ -85,64 +40,6 @@ memory_index_entries() { # <索引のファイル>
   jq -Rn "$MEMORY_INDEX_JQ"'[inputs | entry] | length' "$1"
 }
 
-# 決まりのファイルの中身を、thread の prompt に写す形で書き出す。説明のコメント（<!-- … -->）と 1 段目の見出し（ファイルの題名）を
-# 除き、本文のある欄だけを、見出しを 2 段下げて書く（prompt の中の節の下に置くため）。欄の前後の空行は詰める。
-# ファイルが無い・本文のある欄が無ければ何も書かない
-rules_sections_of() { # <ファイル>
-  local line text in_comment="" heading="" body="" blanks="" out=""
-  [[ -f "$1" ]] || return 0
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    text=""
-    while :; do
-      if [[ -n "$in_comment" ]]; then
-        if [[ "$line" != *"-->"* ]]; then
-          line=""
-          break
-        fi
-        line="${line#*-->}"
-        in_comment=""
-      fi
-      if [[ "$line" != *"<!--"* ]]; then
-        text+="$line"
-        break
-      fi
-      text+="${line%%<!--*}"
-      line="${line#*<!--}"
-      in_comment=1
-    done
-    if [[ "$text" == "# "* ]]; then
-      continue
-    elif [[ "$text" == "## "* ]]; then
-      if [[ -n "$body" ]]; then out+="${heading}${body}"$'\n\n'; fi
-      heading="##${text}"$'\n\n'
-      body=""
-      blanks=""
-    elif [[ "$text" != *[![:space:]]* ]]; then
-      if [[ -n "$body" ]]; then blanks+=$'\n'; fi
-    else
-      if [[ "$text" == "###"* ]]; then text="##${text}"; fi
-      if [[ -n "$body" ]]; then body+=$'\n'"$blanks"; fi
-      body+="$text"
-      blanks=""
-    fi
-  done < "$1"
-  if [[ -n "$body" ]]; then out+="${heading}${body}"$'\n\n'; fi
-  printf '%s' "${out%$'\n\n'}"
-}
-
-# thread の prompt の末尾に置く「決まり」の節。全 project 共通の thread 用の決まりと、<repo> ごとの repo 固有の thread 用の決まり。
-# 写す物が 1 つも無ければ何も書かない
-thread_rules_section() { # [<repo の元の checkout>...]
-  local repo body out=""
-  body="$(rules_sections_of "$RULES_DIR/thread-rules.md")"
-  if [[ -n "$body" ]]; then out+=$'\n### 全 project 共通\n\n'"$body"$'\n'; fi
-  for repo in "$@"; do
-    body="$(rules_sections_of "$repo/.local/hc-projects/repo-thread-rules.md")"
-    if [[ -n "$body" ]]; then out+=$'\n### repo 固有: '"${repo}"$'\n\n'"$body"$'\n'; fi
-  done
-  if [[ -n "$out" ]]; then printf '\n## 決まり\n%s' "${out%$'\n'}"; fi
-}
-
 # <フォルダ> を含む git の repo の元の checkout（worktree なら main の側）のパスを返す。git の repo でなければ失敗する
 repo_checkout_of() { # <フォルダ>
   local common
@@ -165,17 +62,6 @@ claude_config_dir_of() { # <project のフォルダ>
 use_claude_config_of() { # <project のフォルダ>
   claude_config_dir_of "$1" || return 1
   if [[ -n "$REPLY" ]]; then export CLAUDE_CONFIG_DIR="$REPLY"; fi
-}
-
-# <フォルダ> を置いた repo の auto-memory（Claude Code が repo ごとに書き溜めるメモ）の索引のパスを返す。無ければ失敗する。
-# thread は起動で auto-memory を切る（launch_thread）ので、索引は prompt にパスを書いて、要る場面で読ませる。
-# Claude Code は索引の置き場を、元の checkout（worktree なら main の側）のパスの英数字以外を - にした名前のフォルダに作る
-auto_memory_index_of() { # <フォルダ>
-  local root index
-  root="$(repo_checkout_of "$1")" || return 1
-  index="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/${root//[^0-9A-Za-z]/-}/memory/MEMORY.md"
-  [[ -f "$index" ]] || return 1
-  printf '%s\n' "$index"
 }
 
 # terminal の前面で、この prompt ファイルを渡された claude が動いているか。
@@ -479,8 +365,8 @@ send_now_keeping_draft() { # <terminal> <本文>
 
 # 会話の記録ファイルのパスを返す。無ければ失敗する。
 # 場所は作業フォルダから作る名前の規則に依存させず、会話の id で探す。
-# 設定フォルダは、ここと auto_memory_index_of・with_kept_skills のどれも CLAUDE_CONFIG_DIR から引く。project が設定フォルダを
-# 持つときは、呼び出すスクリプトが先に use_claude_config_of で入れておく
+# 設定フォルダは、ここと render-prompt.ts の auto-memory の索引・with_kept_skills のどれも CLAUDE_CONFIG_DIR から引く。
+# project が設定フォルダを持つときは、呼び出すスクリプトが先に use_claude_config_of で入れておく
 transcript_of() { # <会話の id>
   local file
   for file in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do

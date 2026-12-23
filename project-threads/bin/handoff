@@ -203,7 +203,7 @@ start_memory_tidy() { # <project のフォルダ>
   [[ "$tidied" =~ ^[0-9]+$ ]] || tidied=0
   if ((entries - tidied < MEMORY_TIDY_GROWTH && long == 0)); then return 0; fi
   brief="$(mktemp)"
-  render_prompt "$MOD_DIR/prompts/memory-tidy-brief.md" "$brief" "$MOD_DIR/bin" "$project"
+  render_prompt "$MOD_DIR/bin" "$project" 0 "$MOD_DIR/prompts/memory-tidy-brief.md" "$brief"
   # start の警告と失敗の理由（stderr）は、そのまま coordinator に見せる
   if out="$("$MOD_DIR/bin/start" "$project" "$MEMORY_TIDY_TITLE" "$brief" --model sonnet)"; then
     rm "$brief"
