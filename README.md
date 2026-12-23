@@ -109,7 +109,7 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 
 `bin/pj` は `bin/` のスクリプトを呼び分ける入口。`pj open`・`pj start`・`pj message`・`pj report` は、後ろの引数をそのまま `bin/<サブコマンド>` に渡す。`bin/` のスクリプトはいまのパスのまま使える（`project.json` の `coordinator.bin` と、動いている coordinator・thread の prompt が絶対パスで呼ぶ）。`pj` は symlink から呼んでも、symlink の先の `bin/` を使う。
 
-- `pj ls <project のフォルダ> [--json]`: thread の一覧を出す。`--json` は、一覧のタブ（要対応・作業中・待ち・対応完了）の判定まで済ませた JSON（`version`・`project`・`tabs`・`threads`）。画面（TUI・後で作る Tern のプラグイン）と my-agents が、thread のファイルの置き場所や判定の写しを持たずに同じ一覧を読むための形。`--json` が無ければ、タブ・見出し・id・題名・要約をタブ区切りで出す
+- `pj ls <project のフォルダ> [--json]`: thread の一覧を出す。`--json` は、一覧のタブ（要対応・作業中・待ち・対応完了）の判定まで済ませた JSON（`version`・`project`・`watch`・`tabs`・`threads`）。`watch` は、一覧が変わりうるときに中身が変わるフォルダの絶対パス（いまは `<project のフォルダ>/threads`）。my-agents はここを監視して読み直す。画面（TUI・後で作る Tern のプラグイン）と my-agents が、thread のファイルの置き場所や判定の写しを持たずに同じ一覧を読むための形。`--json` が無ければ、タブ・見出し・id・題名・要約をタブ区切りで出す
   - 本体は `bin/pj-ls.mjs`（node）。判定は `state.js`（`rowsOf`・`tabOf`・`tabCountsOf` など）をそのまま使い、thread のファイルは一覧の mod（`main.js` の thread の読み込み）と同じものを同じ意味で読む。terminal の様子は `bin/_host.sh` の `host_terminals` から取る（thread の動いている terminal の分だけ host に問う）
   - `version` は、項目を消す・意味を変えるときだけ上げる。項目を足すだけなら上げない
   - host から terminal の様子を読めなければ、全部を止まった thread として出さずに失敗する
