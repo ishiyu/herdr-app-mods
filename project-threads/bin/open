@@ -111,8 +111,6 @@ if [[ ! -d "$PROJECT_DIR" ]]; then
   echo "project を作成: $PROJECT_DIR" >&2
 fi
 
-render_prompt "$MOD_DIR/prompts/coordinator.md" "$PROJECT_DIR/coordinator-prompt.md" "$MOD_DIR/bin" "$PROJECT_DIR"
-
 # /pj-threads:* の command（引き継ぎ・umbrella・回送の手順）は本文に {bin}・{project} の絶対パスを持つので、project ごとに展開した
 # plugin を渡す。Claude Code が command の本文で置き換えるのは ${CLAUDE_PLUGIN_ROOT} などだけで、そこから組んだパスは
 # 許可の Bash(<bin>/handoff *) に前方一致しない。雛形は prompts/commands/ に置き、開き直す前の coordinator が起動時に
@@ -122,9 +120,12 @@ PLUGIN_DIR="$PROJECT_DIR/coordinator-plugin"
 NEW_PLUGIN_DIR="$(mktemp -d "$PROJECT_DIR/.coordinator-plugin.XXXXXX")"
 mkdir -p "$NEW_PLUGIN_DIR/.claude-plugin" "$NEW_PLUGIN_DIR/commands"
 cp "$MOD_DIR/plugin/.claude-plugin/plugin.json" "$NEW_PLUGIN_DIR/.claude-plugin/plugin.json"
+# coordinator の prompt と command は 1 回の render_prompt で書く（node の起動を 1 回で済ませる）
+PROMPTS=("$MOD_DIR/prompts/coordinator.md" "$PROJECT_DIR/coordinator-prompt.md")
 for template in "$MOD_DIR/prompts/commands"/*.md; do
-  render_prompt "$template" "$NEW_PLUGIN_DIR/commands/${template##*/}" "$MOD_DIR/bin" "$PROJECT_DIR"
+  PROMPTS+=("$template" "$NEW_PLUGIN_DIR/commands/${template##*/}")
 done
+render_prompt "$MOD_DIR/bin" "$PROJECT_DIR" 0 "${PROMPTS[@]}"
 if diff -rq "$NEW_PLUGIN_DIR" "$PLUGIN_DIR" >/dev/null 2>&1; then
   rm -rf "$NEW_PLUGIN_DIR"
 else

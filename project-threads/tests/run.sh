@@ -11,6 +11,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$(cd "$HERE/../bin" && pwd)"
 HERDR_DIR="$(cd "$HERE/../herdr" && pwd)"
 
+# node の実体のフォルダを PATH の先頭に置く。open が prompt の書き出しに node を使うので、bin/ のテストの多くが node を起動する。
+# PATH の node が mise の shim だと、setup が XDG_STATE_HOME などを差し替えた後は shim が設定を読めずに落ちる
+NODE_EXEC="$(node -p process.execPath)" || exit 1
+export PATH="${NODE_EXEC%/*}:$PATH"
+
 # 偽物の hc・gh・herdr-app・ghq・uuidgen・sleep は関数として export し、bin/ のスクリプトに PATH より先に使わせる。
 # テストは Microsoft Defender などの検査を受け、新しいプロセスの起動が重い。偽物は全件で数千回呼ばれるので、
 # スクリプトとして起動すると、そのたびに env・bash と記録用の jq が起動する。claude は open が exec するのでスクリプトのまま
@@ -246,6 +251,22 @@ test_open_rerenders_coordinator_plugin_only_when_changed() {
   open_project 2>/dev/null
   ! grep -q '書き換えた' "$plugin/commands/umbrella.md" || ng "雛形と違う展開を直していない"
   [[ -z "$(find "$PROJECT" -maxdepth 1 -name '.coordinator-plugin.*')" ]] || ng "展開の途中のフォルダが残っている"
+}
+
+# open は coordinator の prompt と command を、まとめて 1 回の node の起動で書く。node の起動は 1 回 30〜50 ms かかり、
+# 雛形ごとに起動すると、置き換えを node に移して縮めた分を食う
+test_open_renders_prompts_with_one_node() {
+  mkdir -p "$T/node-wrap"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$T/node-calls" "$NODE_EXEC" > "$T/node-wrap/node"
+  chmod +x "$T/node-wrap/node"
+  export PATH="$T/node-wrap:$PATH"
+  open_project 2>/dev/null || ng "open が失敗"
+  eq 1 "$(grep -c '/render-prompt\.ts ' "$T/node-calls")" "prompt を書いた node の起動の回数"
+  [[ -s "$PROJECT/coordinator-prompt.md" ]] || ng "coordinator の prompt が無い"
+  local template
+  for template in "$BIN/../prompts/commands"/*.md; do
+    [[ -s "$PROJECT/coordinator-plugin/commands/${template##*/}" ]] || ng "command ${template##*/} が無い"
+  done
 }
 
 # repo 固有の決まりは同じ repo のほかの project と共有するので、新しい project を作っても書き換えない
@@ -1365,65 +1386,6 @@ test_start_points_thread_to_auto_memory_index() {
   prompt="$PROJECT/threads/t002/system-prompt.md"
   grep -qF "\`$index\`（project を置いた repo の auto-memory の索引" "$prompt" || ng "prompt に索引のパスが無い: $(grep 'auto-memory の索引' "$prompt")"
   ! grep -q '{auto_memory}' "$prompt" || ng "prompt に置き換え前の印が残っている"
-}
-
-# project を worktree に置いても、Claude Code と同じく元の checkout の索引を指す
-test_auto_memory_index_of_worktree_is_main_checkouts() {
-  local wt index
-  wt="$(make_worktree demo)"
-  index="$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$T/work" | tr -c '0-9A-Za-z' '-')/memory/MEMORY.md"
-  mkdir -p "${index%/*}" "$wt/.local/hc-projects/demo"
-  : > "$index"
-  # shellcheck source=../bin/_lib.sh
-  source "$BIN/_lib.sh"
-  eq "$index" "$(auto_memory_index_of "$wt/.local/hc-projects/demo")" "worktree に置いた project の索引"
-}
-
-# 書き出したファイルが、期待の行の並び（末尾に改行 1 つ）とバイト単位で同じか
-same_bytes() { # <ファイル> <何のファイルか> <期待の行...>
-  local file="$1" what="$2"
-  shift 2
-  printf '%s\n' "$@" > "$T/expected"
-  cmp -s "$T/expected" "$file" || ng "$what がバイト単位で違う:
-$(diff "$T/expected" "$file")"
-}
-
-# render_prompt は置き換えを C の locale で行うが、日本語を含む prompt の書き出しはバイト単位で変えない。多バイトの字を 1 字として
-# 扱う処理は呼び出し元の locale のまま動く: 索引のフォルダの名前は「日本語」を - 3 つにする（C なら 1 バイトごとで 9 つ）。
-# 決まりの全角の空白だけの行は空行に数える（C なら本文の行として写す）。呼び出しの後は LC_ALL が元に戻る。
-# runner の locale に頼らず UTF-8 を明示する（C で流すと、多バイトの字の扱いの違いが出ない）
-test_render_prompt_keeps_multibyte_prompt_bytes() {
-  REPO="$T/日本語repo"
-  PROJECT="$REPO/.local/hc-projects/demo"
-  git init -q --template= "$REPO"
-  mkdir -p "$PROJECT" "$XDG_CONFIG_HOME/project-threads" "$REPO/.local/hc-projects"
-  printf '%s\n' '## 確認すること' '- 一つ目' '　' '- 二つ目' > "$XDG_CONFIG_HOME/project-threads/thread-rules.md"
-  printf '%s\n' '## 自律的にやってよいこと' '- 日本語の行' > "$REPO/.local/hc-projects/repo-thread-rules.md"
-  local index
-  index="$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$T" | tr -c '0-9A-Za-z' '-')----repo/memory/MEMORY.md"
-  mkdir -p "${index%/*}"
-  : > "$index"
-  printf '%s\n' '# 日本語の見出し' '{bin} と {project} を使う。決まりは {rules_dir}（全角の括弧）' 'repo は `{rules_repos}` の分' \
-    '{thread_rules}' '索引は `{auto_memory}` を読む' > "$T/template.md"
-  local -a expected=(
-    '# 日本語の見出し'
-    "$T/ビン と $PROJECT を使う。決まりは $XDG_CONFIG_HOME/project-threads（全角の括弧）"
-    "repo は \`$REPO\`・\`$T/作業\` の分"
-    '' '## 決まり' '' '### 全 project 共通' '' '#### 確認すること' '' '- 一つ目' '' '- 二つ目' ''
-    "### repo 固有: $REPO" '' '#### 自律的にやってよいこと' '' '- 日本語の行'
-    "索引は \`$index\` を読む"
-  )
-  # shellcheck source=../bin/_lib.sh
-  source "$BIN/_lib.sh"
-  export LC_ALL=en_US.UTF-8
-  render_prompt "$T/template.md" "$T/set.md" "$T/ビン" "$PROJECT" "$REPO" "$T/作業"
-  eq en_US.UTF-8 "$LC_ALL" "render_prompt の後の LC_ALL"
-  same_bytes "$T/set.md" "LC_ALL が UTF-8 のときの prompt" "${expected[@]}"
-  unset LC_ALL
-  export LC_CTYPE=en_US.UTF-8
-  render_prompt "$T/template.md" "$T/unset.md" "$T/ビン" "$PROJECT" "$REPO" "$T/作業"
-  [[ -z "${LC_ALL+set}" ]] || ng "LC_ALL が無かったのに、render_prompt の後に [$LC_ALL] になった"
-  same_bytes "$T/unset.md" "LC_ALL が無く LC_CTYPE が UTF-8 のときの prompt" "${expected[@]}"
 }
 
 # open と start が書き出す実物の prompt（coordinator と thread）も、日本語を含む repo で、印を置き換えただけのバイト列になる。
@@ -8928,6 +8890,6 @@ done
 echo "bin: $COUNT 件中 $FAILED 件失敗"
 
 node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" "$HERE/question-view.test.mjs" "$HERE/cloud-watch.test.mjs" "$HERE/umbrella.test.mjs" "$HERE/select-tests.test.mjs" \
-  "$HERE/thread-files.test.mjs" "$HERE/hc-terminals.test.mjs" || FAILED=$((FAILED + 1))
+  "$HERE/thread-files.test.mjs" "$HERE/hc-terminals.test.mjs" "$HERE/render-prompt.test.mjs" || FAILED=$((FAILED + 1))
 
 [[ "$FAILED" -eq 0 ]]
