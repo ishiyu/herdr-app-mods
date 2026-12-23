@@ -8892,6 +8892,71 @@ test_herdr_open_overview_opens_or_selects_tab() {
   logged '["herdr-app","do","tab.select","--id","tbM"]'
 }
 
+# --- herdr-mod/install.sh（一覧の mod を Herdr アプリの mods に置く）
+
+# 置き先の Herdr アプリの設定フォルダは一時フォルダにする。HERDR_APP_HOME は herdr-app-config/install.sh と同じ
+install_herdr_mod() {
+  HERDR_APP_HOME="$T/herdr-app" "$HERDR_DIR/../../install.sh"
+}
+
+test_herdr_install_copies_mod_and_core_files_flat() {
+  mkdir -p "$T/herdr-app"
+  local out dst="$T/herdr-app/mods/local-projects" repo f
+  repo="$(cd "$HERDR_DIR/../../.." && pwd)"
+  out="$(install_herdr_mod)" || ng "install.sh が失敗"
+  eq "sync    $dst <- $repo" "$out" "出力"
+  eq "answer.js main.js mod.json package.json question-view.js state.js umbrella-model.js umbrella-view.js" \
+    "$(cd "$dst" && ls -A | tr '\n' ' ' | awk '{$1=$1}1')" "置いたファイル（bin/ は写さない）"
+  for f in main.js umbrella-view.js mod.json package.json; do
+    cmp -s "$repo/herdr-mod/src/$f" "$dst/$f" || ng "$f が herdr-mod/src のものと違う"
+  done
+  for f in state.js answer.js question-view.js umbrella-model.js; do
+    cmp -s "$repo/core/src/$f" "$dst/$f" || ng "$f が core/src のものと違う"
+  done
+}
+
+# 中核のファイルを増やして写す一覧を直し忘れると、Herdr の mod が import を解決できずに開かない
+test_herdr_install_copies_every_relative_import() {
+  mkdir -p "$T/herdr-app"
+  local dst="$T/herdr-app/mods/local-projects" js imported
+  install_herdr_mod >/dev/null || ng "install.sh が失敗"
+  for js in "$dst"/*.js; do
+    while IFS= read -r imported; do
+      [[ -f "$dst/$imported" ]] || ng "$(basename "$js") が import する $imported が置き先に無い"
+    done < <(grep -oE 'from "\./[^"]+"' "$js" | awk -F'"' '{sub(/^\.\//, "", $2); print $2}')
+  done
+  grep -q 'from "\./state\.js"' "$dst/main.js" || ng "main.js の相対の import を読めていない"
+}
+
+test_herdr_install_removes_stale_files_and_keeps_herdr_files() {
+  local dst="$T/herdr-app/mods/local-projects"
+  mkdir -p "$dst"
+  echo old > "$dst/removed.js"
+  echo types > "$dst/herdr.d.ts"
+  echo '{}' > "$dst/jsconfig.json"
+  install_herdr_mod >/dev/null || ng "install.sh が失敗"
+  [[ ! -e "$dst/removed.js" ]] || ng "写すものに無いファイルを消していない"
+  eq "types" "$(cat "$dst/herdr.d.ts")" "Herdr が書く型定義"
+  eq "{}" "$(cat "$dst/jsconfig.json")" "Herdr が書くエディタ設定"
+}
+
+test_herdr_install_replaces_symlink_and_keeps_old_mod() {
+  mkdir -p "$T/herdr-app/mods/project-threads" "$T/linked"
+  echo old > "$T/herdr-app/mods/project-threads/main.js"
+  echo linked > "$T/linked/main.js"
+  ln -s "$T/linked" "$T/herdr-app/mods/local-projects"
+  install_herdr_mod >/dev/null || ng "install.sh が失敗"
+  [[ -d "$T/herdr-app/mods/local-projects" && ! -L "$T/herdr-app/mods/local-projects" ]] || ng "symlink を実体に置き換えていない"
+  eq "linked" "$(cat "$T/linked/main.js")" "symlink の先は書き換えない"
+  eq "old" "$(cat "$T/herdr-app/mods/project-threads/main.js")" "古い名前の置き場 mods/project-threads/"
+}
+
+test_herdr_install_fails_without_herdr_app_home() {
+  fails install_herdr_mod
+  [[ "$ERR" == *"error: $T/herdr-app がありません。Herdr.app を一度起動してください"* ]] || ng "理由: $ERR"
+  [[ ! -e "$T/herdr-app" ]] || ng "設定フォルダを作った"
+}
+
 # --- 実行
 
 FAILED=0

@@ -7,7 +7,7 @@ project-threads（1 つの依頼を複数の Claude Code に分けて進める�
 | [core/src](core/src/) | 中核。`bin/` のスクリプト（入口の `pj`・`open` など）・prompt・雛形・plugin・一覧の判定（`state.js`・`answer.js`・`question-view.js`・`umbrella-model.js`） |
 | [core/tests](core/tests/) | 中核のテスト（`run.sh` と node のテスト） |
 | [tui](tui/) | terminal の中で動く一覧（下の「project-threads の一覧を terminal で開く（tui）」） |
-| [herdr-mod](herdr-mod/) | Herdr アプリの一覧の mod（`src/`）と、Herdr の画面を開く処理（`src/bin/`） |
+| [herdr-mod](herdr-mod/) | Herdr アプリの一覧の mod（`src/`）と、Herdr の画面を開く処理（`src/bin/`）と、mod を置くスクリプト（`install.sh`） |
 
 repo の直下の `project-threads` は `core/src` への symlink。repo の外から古いパス（`<この repo>/project-threads/bin/…`）で呼ぶもの（各 project の `project.json` の `coordinator.bin`・動いている coordinator と thread の prompt・許可・hook・alias）のためだけに残している（#38 で外す）。repo の中のコード・テスト・文書はこの symlink を使わない。
 
@@ -19,7 +19,9 @@ repo の直下の `project-threads` は `core/src` への symlink。repo の外�
 
 ## 入れ方
 
-フォルダを `~/.config/herdr-app/mods/` にコピーし、`herdr-app check ~/.config/herdr-app/mods/<name>` で確認する。
+- Herdr の一覧の mod: `herdr-mod/install.sh` で `~/.config/herdr-app/mods/local-projects/` に置き（`herdr-app-config/install.sh` からも呼ばれる）、`herdr-app check ~/.config/herdr-app/mods/local-projects` で確かめる。Herdr の mod は自分のフォルダの外を import できないので、`herdr-mod/src` の `main.js`・`umbrella-view.js`・`mod.json`・`package.json` と、それが import する中核の `core/src` の `state.js`・`answer.js`・`question-view.js`・`umbrella-model.js` を 1 つのフォルダに平らに写す（写すファイルの一覧はスクリプトの中に 1 か所で持つ）。置き先にあって写すものに無いファイルは消す（Herdr が書く `*.d.ts`・`jsconfig.json` は残す）。置き場は `HERDR_APP_HOME`（既定 `~/.config/herdr-app`）で変えられる。中核の一覧の判定を直したら、置き直すまで Herdr の一覧は古い判定のまま動く
+- terminal の一覧（TUI）: `pnpm -C tui install`（下の「project-threads の一覧を terminal で開く（tui）」）
+- project を開く入口: `alias hc-pj=<この repo>/core/src/bin/open`
 
 ## project-threads の一覧を terminal で開く（tui）
 
