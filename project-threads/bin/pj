@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# project-threads の入口。サブコマンドで bin/ のスクリプトを呼び分ける。
+# open・start・message・report は、後ろの引数をそのまま bin/<サブコマンド> に渡す（pj open <引数> は bin/open <引数> と同じ）。
+# bin/ のスクリプトもいまのパスのまま使える（project.json の coordinator.bin と、動いている coordinator・thread の prompt が
+# 絶対パスで呼ぶ）。
+#
+# usage: pj open <name> [...]                        project を作るか開き、coordinator を起動する
+#        pj start <project のフォルダ> ...            thread を起動する
+#        pj message <project のフォルダ> <id> ...     thread に追加の依頼・回答を送る
+#        pj report <status> ...                       thread が報告する
+#        pj ls <project のフォルダ> [--json]          thread の一覧を出す。--json なら一覧のタブの判定まで済ませた JSON
+#        pj attach <project のフォルダ> <id>          thread の terminal の画面を開く
+set -euo pipefail
+
+usage() {
+  awk '/^# usage:/ {on = 1} on && /^#/ {sub(/^# ?/, ""); print; next} on {exit}' "$SELF" >&2
+  exit 1
+}
+
+# 別の場所に置いた symlink から呼ばれても、この bin/ を使う
+SELF="${BASH_SOURCE[0]}"
+while [[ -L "$SELF" ]]; do
+  link="$(readlink "$SELF")"
+  if [[ "$link" != /* ]]; then link="$(dirname "$SELF")/$link"; fi
+  SELF="$link"
+done
+BIN="$(cd "$(dirname "$SELF")" && pwd)"
+
+[[ $# -ge 1 ]] || usage
+COMMAND="$1"
+shift
+case "$COMMAND" in
+  open | start | message | report)
+    exec "$BIN/$COMMAND" "$@"
+    ;;
+  ls)
+    [[ ($# -eq 1 || ($# -eq 2 && "$2" == --json)) && -f "$1/project.json" ]] || usage
+    exec node "$BIN/pj-ls.mjs" "$(cd "$1" && pwd)" "${@:2}"
+    ;;
+  attach)
+    [[ $# -eq 2 && -f "$1/project.json" && "$2" =~ ^t[0-9]+$ ]] || usage
+    THREAD_FILE="$1/threads/$2/thread.json"
+    if [[ ! -f "$THREAD_FILE" ]]; then
+      echo "thread $2 がありません（${THREAD_FILE} が無い）" >&2
+      exit 1
+    fi
+    TERMINAL="$(jq -r '.terminal // ""' "$THREAD_FILE")"
+    if [[ -z "$TERMINAL" ]]; then
+      echo "thread $2 の thread.json に terminal がありません（起動しきれなかった thread です）" >&2
+      exit 1
+    fi
+    # shellcheck source=SCRIPTDIR/_lib.sh
+    source "$BIN/_lib.sh"
+    if got="$(host_get "$TERMINAL")"; then
+      state="$(jq -r '.state' <<<"$got")"
+    elif [[ $? -eq 3 ]]; then
+      state=gone
+    else
+      echo "thread $2 の terminal（${TERMINAL}）の様子を host から読めませんでした" >&2
+      exit 1
+    fi
+    if [[ "$state" != live ]]; then
+      echo "thread $2 の terminal（${TERMINAL}）は動いていません（止まった thread は ${BIN}/message で再開できます）" >&2
+      exit 1
+    fi
+    host_attach "$TERMINAL"
+    ;;
+  *)
+    usage
+    ;;
+esac

@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# project を開く: 無ければ <repo>/.local/hc-projects/<name>/ を作り、右に thread の一覧の pane を開いて、
-# この terminal で coordinator の claude を起動する。herdr-app の terminal の中で実行する。
+# project を開く: 無ければ <repo>/.local/hc-projects/<name>/ を作り、この terminal で coordinator の claude を起動する。
+# hc の terminal の中で実行する。Herdr アプリの terminal の中なら、右に thread の一覧の pane も開く（herdr/open-list）。
 #
 # usage: open <name> [--new] [--config-dir <絶対パス> | --config-dir default]
 #   --new         前回の coordinator の会話を引き継がず、新しい会話で開く
 #   --config-dir  この project の coordinator・thread を動かす Claude の設定フォルダ（アカウント）を project.json の
 #                 claudeConfigDir に書いてから開く。default で欄を消し、既定のアカウント（~/.claude）に戻す。
 #                 省くと project.json の値のまま開く
-# shellcheck disable=SC1010  # herdr-app の do はサブコマンドで、シェルの do ではない
 set -euo pipefail
 
 usage() {
@@ -133,21 +132,18 @@ else
   mv "$NEW_PLUGIN_DIR" "$PLUGIN_DIR"
 fi
 
-# 前回開いたときの一覧の pane が残っていると 2 枚になるので、先に閉じる。もう無い pane なら失敗するが、それでよい
-OLD_PANE="$(jq -r '.listPane // empty' "$PROJECT_DIR/project.json")"
-if [[ -n "$OLD_PANE" ]]; then
-  herdr-app do pane.close --pane "$OLD_PANE" >/dev/null 2>&1 || true
-fi
-
-# 一覧はこの terminal の pane の右に開く。pane が分からなくても project は開く（一覧が出ないだけ）ので、理由を出して進む
+# 一覧の pane を開く処理は Herdr の画面の側（herdr/）に置く。開いた pane は listPane に記録し、次に開くときに閉じさせる
+# （残っていると 2 枚になる）。開けなくても project は開く（一覧が出ないだけ。理由は herdr/open-list が出す）。
+# 一覧を開かなかったとき（Herdr アプリの外・開けなかった）は listPane の記録を消す。古い番号を残すと、Herdr アプリの再起動などで
+# その番号が別の pane に使われた後に、次に開くときに関係の無い pane を閉じうる（前回の一覧の pane が残って 2 枚になることはある）
 LIST_PANE=""
-if OWN_PANE="$(herdr-app ls | jq -er --arg t "$OWN_TERMINAL" 'first(.spaces[].tabs[].terminals[] | select(.terminal == $t) | .pane)')"; then
-  LIST_PANE="$(herdr-app do pane.split --direction right --pane "$OWN_PANE" --mod project-threads \
-    --props "$(jq -nc --arg project "$PROJECT_DIR" '{project: $project}')" | jq -er '.pane')"
-  # 分割は新しい pane にフォーカスを移すので、claude を起動するこの pane に戻す
-  herdr-app do pane.focus --pane "$OWN_PANE" >/dev/null
+LIST_PANE_UPDATE="del(.listPane)"
+if [[ -n "${HERDR_SESSION:-}" ]]; then
+  if LIST_PANE="$("$MOD_DIR/herdr/open-list" "$PROJECT_DIR" "$OWN_TERMINAL" "$(jq -r '.listPane // empty' "$PROJECT_DIR/project.json")")"; then
+    LIST_PANE_UPDATE=".listPane = \$pane"
+  fi
 else
-  echo "この terminal の pane が herdr-app ls に見つからないので、thread の一覧は開きません" >&2
+  echo "Herdr アプリの terminal の外なので、thread の一覧は開きません" >&2
 fi
 
 # coordinator.bin は、この coordinator が使う bin/ のフォルダ。一覧（mod の写しで動く）は回答欄の答えをここの answer で送る。
@@ -155,7 +151,7 @@ fi
 # claudeConfigDir は --config-dir を渡したときだけ書き換える。thread の起動（launch_thread）と、hc run で起動される見張りなどが読む
 recorded="$(jq --arg terminal "$OWN_TERMINAL" --arg pane "$LIST_PANE" --arg bin "$MOD_DIR/bin" \
   --argjson configGiven "$CONFIG_DIR_GIVEN" --arg config "$CLAUDE_DIR" \
-  '.coordinator.terminal = $terminal | .coordinator.bin = $bin | if $pane == "" then del(.listPane) else .listPane = $pane end
+  "$LIST_PANE_UPDATE"' | .coordinator.terminal = $terminal | .coordinator.bin = $bin
    | if $configGiven | not then . elif $config == "" then del(.claudeConfigDir) else .claudeConfigDir = $config end' "$PROJECT_DIR/project.json")"
 write_line "$PROJECT_DIR/project.json" "$recorded"
 

@@ -8,6 +8,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$(cd "$HERE/../bin" && pwd)"
+HERDR_DIR="$(cd "$HERE/../herdr" && pwd)"
 
 # 偽物の hc・gh・herdr-app・ghq・uuidgen・sleep は関数として export し、bin/ のスクリプトに PATH より先に使わせる。
 # テストは Microsoft Defender などの検査を受け、新しいプロセスの起動が重い。偽物は全件で数千回呼ばれるので、
@@ -39,6 +40,8 @@ setup() {
   export PATH="$HERE/stubs:$PATH"
   # このテスト自体が hc の terminal の中で動いていても、その番号を拾わせない
   unset HC_TERMINAL_ID
+  # Herdr アプリの terminal の中で動いていても、一覧・タブを開く経路に入らせない（入るテストは HERDR_SESSION を付けて呼ぶ）
+  unset HERDR_SESSION
   # 会話の記録は手元の claude のものを読ませない
   export CLAUDE_CONFIG_DIR="$T/claude-config"
   # hc run の子（thread の claude）の設定フォルダ。本物の hc run は呼び出し元の環境変数を子に渡さないので、偽の hc は
@@ -80,8 +83,9 @@ fails() { # <コマンド...>  失敗することを確かめ、stderr を $ERR 
   return 0
 }
 
+# Herdr アプリの terminal の中で開く（一覧の pane を開く）
 open_project() {
-  (cd "$REPO" && HC_TERMINAL_ID=t100 HOME="$T/home" "$BIN/open" demo "$@")
+  (cd "$REPO" && HC_TERMINAL_ID=t100 HERDR_SESSION=s1 HOME="$T/home" "$BIN/open" demo "$@")
 }
 # open が作った project を、threadConnectors の欄ができる前に作った project（thread で claude.ai の connector を読み込む）にする
 drop_thread_connectors() {
@@ -311,6 +315,39 @@ test_open_without_own_pane_skips_list() {
   not_logged '"pane.split"'
   eq "null" "$(jq -r '.listPane' "$PROJECT/project.json")" "一覧の pane は記録しない"
   [[ -f "$STUB_STATE/claude-args.json" ]] || ng "一覧が無くても coordinator は起動する"
+}
+
+# 一覧の pane を割れなくても、理由を出して coordinator を起動する
+test_open_when_list_split_fails_starts_coordinator() {
+  touch "$STUB_STATE/split-fails"
+  local err
+  err="$(open_project 2>&1 >/dev/null)" || ng "一覧を開けないだけで open が失敗した: $err"
+  [[ "$err" == *"thread の一覧の pane を開けませんでした"* ]] || ng "理由が出ていない: $err"
+  eq "null" "$(jq -r '.listPane' "$PROJECT/project.json")" "一覧の pane は記録しない"
+  [[ -f "$STUB_STATE/claude-args.json" ]] || ng "一覧が無くても coordinator は起動する"
+}
+
+# Herdr アプリの terminal の外（HERDR_SESSION が無い）では herdr-app を呼ばず、一覧を開かない旨を出して coordinator を起動する。
+# 前回 Herdr アプリで開いた一覧の pane は閉じていないので、記録も残す
+test_open_outside_herdr_does_not_call_herdr_app() {
+  open_project 2>/dev/null
+  : > "$STUB_LOG"
+  rm "$STUB_STATE/claude-args.json"
+  local err
+  err="$(cd "$REPO" && HC_TERMINAL_ID=t100 HOME="$T/home" "$BIN/open" demo 2>&1 >/dev/null)" || ng "open が失敗: $err"
+  not_logged '"herdr-app"'
+  [[ "$err" == *"Herdr アプリの terminal の外なので、thread の一覧は開きません"* ]] || ng "一覧を開かない旨が出ていない: $err"
+  # 古い番号を残すと、後で Herdr アプリの中で開き直したときに、別の pane に使われた番号を閉じうる
+  eq "false" "$(jq 'has("listPane")' "$PROJECT/project.json")" "前回の一覧の pane の記録を消したか"
+  eq "t100" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "coordinator の terminal"
+  [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
+}
+
+# 中核のスクリプト（bin/）は Herdr アプリを直接呼ばない。画面を開く処理は herdr/ に置く（#16 の切り分け）
+test_bin_does_not_call_herdr_app() {
+  local found
+  found="$(awk '!/^[[:space:]]*#/ && /herdr-app/ {print FILENAME ":" FNR ": " $0}' "$BIN"/*)"
+  eq "" "$found" "bin/ の herdr-app の呼び出し"
 }
 
 test_open_fails_outside_hc() {
@@ -7956,7 +7993,7 @@ test_overview_fetches_and_opens_tab() {
   overview_project
   local out
   # 取得は node が gh を起こすので、偽物の記録の fd 9 が届かない（cloud-watch.mjs のテストと同じ）
-  out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
+  out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
   eq "ishiyu/demo#5" "$(jq -r .umbrella "$PROJECT/umbrella/status.json")" "status.json の umbrella"
   eq "本文" "$(cat "$PROJECT/umbrella/bodies/ishiyu__demo__5.md")" "本文の写し"
   logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"project-threads\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
@@ -7968,7 +8005,7 @@ test_overview_selects_open_tab() {
   overview_project
   # 同じ名前でも terminal のあるタブ（user が手で付けた名前）は選ばない
   echo '{"spaces":[{"tabs":[{"id":"tbT","name":"進み具合 · demo","terminals":[{"terminal":"t1"}]},{"id":"tbM","name":"進み具合 · demo","terminals":[]}]}]}' > "$STUB_STATE/ls.json"
-  STUB_LOG_FD9='' "$BIN/overview" "$PROJECT" >/dev/null || ng "overview が失敗した"
+  STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT" >/dev/null || ng "overview が失敗した"
   logged '["herdr-app","do","tab.select","--id","tbM"]'
   not_logged '"tab.new"'
 }
@@ -7982,7 +8019,7 @@ test_overview_continues_with_pr_and_missing_refs() {
     repository: {nameWithOwner: "ishiyu/demo"}}}, a1: {issueOrPullRequest: null}},
     errors: [{type: "NOT_FOUND", path: ["a1", "issueOrPullRequest"], message: "no 999"}]}' > "$STUB_STATE/gh-umbrella-refs.json"
   local out
-  out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
+  out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
   [[ "$out" == *"引けない参照: ishiyu/demo#5 の Blocked by → ishiyu/demo#999（no 999）"* ]] || ng "出力: $out"
   eq "true MERGED" "$(jq -r '.issues["ishiyu/demo#80"] | "\(.pr) \(.state)"' "$PROJECT/umbrella/status.json")" "PR の状態"
 }
@@ -7992,16 +8029,28 @@ test_overview_stops_when_gh_fails() {
   overview_project
   echo '{"errors":[{"type":"RATE_LIMITED","message":"x"}]}' > "$STUB_STATE/gh-umbrella-tree.json"
   local out
-  if out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT" 2>&1)"; then ng "gh が失敗したのに成功した"; fi
+  if out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT" 2>&1)"; then ng "gh が失敗したのに成功した"; fi
   [[ "$out" == *"gh api graphql が失敗しました"* ]] || ng "理由: $out"
   [[ ! -e "$PROJECT/umbrella" ]] || ng "取得に失敗したのに umbrella/ を作った"
   not_logged '"herdr-app","do","tab'
 }
 
+# Herdr アプリの terminal の外では、取り直しはこれまでどおり行い、タブは開かずにその旨を出す
+test_overview_outside_herdr_fetches_without_tab() {
+  overview_project
+  local out
+  out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT" 2>"$T/err")" || ng "overview が失敗した: $(cat "$T/err")"
+  eq "ishiyu/demo#5" "$(jq -r .umbrella "$PROJECT/umbrella/status.json")" "status.json の umbrella"
+  [[ "$out" == *"完了 0・着手中 0・未着手 0"* ]] || ng "取り直した結果を出していない: $out"
+  [[ "$(cat "$T/err")" == *"Herdr アプリの terminal の外なので、進み具合のタブは開きません（取り直した結果は $PROJECT/umbrella/status.json）"* ]] ||
+    ng "タブを開かない旨が出ていない: $(cat "$T/err")"
+  not_logged '"herdr-app"'
+}
+
 test_overview_stops_without_umbrella() {
   make_project
   local out
-  if out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT" 2>&1)"; then ng "umbrella が無いのに成功した"; fi
+  if out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT" 2>&1)"; then ng "umbrella が無いのに成功した"; fi
   [[ "$out" == *"umbrella が登録されていません"* ]] || ng "理由: $out"
   not_logged '"herdr-app","do","tab'
   [[ ! -e "$PROJECT/umbrella" ]] || ng "取得していないのに umbrella/ を作った"
@@ -8413,6 +8462,204 @@ test_stub_hc_replaces_terminal_state_without_overwriting() {
   # 置き換えに使った一時ファイルを残さない
   local files=("$STUB_STATE"/get-*)
   eq "$file" "${files[*]}" "状態のフォルダの get- で始まるファイル"
+}
+
+# --- pj
+
+# make_project の project に thread を置く。terminal は thread.json に書くだけで、動いているかは live_terminal で決める
+pj_thread() { # <id> <terminal>
+  mkdir -p "$PROJECT/threads/$1"
+  jq -n --arg id "$1" --arg terminal "$2" '{id: $id, title: "題 \($id)", terminal: $terminal, startedAt: "2026-12-01T00:00:00Z"}' \
+    > "$PROJECT/threads/$1/thread.json"
+}
+live_terminal() { # <terminal> <agent の状態>
+  jq -n --arg t "$1" --arg s "$2" '{address: $t, state: "live", cwd: "/somewhere", status: {app: "claude-code", state: $s}}' \
+    > "$STUB_STATE/get-$1.json"
+}
+# pj ls は node が host_terminals の bash を起こすので、偽物の記録の fd 9 が届かない（overview のテストと同じ）
+pj_ls() {
+  STUB_LOG_FD9='' "$BIN/pj" ls "$@"
+}
+
+test_pj_shows_usage_for_missing_or_unknown_subcommand() {
+  make_project
+  fails "$BIN/pj"
+  [[ "$ERR" == *"pj ls <project のフォルダ> [--json]"* && "$ERR" == *"pj attach <project のフォルダ> <id>"* ]] || ng "usage が出ていない: $ERR"
+  fails "$BIN/pj" bogus
+  [[ "$ERR" == *"pj open <name>"* ]] || ng "知らないサブコマンドで usage が出ていない: $ERR"
+  fails pj_ls "$T/nowhere"
+  fails pj_ls "$PROJECT" --yaml
+  fails "$BIN/pj" attach "$PROJECT" .deleted
+}
+
+# open・start・report・message は bin/ の同じ名前のスクリプトに引数をそのまま渡す。別の場所に置いた symlink から呼んでも
+# bin/ を使う（coordinator.bin が bin/ を指す）。report の後の pj ls は、bin/ が書いた記録を一覧の判定まで済ませて読む
+test_pj_passes_subcommands_to_bin() {
+  mkdir -p "$T/links"
+  ln -s "$BIN/pj" "$T/links/pj"
+  local pj="$T/links/pj" out
+  (cd "$REPO" && HC_TERMINAL_ID=t100 HERDR_SESSION=s1 HOME="$T/home" "$pj" open demo 2>/dev/null) || ng "pj open が失敗"
+  eq "t100" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "pj open の coordinator の terminal"
+  eq "$BIN" "$(jq -r .coordinator.bin "$PROJECT/project.json")" "pj open が使った bin/"
+  eq "pLIST" "$(jq -r .listPane "$PROJECT/project.json")" "pj open の一覧の pane"
+  printf 'README を直す\n' > "$T/brief.md"
+  out="$(HC_TERMINAL_ID=t100 "$pj" start "$PROJECT" "README の修正" "$T/brief.md")" || ng "pj start が失敗"
+  eq "THREAD_ID=t001
+TERMINAL=t900
+DIR=$PROJECT/threads/t001" "$out" "pj start の出力"
+  HC_TERMINAL_ID=t900 "$pj" report needs-you "案を選んでほしい" >/dev/null || ng "pj report が失敗"
+  eq "needs-you 案を選んでほしい" "$(jq -r '"\(.status) \(.summary)"' "$PROJECT/threads/t001/status.json")" "pj report の記録"
+  out="$(STUB_LOG_FD9='' "$pj" ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq '{"要対応":1,"作業中":0,"待ち":0,"対応完了":0}' "$(jq -c .tabs <<<"$out")" "report の後のタブの件数"
+  eq "t001 あなた待ち t900 案を選んでほしい" "$(jq -r '.threads[] | "\(.id) \(.group) \(.terminal) \(.summary)"' <<<"$out")" "report の後の行"
+  : > "$STUB_LOG"
+  "$pj" message "$PROJECT" t001 "案 1 で進めて" >/dev/null || ng "pj message が失敗"
+  logged '["hc","send","t900","<hc from=\"t100\">案 1 で進めて</hc>"]'
+}
+
+# 見出し・タブ・要約は一覧（state.js）の決まりで付け、並びは見出しの順、同じ見出しの中は新しい id が上。
+# thread.json の無い thread と threads/.deleted/ は出さない。terminal の様子は thread の動いている terminal の分だけ host に問う
+test_pj_ls_json_lists_threads_with_tabs() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 working
+  pj_thread t007 t907
+  live_terminal t907 working
+  pj_thread t002 t902
+  live_terminal t902 blocked
+  printf '<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n' > "$PROJECT/threads/t002/question.md"
+  # terminal が止まった thread には最後の報告を出す
+  pj_thread t003 t903
+  jq -n '{status: "done", summary: "直した", at: "2026-12-01T01:00:00Z", detail: "/d/r.md", contextTokens: 5}' > "$PROJECT/threads/t003/status.json"
+  pj_thread t004 t904
+  live_terminal t904 idle
+  jq -n '{status: "done", summary: "終えた", at: "2026-12-01T02:00:00Z"}' > "$PROJECT/threads/t004/status.json"
+  echo "done 2026-12-01T02:00:00Z" > "$PROJECT/threads/t004/report-current"
+  mkdir -p "$PROJECT/threads/t005" "$PROJECT/threads/.deleted/t006"
+  echo '{"id":"t006","title":"片付けた","terminal":"t906"}' > "$PROJECT/threads/.deleted/t006/thread.json"
+  live_terminal t906 working
+  live_terminal t905 working
+  local out
+  out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq "$(jq -Scn --arg p "$PROJECT" '{version: 1, project: $p, tabs: {"要対応": 1, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
+      {id: "t002", title: "題 t002", startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "許可待ち", terminal: "t902", status: "blocked",
+       summary: "", report: null, question: "どちらで進めるか"},
+      {id: "t007", title: "題 t007", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t907", status: "working",
+       summary: "", report: null, question: null},
+      {id: "t001", title: "題 t001", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t901", status: "working",
+       summary: "", report: null, question: null},
+      {id: "t004", title: "題 t004", startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "報告済み", terminal: "t904", status: "idle",
+       summary: "終えた", report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null}, question: null},
+      {id: "t003", title: "題 t003", startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "停止", terminal: null, status: null,
+       summary: "最後の報告 done: 直した", report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md"}, question: null}]}')" \
+    "$(jq -Sc . <<<"$out")" "pj ls --json"
+  logged '["hc","ls","--json"]'
+  not_logged '"get","t905"'
+  not_logged '"get","t906"'
+  not_logged '"get","t903"'
+}
+
+test_pj_ls_prints_table() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 working
+  pj_thread t003 t903
+  jq -n '{status: "done", summary: "直した", at: "2026-12-01T01:00:00Z"}' > "$PROJECT/threads/t003/status.json"
+  local out
+  out="$(pj_ls "$PROJECT")" || ng "pj ls が失敗"
+  # 要約の無い行も、列の数をそろえて末尾にタブを置く
+  eq "$(printf '%s\t%s\t%s\t%s\t%s\n' タブ 見出し id 題名 要約 作業中 作業中 t001 "題 t001" "" 対応完了 停止 t003 "題 t003" "最後の報告 done: 直した")" \
+    "$out" "pj ls の表"
+}
+
+# thread が terminal を持たなければ host に問わない。0 件のタブも出す
+test_pj_ls_without_threads_does_not_ask_host() {
+  make_project
+  local out
+  out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq '[{"要対応":0,"作業中":0,"待ち":0,"対応完了":0},[]]' "$(jq -c '[.tabs, .threads]' <<<"$out")" "thread の無い一覧"
+  not_logged '"hc"'
+}
+
+# host から terminal の様子を読めなければ、全部を止まった thread として出さずに失敗する
+test_pj_ls_fails_when_host_fails() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 working
+  touch "$STUB_STATE/ls-fails"
+  fails pj_ls "$PROJECT" --json
+  [[ "$ERR" == *"thread の terminal の様子を host から読めませんでした"*"connection refused"* ]] || ng "理由が出ていない: $ERR"
+  rm "$STUB_STATE/ls-fails"
+  touch "$STUB_STATE/get-error"
+  fails pj_ls "$PROJECT" --json
+  [[ "$ERR" == *"thread の terminal の様子を host から読めませんでした"* ]] || ng "hc get の失敗で理由が出ていない: $ERR"
+}
+
+test_pj_attach_opens_live_thread_terminal() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 idle
+  "$BIN/pj" attach "$PROJECT" t001 || ng "pj attach が失敗"
+  logged '["hc","attach","t901"]'
+}
+
+test_pj_attach_fails_without_thread_or_live_terminal() {
+  make_project
+  fails "$BIN/pj" attach "$PROJECT" t001
+  [[ "$ERR" == *"thread t001 がありません"* ]] || ng "thread が無い理由: $ERR"
+  mkdir -p "$PROJECT/threads/t002"
+  echo '{"id":"t002","title":"起動しきれなかった"}' > "$PROJECT/threads/t002/thread.json"
+  fails "$BIN/pj" attach "$PROJECT" t002
+  [[ "$ERR" == *"thread t002 の thread.json に terminal がありません"* ]] || ng "terminal が無い理由: $ERR"
+  pj_thread t003 t903
+  fails "$BIN/pj" attach "$PROJECT" t003
+  [[ "$ERR" == *"thread t003 の terminal（t903）は動いていません"* ]] || ng "terminal が無くなった理由: $ERR"
+  pj_thread t004 t904
+  echo '{"address":"t904","state":"finished"}' > "$STUB_STATE/get-t904.json"
+  fails "$BIN/pj" attach "$PROJECT" t004
+  [[ "$ERR" == *"thread t004 の terminal（t904）は動いていません"* ]] || ng "terminal が終わった理由: $ERR"
+  touch "$STUB_STATE/get-error"
+  fails "$BIN/pj" attach "$PROJECT" t004
+  [[ "$ERR" == *"thread t004 の terminal（t904）の様子を host から読めませんでした"* ]] || ng "host が読めない理由: $ERR"
+  not_logged '"attach"'
+}
+
+# pj ls・pj attach は terminal の様子と開き方を host（bin/_host.sh）から取り、hc を直接呼ばない
+test_pj_does_not_call_hc_directly() {
+  local found
+  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send)' "$BIN/pj" "$BIN/pj-ls.mjs" || true)"
+  eq "" "$found" "pj の hc の直接の呼び出し"
+}
+
+# --- herdr/（Herdr アプリの画面の側）
+
+test_herdr_open_list_closes_old_pane_and_prints_new_pane() {
+  touch "$STUB_STATE/close-ok"
+  local out
+  out="$("$HERDR_DIR/open-list" "$PROJECT" t100 pOLD)" || ng "open-list が失敗"
+  eq "pLIST" "$out" "開いた pane の番号"
+  logged '["herdr-app","do","pane.close","--pane","pOLD"]'
+  logged '["herdr-app","do","pane.split","--direction","right","--pane","pOWN","--mod","project-threads","--props","{\"project\":\"'"$PROJECT"'\"}"]'
+  logged '["herdr-app","do","pane.focus","--pane","pOWN"]'
+}
+
+test_herdr_open_list_fails_without_own_pane() {
+  echo '{"spaces":[]}' > "$STUB_STATE/ls.json"
+  fails "$HERDR_DIR/open-list" "$PROJECT" t100
+  [[ "$ERR" == *"この terminal の pane が herdr-app ls に見つからないので、thread の一覧は開きません"* ]] || ng "理由: $ERR"
+  not_logged '"pane.split"'
+  not_logged '"pane.close"'
+}
+
+test_herdr_open_overview_opens_or_selects_tab() {
+  local out
+  out="$("$HERDR_DIR/open-overview" "$PROJECT" demo)" || ng "open-overview が失敗"
+  eq "タブ「進み具合 · demo」に開きました" "$out" "出力"
+  logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"project-threads\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
+  echo '{"spaces":[{"tabs":[{"id":"tbM","name":"進み具合 · demo","terminals":[]}]}]}' > "$STUB_STATE/ls.json"
+  out="$("$HERDR_DIR/open-overview" "$PROJECT" demo)" || ng "open-overview が失敗"
+  eq "開いていたタブ「進み具合 · demo」を選びました" "$out" "開いていたときの出力"
+  logged '["herdr-app","do","tab.select","--id","tbM"]'
 }
 
 # --- 実行

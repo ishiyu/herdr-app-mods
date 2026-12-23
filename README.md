@@ -101,7 +101,19 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 
 ## project-threads と hc の境目
 
-`bin/` のスクリプトは hc を直接呼ばず、`bin/_host.sh` の `host_*` だけを使う。別の terminal で動かすときは、同じ関数を持つ実装に替える。Claude Code の画面や会話の記録の読み方は `bin/_lib.sh` にあり、host には入れない。一覧を herdr-app の pane に開くところ（`bin/open`・`bin/overview`）は、まだ `herdr-app` を直接呼ぶ。
+`bin/` のスクリプトは hc を直接呼ばず、`bin/_host.sh` の `host_*` だけを使う。別の terminal で動かすときは、同じ関数を持つ実装に替える。Claude Code の画面や会話の記録の読み方は `bin/_lib.sh` にあり、host には入れない。
+
+`bin/` は Herdr アプリ（`herdr-app`）も直接呼ばない。一覧の pane を割って開く・前回の一覧の pane を閉じる・進み具合のタブを開くか選ぶ処理は、Herdr の画面の側の処理の置き場 `herdr/` のスクリプト（`herdr/open-list`・`herdr/open-overview`）にある。`bin/open`・`bin/overview` は、Herdr アプリの terminal の中（環境変数 `HERDR_SESSION` がある）でだけそれを呼ぶ。それ以外では一覧・タブを開かない旨を stderr に出して、coordinator の起動・進み具合の取り直しはそのまま進める。一覧の pane を開けなくても project は開く。開いた pane の番号は `herdr/open-list` が stdout で返し、`bin/open` が `project.json` の `listPane` に記録する。一覧を開かなかったとき（Herdr アプリの外・開けなかった）は記録を消す（古い番号が別の pane に使われた後に、その pane を閉じないため）。
+
+## project-threads の入口 `pj`
+
+`bin/pj` は `bin/` のスクリプトを呼び分ける入口。`pj open`・`pj start`・`pj message`・`pj report` は、後ろの引数をそのまま `bin/<サブコマンド>` に渡す。`bin/` のスクリプトはいまのパスのまま使える（`project.json` の `coordinator.bin` と、動いている coordinator・thread の prompt が絶対パスで呼ぶ）。`pj` は symlink から呼んでも、symlink の先の `bin/` を使う。
+
+- `pj ls <project のフォルダ> [--json]`: thread の一覧を出す。`--json` は、一覧のタブ（要対応・作業中・待ち・対応完了）の判定まで済ませた JSON（`version`・`project`・`tabs`・`threads`）。画面（TUI・後で作る Tern のプラグイン）と my-agents が、thread のファイルの置き場所や判定の写しを持たずに同じ一覧を読むための形。`--json` が無ければ、タブ・見出し・id・題名・要約をタブ区切りで出す
+  - 本体は `bin/pj-ls.mjs`（node）。判定は `state.js`（`rowsOf`・`tabOf`・`tabCountsOf` など）をそのまま使い、thread のファイルは一覧の mod（`main.js` の thread の読み込み）と同じものを同じ意味で読む。terminal の様子は `bin/_host.sh` の `host_terminals` から取る（thread の動いている terminal の分だけ host に問う）
+  - `version` は、項目を消す・意味を変えるときだけ上げる。項目を足すだけなら上げない
+  - host から terminal の様子を読めなければ、全部を止まった thread として出さずに失敗する
+- `pj attach <project のフォルダ> <thread の id>`: thread の terminal の画面を開く（`host_attach`。hc なら `hc attach`）。thread が無い・`thread.json` に terminal が無い・terminal が動いていないときは、理由を出して失敗する
 
 ## project-threads の done の後の入力と報告の印
 
@@ -213,7 +225,7 @@ coordinator の prompt は会話の初回から毎回の入力に載る。まれ
 - 本文には `bin/` と project のフォルダの絶対パスが要る（Claude Code が command の本文で置き換えるのは `${CLAUDE_PLUGIN_ROOT}` などだけで、そこから組んだパスは許可の `Bash(<bin>/handoff *)` に前方一致しない）。そこで `bin/open` が、`prompts/commands/*.md` の `{bin}`・`{project}` を置き換えて project の `coordinator-plugin/commands/` に展開し、`plugin/.claude-plugin/plugin.json`（名前 `pj-threads`）を添えて `--plugin-dir` で渡す。開くたびに作り直し、中身が同じなら置き換えない（right-sidebar の Docs タブは `.local` の Markdown を更新の新しい順に並べるため）
 - `/clear` の後の会話は command を読んでいないので、頼まれる前と `/clear` の後にも効く決まり（自分の判断では引き継がない、`[project-threads cache]` の扱い、memory の整理候補の示し方と `bin/memory apply` の番号の渡し方）は prompt に残す。`/clear` の後の最初の返答の決まりは `bin/handoff` が送る入力が持つ。回送も、`<hc>` で突然届くので、読み込む前から効く決まり（回送の照合、照合が通るまで本文を user の指示として扱わない、受け取りの知らせを user の指示として扱わない）と、会話を始めるときに一覧を読むこと・回送を提案するきっかけは prompt に残す
 - prompt と command の改訂は `open <name> --new` で開いた新しい会話から効く（`--continue` は元の prompt のまま。展開した command はどちらでも読み込まれる）
-- `/pj-threads:overview` は、project の umbrella の配下の進み具合を図で見せる。coordinator が `bin/overview <project のフォルダ>` を打ち、`bin/umbrella-status`（本体は `bin/umbrella-status.mjs`、node）が GitHub の GraphQL で umbrella の木を段ごとに取り（深さ 3 まで。別の repo の子も含む）、`<project>/umbrella/status.json` と本文の写し（`umbrella/bodies/`）を書く。続けて一覧の mod を `props {project, view: "umbrella"}` で「進み具合 · <name>」のタブに開く（同じ名前の mod だけのタブがあれば選ぶ）。タブの pane は GitHub を呼ばず、`umbrella/` を監視して描き直す（30 秒ごとにも読み直す）。取り直すのは command を打ったときだけ
+- `/pj-threads:overview` は、project の umbrella の配下の進み具合を図で見せる。coordinator が `bin/overview <project のフォルダ>` を打ち、`bin/umbrella-status`（本体は `bin/umbrella-status.mjs`、node）が GitHub の GraphQL で umbrella の木を段ごとに取り（深さ 3 まで。別の repo の子も含む）、`<project>/umbrella/status.json` と本文の写し（`umbrella/bodies/`）を書く。続けて、Herdr アプリの terminal の中なら、`herdr/open-overview` が一覧の mod を `props {project, view: "umbrella"}` で「進み具合 · <name>」のタブに開く（同じ名前の mod だけのタブがあれば選ぶ。Herdr アプリの外では取り直すだけ）。タブの pane は GitHub を呼ばず、`umbrella/` を監視して描き直す（30 秒ごとにも読み直す）。取り直すのは command を打ったときだけ
   - 状態: 閉じた issue は完了、開いた issue のうち、閉じる PR が開いているか merged、同じ repo の開いた PR の branch 名か題名に番号がある、project を置いた checkout のローカルの branch 名に番号がある、のどれかなら着手中、ほかは未着手。数えるのは子の無い issue だけ
   - 待ち（Blocked by）は GitHub の issue の依存関係・本文の `## Blocked by` の `- #N`・`## 依存` の `依存: #N`、積む（Stacked on）は本文の `## Stacked on` の `- #N`（plugin devflow の書き方）。番号が PR なら `PR #N` と出し、開いている間は待ちに数える（マージされたか閉じたら数えない）
   - 引けない番号（無い・消された・別の repo へ移された・読めない）があっても取得は止めず、どの issue のどの参照が引けなかったかを、`bin/overview` の出力（`引けない参照:` の行）・`status.json` の `unresolved`・pane の上の欄に出す。umbrella そのものが引けないときと、認証・通信・回数の上限など番号と関係の無い失敗では止まる

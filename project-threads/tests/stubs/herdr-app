@@ -2,6 +2,7 @@
 # テスト用の herdr-app。呼ばれた引数を $STUB_LOG に記録する。
 #   ls.json   herdr-app ls の応答
 #   close-ok  あれば pane.close が成功する（無ければ「もう無い pane」として失敗する）
+#   split-fails  あれば pane.split が失敗する
 # run.sh が source して関数として export する（理由は stubs/hc の先頭）
 # shellcheck disable=SC1010  # do は herdr-app のサブコマンドで、シェルの do ではない
 herdr-app() (
@@ -10,7 +11,13 @@ herdr-app() (
 
   case "$1 ${2:-}" in
     "ls ") stub_cat "$STUB_STATE/ls.json" ;;
-    "do pane.split") echo '{"pane":"pLIST"}' ;;
+    "do pane.split")
+      if [[ -f "$STUB_STATE/split-fails" ]]; then
+        echo '{"error":"split failed"}'
+        exit 1
+      fi
+      echo '{"pane":"pLIST"}'
+      ;;
     "do pane.focus" | "do tab.select" | "do tab.new") echo '{"ok":true}' ;;
     "do pane.close")
       if [[ ! -f "$STUB_STATE/close-ok" ]]; then

@@ -102,6 +102,31 @@ host_list() {
   jq -er '[.terminals[] | select(.state != "finished") | [.address, .cwd // ""] | @tsv] | join("\n")' <<<"$listed"
 }
 
+# 渡した terminal のうち動いているものの様子を、1 件を {address, state, status, cwd} とする JSON の配列で出す。
+# status は agent の状態（host_status と同じ文字列。分からなければ null）。1 つも動いていなければ []。
+# 一覧の判定（state.js の rowsOf）が読む terminal の形に合わせてある。agent の状態は host の一覧に無いので、
+# 動いている terminal のうち渡したものだけを 1 つずつ読む（読む回数は、渡した中で動いている terminal の数）。
+# 一覧に出てから読むまでに無くなった terminal は出さない
+host_terminals() { # <terminal>...
+  local listed addresses address got out=""
+  listed="$(hc ls --json)" || return 1
+  addresses="$(jq -r '.terminals[].address | select(IN($ARGS.positional[]))' --args -- "$@" <<<"$listed")" || return 1
+  while IFS= read -r address; do
+    [[ -n "$address" ]] || continue
+    if got="$(host_get "$address")"; then
+      out+="$got"$'\n'
+    elif [[ $? -ne 3 ]]; then
+      return 1
+    fi
+  done <<<"$addresses"
+  jq -cs 'map({address, state, status: (.status.state // null), cwd: (.cwd // null)})' <<<"$out"
+}
+
+# terminal の画面をこの terminal に出して操作できるようにする。user が離れるまで戻らない
+host_attach() { # <terminal>
+  hc attach "$1"
+}
+
 # 中のプログラムを終わらせる
 host_kill() { # <terminal>
   hc kill "$1"

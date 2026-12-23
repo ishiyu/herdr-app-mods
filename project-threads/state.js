@@ -14,6 +14,21 @@ export function currentReportOf(text) {
   return m ? { status: m[1], at: m[2] } : null;
 }
 
+// 一覧（main.js）・pj ls（bin/pj-ls.mjs）・sidebar（my-agents/coordinator.js）が同じ thread を同じ値で読むよう、読む規則をここに置く。
+// ファイルを読む手段（herdr の readTextFile・node の fs）だけを各自に残す。
+
+// threads/ の直下の名前のうち、読む thread の id（t<数字>）を古い順に。片付けた .deleted/ はここで外れる
+export function threadIdsOf(names) {
+  return names.filter((name) => /^t\d+$/.test(name)).sort();
+}
+
+// threads/<id>/ の thread.json・status.json・question.md・report-current の中身（無いファイルは null）から、一覧が使う thread の値を組む。
+// bin/start は terminal を起動してから thread.json を書くので、thread.json がまだ無ければ null（一覧に出さない）
+export function threadOf({ thread, status, question, current }) {
+  if (thread === null) return null;
+  return { ...JSON.parse(thread), report: status === null ? null : JSON.parse(status), question, current: currentReportOf(current) };
+}
+
 // terminal: thread の claude が動いている terminal（terminals() の 1 件）。動いていなければ null。
 // current: 報告の印（currentReportOf）。
 // 作業中（working）は、報告の印が無いときだけ作業中に入れる。印は thread への入力のたびに hook が消し

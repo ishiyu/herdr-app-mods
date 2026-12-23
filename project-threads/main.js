@@ -1,13 +1,13 @@
-// project の thread の一覧。bin/open が coordinator の右の pane に props { project: <project のフォルダ> } で開く。
+// project の thread の一覧。bin/open（herdr/open-list）が coordinator の右の pane に props { project: <project のフォルダ> } で開く。
 // thread の記録（threads/<id>/thread.json・status.json・question.md）と hc の terminal の状態を合わせて、選んだタブの thread を見出しごとに並べる。
 // 行を押すと、thread の質問か最後の報告をこの pane の中で開く（あなた待ち・行き詰まり・terminal の無い行）か、thread の画面を重ねて開く（ほかの行）。
-// props に view: "umbrella" があれば、一覧ではなく umbrella の配下の進み具合（umbrella-view.js）を描く。bin/overview が新しいタブに開く。
+// props に view: "umbrella" があれば、一覧ではなく umbrella の配下の進み具合（umbrella-view.js）を描く。bin/overview（herdr/open-overview）が新しいタブに開く。
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { terminals, props, run, theme, readTextFile, openOverlay, home, watchFolder, exec } from "herdr";
 import * as fs from "fs/promises";
-import { GROUPS, TABS, currentReportOf, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
+import { GROUPS, TABS, threadIdsOf, threadOf, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
 import { choicesOf, withChoice, answerLine, answerStateFor, submitNewlineAt, isSendingFor, answerDraftFor } from "./answer.js";
 import { sectionsOf, inlineCodeRanges, recommendedOf, choiceHeadingRanges } from "./question-view.js";
 import { UmbrellaOverview } from "./umbrella-view.js";
@@ -250,17 +250,16 @@ export default class ProjectThreads extends View {
 
   async read() {
     const dir = `${this.project}/threads`;
-    const ids = (await fs.readdir(dir)).filter((name) => /^t\d+$/.test(name)).sort();
     const threads = [];
-    for (const id of ids) {
-      // bin/start は terminal を起動してから thread.json を書くので、書かれるまでは出さない
-      const meta = await readTextFile(`${dir}/${id}/thread.json`);
-      if (meta === null) continue;
-      const report = await readTextFile(`${dir}/${id}/status.json`);
-      // 未回答の質問。無ければ null
-      const question = await readTextFile(`${dir}/${id}/question.md`);
-      const current = currentReportOf(await readTextFile(`${dir}/${id}/report-current`));
-      threads.push({ ...JSON.parse(meta), report: report === null ? null : JSON.parse(report), question, current });
+    // 読む規則（どの id を読むか・thread.json の無い thread を出さないか）は state.js の threadIdsOf・threadOf。pj ls も同じものを使う
+    for (const id of threadIdsOf(await fs.readdir(dir))) {
+      const thread = threadOf({
+        thread: await readTextFile(`${dir}/${id}/thread.json`),
+        status: await readTextFile(`${dir}/${id}/status.json`),
+        question: await readTextFile(`${dir}/${id}/question.md`),
+        current: await readTextFile(`${dir}/${id}/report-current`),
+      });
+      if (thread !== null) threads.push(thread);
     }
     return threads;
   }
