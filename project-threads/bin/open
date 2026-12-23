@@ -134,14 +134,13 @@ fi
 
 # 一覧の pane を開く処理は Herdr の画面の側（herdr/）に置く。開いた pane は listPane に記録し、次に開くときに閉じさせる
 # （残っていると 2 枚になる）。開けなくても project は開く（一覧が出ないだけ。理由は herdr/open-list が出す）。
-# Herdr アプリの外では前回の pane を閉じないので、listPane の記録も残す。LIST_PANE_UPDATE は project.json に当てる jq の式
+# 一覧を開かなかったとき（Herdr アプリの外・開けなかった）は listPane の記録を消す。古い番号を残すと、Herdr アプリの再起動などで
+# その番号が別の pane に使われた後に、次に開くときに関係の無い pane を閉じうる（前回の一覧の pane が残って 2 枚になることはある）
 LIST_PANE=""
-LIST_PANE_UPDATE="."
+LIST_PANE_UPDATE="del(.listPane)"
 if [[ -n "${HERDR_SESSION:-}" ]]; then
   if LIST_PANE="$("$MOD_DIR/herdr/open-list" "$PROJECT_DIR" "$OWN_TERMINAL" "$(jq -r '.listPane // empty' "$PROJECT_DIR/project.json")")"; then
     LIST_PANE_UPDATE=".listPane = \$pane"
-  else
-    LIST_PANE_UPDATE="del(.listPane)"
   fi
 else
   echo "Herdr アプリの terminal の外なので、thread の一覧は開きません" >&2

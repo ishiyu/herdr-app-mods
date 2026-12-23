@@ -103,7 +103,7 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 
 `bin/` のスクリプトは hc を直接呼ばず、`bin/_host.sh` の `host_*` だけを使う。別の terminal で動かすときは、同じ関数を持つ実装に替える。Claude Code の画面や会話の記録の読み方は `bin/_lib.sh` にあり、host には入れない。
 
-`bin/` は Herdr アプリ（`herdr-app`）も直接呼ばない。一覧の pane を割って開く・前回の一覧の pane を閉じる・進み具合のタブを開くか選ぶ処理は、Herdr の画面の側の処理の置き場 `herdr/` のスクリプト（`herdr/open-list`・`herdr/open-overview`）にある。`bin/open`・`bin/overview` は、Herdr アプリの terminal の中（環境変数 `HERDR_SESSION` がある）でだけそれを呼ぶ。それ以外では一覧・タブを開かない旨を stderr に出して、coordinator の起動・進み具合の取り直しはそのまま進める。一覧の pane を開けなくても project は開く。開いた pane の番号は `herdr/open-list` が stdout で返し、`bin/open` が `project.json` の `listPane` に記録する（Herdr アプリの外で開いたときは、前回の pane を閉じていないので記録を残す）。
+`bin/` は Herdr アプリ（`herdr-app`）も直接呼ばない。一覧の pane を割って開く・前回の一覧の pane を閉じる・進み具合のタブを開くか選ぶ処理は、Herdr の画面の側の処理の置き場 `herdr/` のスクリプト（`herdr/open-list`・`herdr/open-overview`）にある。`bin/open`・`bin/overview` は、Herdr アプリの terminal の中（環境変数 `HERDR_SESSION` がある）でだけそれを呼ぶ。それ以外では一覧・タブを開かない旨を stderr に出して、coordinator の起動・進み具合の取り直しはそのまま進める。一覧の pane を開けなくても project は開く。開いた pane の番号は `herdr/open-list` が stdout で返し、`bin/open` が `project.json` の `listPane` に記録する。一覧を開かなかったとき（Herdr アプリの外・開けなかった）は記録を消す（古い番号が別の pane に使われた後に、その pane を閉じないため）。
 
 ## project-threads の入口 `pj`
 

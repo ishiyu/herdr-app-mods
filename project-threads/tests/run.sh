@@ -337,7 +337,8 @@ test_open_outside_herdr_does_not_call_herdr_app() {
   err="$(cd "$REPO" && HC_TERMINAL_ID=t100 HOME="$T/home" "$BIN/open" demo 2>&1 >/dev/null)" || ng "open が失敗: $err"
   not_logged '"herdr-app"'
   [[ "$err" == *"Herdr アプリの terminal の外なので、thread の一覧は開きません"* ]] || ng "一覧を開かない旨が出ていない: $err"
-  eq "pLIST" "$(jq -r '.listPane' "$PROJECT/project.json")" "前回の一覧の pane の記録"
+  # 古い番号を残すと、後で Herdr アプリの中で開き直したときに、別の pane に使われた番号を閉じうる
+  eq "false" "$(jq 'has("listPane")' "$PROJECT/project.json")" "前回の一覧の pane の記録を消したか"
   eq "t100" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "coordinator の terminal"
   [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
 }
