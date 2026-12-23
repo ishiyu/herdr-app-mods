@@ -1,6 +1,5 @@
 // thread の行をどの見出しに入れ、何を出すかを決める。herdr に依存させず、node のテストから読めるようにしてある。
-// my-agents/thread-state.js はこのファイルの写し（sidebar の coordinator の行に、一覧のタブと同じ数を出すため）。
-// 変えたら写し直す（my-agents/tests/coordinator.test.mjs が同じ中身かを検査する）
+// sidebar（my-agents）の coordinator の行の数は、pj ls --json（bin/pj-ls.mjs がこのファイルで数える）から読む
 
 // 一覧に出す順。人の対応が要るものを上に置く
 export const GROUPS = ["許可待ち", "エラー", "あなた待ち", "行き詰まり", "作業中", "待機中", "未報告", "報告済み", "停止"];
@@ -14,7 +13,7 @@ export function currentReportOf(text) {
   return m ? { status: m[1], at: m[2] } : null;
 }
 
-// 一覧（main.js）・pj ls（bin/pj-ls.mjs）・sidebar（my-agents/coordinator.js）が同じ thread を同じ値で読むよう、読む規則をここに置く。
+// 一覧（main.js）・pj ls（bin/pj-ls.mjs）が同じ thread を同じ値で読むよう、読む規則をここに置く。
 // ファイルを読む手段（herdr の readTextFile・node の fs）だけを各自に残す。
 
 // threads/ の直下の名前のうち、読む thread の id（t<数字>）を古い順に。片付けた .deleted/ はここで外れる

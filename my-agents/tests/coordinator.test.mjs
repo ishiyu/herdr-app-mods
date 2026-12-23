@@ -1,131 +1,149 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { projectOf, threadCounts, countsLabel, countsTip, readThreads } from "../coordinator.js";
-// 一覧（project-threads）の判定の元。sidebar の数が一覧のタブの件数と同じになるかを、元のほうで数えて比べる
-import { rowsOf, tabCountsOf, TABS } from "../../project-threads/state.js";
+import { childCwdsOf, projectFoldersOf, coordinatorProjectOf, listingOf, countsLabel, countsTip, signatureOf, unlistedTerminalsOf } from "../coordinator.js";
 
-const P = "/r/.local/hc-projects/pj";
+// project のフォルダと、pj ls が監視させるフォルダ。my-agents は置き場所を知らないので、どちらも project-threads の実際の名前にしない
+const P = "/r/projects/pj";
+const W = `${P}/w`;
 
-test("thread-state.js は project-threads/state.js と同じ中身（写し直し忘れの検査）", async () => {
-  const copy = await readFile(new URL("../thread-state.js", import.meta.url), "utf8");
-  const source = await readFile(new URL("../../project-threads/state.js", import.meta.url), "utf8");
-  assert.equal(copy, source, "project-threads/state.js を変えたら my-agents/thread-state.js に写し直す");
-});
-
-test("projectOf: 子の thread と見張りの作業フォルダから project のフォルダを出す", () => {
+test("childCwdsOf: 動いている子の作業フォルダを、並べて重複を除いて出す", () => {
   const all = [
-    { address: "t5b", parent: null, state: "live", cwd: "/somewhere/else/.local/hc-projects/other" },
+    { address: "t5b", parent: null, state: "live", cwd: "/somewhere/else" },
+    { address: "t20p", parent: "t5b", state: "live", cwd: `${W}/a2/` },
     { address: "t186", parent: "t5b", state: "live", cwd: P },
-    { address: "t20p", parent: "t5b", state: "live", cwd: `${P}/threads/t095` },
+    { address: "t21p", parent: "t5b", state: "live", cwd: `${W}/a2` },
   ];
-  assert.equal(projectOf("t5b", all), P);
+  assert.deepEqual(childCwdsOf("t5b", all), [P, `${W}/a2`]);
 });
 
-test("projectOf: 自分の terminal の cwd は見ない（別の project を指していることがある）", () => {
-  const all = [{ address: "t9r", parent: null, state: "live", cwd: `${P}` }];
-  assert.equal(projectOf("t9r", all), null);
-});
-
-test("projectOf: 子が project の外（ふつうの agent の子）・終わった子・ほかの親の子だけなら null", () => {
+test("childCwdsOf: 自分の terminal の cwd・終わった子・ほかの親の子は入れない", () => {
   const all = [
-    { address: "t1", parent: "ta", state: "live", cwd: "/r/src" },
-    { address: "t2", parent: "ta", state: "exited", cwd: `${P}/threads/t001` },
-    { address: "t3", parent: "tb", state: "live", cwd: `${P}/threads/t002` },
-    { address: "t4", parent: "ta", state: "live", cwd: `${P}/threads/t003/sub` },
+    { address: "ta", parent: null, state: "live", cwd: P },
+    { address: "t2", parent: "ta", state: "exited", cwd: `${W}/a1` },
+    { address: "t3", parent: "tb", state: "live", cwd: `${W}/a2` },
   ];
-  assert.equal(projectOf("ta", all), null);
+  assert.deepEqual(childCwdsOf("ta", all), []);
 });
 
-test("projectOf: 子が別々の project を指せば多いほう", () => {
-  const Q = "/r/.local/hc-projects/qq";
-  const all = [
-    { address: "t1", parent: "ta", state: "live", cwd: Q },
-    { address: "t2", parent: "ta", state: "live", cwd: `${P}/threads/t001` },
-    { address: "t3", parent: "ta", state: "live", cwd: `${P}/` },
+test("childCwdsOf: ほかのマシンの agent は数えない（project.json と pj を読めない）", () => {
+  const all = [{ address: "vps/t1", parent: "vps/t7", state: "live", cwd: `${W}/a1` }];
+  assert.equal(childCwdsOf("vps/t7", all), null);
+});
+
+test("projectFoldersOf: 作業フォルダ・1 つ上・2 つ上を、重複を除いて出す", () => {
+  assert.deepEqual(projectFoldersOf([P, `${W}/a2`]), [P, "/r/projects", "/r", `${W}/a2`, W]);
+  assert.deepEqual(projectFoldersOf(["/a"]), ["/a", "/"]);
+});
+
+const json = (terminal, bin) => JSON.stringify({ name: "pj", coordinator: { terminal, ...(bin === undefined ? {} : { bin }) } });
+
+test("coordinatorProjectOf: coordinator.terminal が自分の project.json のフォルダと bin を出す", () => {
+  const configs = [
+    { folder: `${W}/a2`, text: null },
+    { folder: W, text: null },
+    { folder: "/r/projects/other", text: json("t9z", "/other/bin") },
+    { folder: "/r/projects", text: "{ 壊れた" },
+    { folder: P, text: json("t5b", "/mods/project-threads/bin") },
   ];
-  assert.equal(projectOf("ta", all), P);
+  assert.deepEqual(coordinatorProjectOf("t5b", configs), { folder: P, bin: "/mods/project-threads/bin" });
 });
 
-test("projectOf: ほかのマシンの agent は数えない（threads/ を読めない）", () => {
-  const all = [{ address: "vps/t1", parent: "vps/t7", state: "live", cwd: `${P}/threads/t001` }];
-  assert.equal(projectOf("vps/t7", all), null);
+test("coordinatorProjectOf: 自分の project.json が無ければ null（ほかの coordinator の project・JSON でないもの・別の道具の project.json）", () => {
+  const configs = [
+    { folder: P, text: json("t9z", "/b") },
+    { folder: "/r/projects", text: "{ 壊れた" },
+    { folder: "/r", text: JSON.stringify({ name: "app" }) },
+    { folder: "/", text: null },
+  ];
+  assert.equal(coordinatorProjectOf("t5b", configs), null);
 });
 
-// 一覧の見出しを全部通る thread。terminal は thread.json の terminal で結ぶ
-const term = (address, status) => ({ address, state: "live", status });
-const thread = (id, terminal, more = {}) => ({ id, terminal, report: null, question: null, current: null, ...more });
-const marked = (status) => ({ current: { status, at: "x" } });
-const threads = [
-  thread("t001", "a1"), // 許可待ち → 要対応
-  thread("t002", "a2"), // エラー → 要対応
-  thread("t003", "a3", marked("needs-you")), // needs-you の報告 → あなた待ち → 要対応
-  thread("t004", "a4", marked("blocked")), // blocked の報告 → 行き詰まり → 要対応
-  thread("t005", "a5", { ...marked("done"), question: "# 決めてほしい" }), // done の報告でも質問があれば あなた待ち → 要対応
-  thread("t006", "gone", { question: "# 決めてほしい" }), // terminal が無くても質問があれば あなた待ち → 要対応
-  thread("t007", "a7"), // 作業中
-  thread("t008", "a8", { question: "# 決めてほしい" }), // 作業中は質問より先
-  thread("t014", "a14", marked("done")), // done の報告の後、バックグラウンドのコマンドが残って working → 報告済み → 対応完了
-  thread("t009", "a9", marked("waiting")), // waiting の報告 → 待機中 → 待ち
-  thread("t010", "a10"), // 報告なし → 未報告 → 待ち
-  thread("t011", "a11", marked("done")), // done の報告 → 報告済み → 対応完了
-  thread("t012", "gone"), // terminal が無い → 停止 → 対応完了
-  thread("t013", "a13", marked("done")), // terminal が終わっている（live でない）→ 停止 → 対応完了
-];
-const all = [
-  term("a1", "blocked"),
-  term("a2", "error"),
-  term("a3", "idle"),
-  term("a4", "done"),
-  term("a5", "done"),
-  term("a7", "working"),
-  term("a8", "working"),
-  term("a14", "working"),
-  term("a9", "idle"),
-  term("a10", "idle"),
-  term("a11", "done"),
-  { ...term("a13", "done"), state: "exited" },
-];
-
-test("threadCounts: 一覧のタブの件数と同じ数を、要対応・作業中・待ち・対応完了の順に出す", () => {
-  const list = tabCountsOf(rowsOf(threads, all));
-  assert.deepEqual(threadCounts(threads, all), TABS.map((tab) => list[tab]));
-  assert.deepEqual(TABS, ["要対応", "作業中", "待ち", "対応完了"]);
-  assert.deepEqual(threadCounts(threads, all), [6, 2, 2, 4]);
+test("coordinatorProjectOf: coordinator.bin が無ければ bin は null（pj を呼べない）", () => {
+  assert.deepEqual(coordinatorProjectOf("t5b", [{ folder: P, text: json("t5b") }]), { folder: P, bin: null });
+  assert.deepEqual(coordinatorProjectOf("t5b", [{ folder: P, text: json("t5b", "") }]), { folder: P, bin: null });
 });
 
-test("threadCounts: thread が無ければ全部 0", () => {
-  assert.deepEqual(threadCounts([], all), [0, 0, 0, 0]);
+const ok = (data) => ({ code: 0, stdout: `${JSON.stringify(data, null, 2)}\n`, stderr: "" });
+const listing = (more = {}) => ({
+  version: 1,
+  project: P,
+  watch: W,
+  tabs: { 要対応: 1, 作業中: 0, 待ち: 2, 対応完了: 3 },
+  threads: [
+    { id: "x1", tab: "要対応", terminal: "a1", status: "blocked" },
+    { id: "x2", tab: "対応完了", terminal: null, status: null },
+  ],
+  ...more,
+});
+
+test("listingOf: tabs を鍵の順に、watch と thread の terminal と一緒に出す", () => {
+  assert.deepEqual(listingOf(ok(listing())), {
+    listing: { tabs: [["要対応", 1], ["作業中", 0], ["待ち", 2], ["対応完了", 3]], watch: W, terminals: ["a1"] },
+  });
+});
+
+test("listingOf: タブの名前と並びは pj ls の tabs から取る（my-agents はタブの名前を持たない）", () => {
+  const { listing: got } = listingOf(ok(listing({ tabs: { 乙: 4, 甲: 0 } })));
+  assert.deepEqual(got.tabs, [["乙", 4], ["甲", 0]]);
+  assert.equal(countsLabel(got.tabs), "4/0");
+  assert.equal(countsTip(got.tabs), "乙 4 / 甲 0");
+});
+
+test("listingOf: 件数は tabs をそのまま使い、threads の様子から数え直さない", () => {
+  // threads には作業中の thread が 2 つあるが、tabs の作業中は 0
+  const threads = [{ id: "x1", terminal: "a1", status: "working" }, { id: "x2", terminal: "a2", status: "working" }];
+  const { listing: got } = listingOf(ok(listing({ threads })));
+  assert.equal(countsLabel(got.tabs), "1/0/2/3");
+});
+
+test("listingOf: 失敗・読めない出力は、0 件に見せず理由を返す", () => {
+  assert.deepEqual(listingOf({ code: 1, stdout: "", stderr: "thread の terminal の様子を host から読めませんでした: refused\n" }), {
+    error: "pj ls が終了コード 1 で終わりました: thread の terminal の様子を host から読めませんでした: refused",
+  });
+  assert.match(listingOf({ code: 0, stdout: "タブ\t見出し\n", stderr: "" }).error, /^pj ls の出力を JSON として読めません: /);
+  assert.equal(listingOf(ok(listing({ version: 2 }))).error, "pj ls の出力の version が 2 です（読めるのは 1）");
+  assert.equal(listingOf(ok({ ...listing(), version: undefined })).error, "pj ls の出力の version が undefined です（読めるのは 1）");
+  assert.equal(listingOf(ok(listing({ tabs: {} }))).error, "pj ls の出力に tabs（タブごとの数）がありません");
+  assert.equal(listingOf(ok(listing({ tabs: { 要対応: "1" } }))).error, "pj ls の出力に tabs（タブごとの数）がありません");
+  assert.equal(listingOf(ok(listing({ threads: undefined }))).error, "pj ls の出力に threads がありません");
+});
+
+test("listingOf: watch を出さない古い版の pj は、version が 1 でも読めないとする", () => {
+  const { watch, ...old } = listing();
+  assert.equal(listingOf(ok(old)).error, "pj ls の出力に watch（監視するフォルダ）がありません。coordinator の bin/ が古い版です");
+  assert.equal(listingOf(ok(listing({ watch: "w" }))).error, "pj ls の出力に watch（監視するフォルダ）がありません。coordinator の bin/ が古い版です");
 });
 
 test("countsLabel・countsTip: 0 の項目も 0 で出す", () => {
-  assert.equal(countsLabel([0, 0, 0, 6]), "0/0/0/6");
-  assert.equal(countsTip([0, 0, 0, 6]), "要対応 0 / 作業中 0 / 待ち 0 / 対応完了 6");
+  const tabs = [["要対応", 0], ["作業中", 0], ["待ち", 0], ["対応完了", 6]];
+  assert.equal(countsLabel(tabs), "0/0/0/6");
+  assert.equal(countsTip(tabs), "要対応 0 / 作業中 0 / 待ち 0 / 対応完了 6");
 });
 
-test("readThreads: 一覧と同じく threads/ 直下の t<数字> を読み、thread.json の無いものと片付けた .deleted/ は入れない", async () => {
-  const files = {
-    [`${P}/threads/t002/thread.json`]: JSON.stringify({ id: "t002", terminal: "a2" }),
-    [`${P}/threads/t002/status.json`]: JSON.stringify({ status: "done", at: "x", summary: "s" }),
-    [`${P}/threads/t002/question.md`]: "# 質問",
-    [`${P}/threads/t002/report-current`]: "done x\n",
-    [`${P}/threads/t001/thread.json`]: JSON.stringify({ id: "t001", terminal: "a1" }),
-    [`${P}/threads/.deleted/t000/thread.json`]: JSON.stringify({ id: "t000", terminal: "a0" }),
-  };
-  const io = {
-    readdir: async (dir) => {
-      assert.equal(dir, `${P}/threads`);
-      return ["t002", ".deleted", "t001", "t003", "notes.md"];
-    },
-    readTextFile: async (path) => files[path] ?? null,
-  };
-  assert.deepEqual(await readThreads(P, io), [
-    { id: "t001", terminal: "a1", report: null, question: null, current: null },
-    { id: "t002", terminal: "a2", report: { status: "done", at: "x", summary: "s" }, question: "# 質問", current: { status: "done", at: "x" } },
-  ]);
+test("signatureOf: watch の下の terminal の address・state・status・report.at で変わり、外の terminal では変わらない", () => {
+  const thread = { address: "a1", state: "live", status: "working", cwd: `${W}/x1`, labels: {} };
+  const outside = [
+    { address: "c1", state: "live", status: "idle", cwd: P },
+    { address: "c2", state: "live", status: "idle", cwd: `${W}2/x1` },
+    { address: "c3", state: "live", status: "idle", cwd: W },
+  ];
+  const base = signatureOf(W, [thread, ...outside]);
+  assert.equal(signatureOf(W, [thread, ...outside.map((x) => ({ ...x, status: "working" }))]), base);
+  assert.notEqual(signatureOf(W, [{ ...thread, status: "done" }, ...outside]), base);
+  assert.notEqual(signatureOf(W, [{ ...thread, state: "exited" }, ...outside]), base);
+  assert.notEqual(signatureOf(W, [{ ...thread, address: "a9" }, ...outside]), base);
+  assert.notEqual(signatureOf(W, [{ ...thread, labels: { "report.at": "2026-12-23T00:00:00Z" } }, ...outside]), base);
+  assert.notEqual(signatureOf(W, outside), base);
 });
 
-test("readThreads: threads/ を読めなければ例外のまま返す（数を 0 と見せない）", async () => {
-  const io = { readdir: async () => { throw new Error("ENOENT"); }, readTextFile: async () => null };
-  await assert.rejects(readThreads(P, io), /ENOENT/);
+test("unlistedTerminalsOf: watch の下で動いていて、pj ls の threads にまだ出ていない terminal", () => {
+  const { listing: got } = listingOf(ok(listing()));
+  const all = [
+    { address: "a1", state: "live", cwd: `${W}/x1` }, // 出ている
+    { address: "a3", state: "live", cwd: `${W}/x3` }, // 記録が書かれる前
+    { address: "a4", state: "exited", cwd: `${W}/x4` }, // 終わった
+    { address: "c1", state: "live", cwd: P }, // 報告の遅れの見張り（watch の外）
+  ];
+  assert.deepEqual(unlistedTerminalsOf(got, all), ["a3"]);
+  assert.deepEqual(unlistedTerminalsOf(got, all.filter((x) => x.address !== "a3")), []);
 });
