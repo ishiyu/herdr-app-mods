@@ -17,6 +17,7 @@
 // 偽物は、受けた引数を記録して決めた値を返すだけで bin/ のスクリプトを動かさないので、参照元に数えない。
 // 偽物が bin/ のスクリプトを動かすようにしたら、偽物も参照元に入れること。シェルのコメントの行は参照に数えない
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // 中核のスクリプトの側とテストの側。参照の探し方は、スクリプトを SRC からの相対のパス、テストを tests/ の下のパスとして見る
@@ -275,8 +276,11 @@ function main(baseRef, head) {
   return { base, paths, ...select({ paths, files, libraryDiffs }) };
 }
 
-// <head の ref> は、過去のブランチで何が選ばれるかを手元で見るためのもの
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// <head の ref> は、過去のブランチで何が選ばれるかを手元で見るためのもの。
+// node は import.meta.url を symlink を解いたパスにし、process.argv[1] は解かない。呼ぶパスに symlink が入っても
+// main を呼ぶよう、実体のパスどうしで比べる（呼ばれないと何も出さずに 0 で終わり、workflow が選んだ結果を読めない）。
+// argv[1] が無い（node -e・REPL から import した）ときは CLI ではないので比べない。同じ判定が bin/render-prompt.ts・bin/umbrella-status.mjs にある
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.length < 3 || process.argv.length > 4) {
     console.error("usage: node core/tests/select-tests.mjs <base の ref> [<head の ref>]");
     process.exit(2);
