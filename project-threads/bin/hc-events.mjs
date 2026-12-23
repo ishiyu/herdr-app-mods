@@ -1,6 +1,7 @@
 // _host.sh の host_events の hc の側。`hc events --json` の行を stdin で受け、host の terminal 全部を host_terminals と同じ形
 // （{address, state, status, cwd} の配列）にして、前に出したものと変わったときだけ 1 行出す。heartbeat では出さない。
-// hc events は終わらずに流し続けるものなので、stdin が閉じたら失敗として終わる
+// stdin が閉じたら何も出さずに 0 で終わる。hc が終わった理由（hc が stderr に出したもの）と終了コードは、host_events が
+// そのまま呼び出し側へ通す（ここで理由を足すと、hc の理由より後ろの 1 行になり、最後の 1 行を読む呼び出し側に hc の理由が残らない）
 //
 // usage: hc events --json | node hc-events.mjs
 import { createInterface } from "node:readline";
@@ -26,6 +27,5 @@ lines.on("line", (line) => {
   process.stdout.write(`${out}\n`);
 });
 lines.on("close", () => {
-  process.stderr.write("hc events が終わりました\n");
-  process.exit(1);
+  process.exit(0);
 });

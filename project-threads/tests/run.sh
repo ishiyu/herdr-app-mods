@@ -8775,7 +8775,31 @@ test_pj_ls_watch_skips_listing_while_files_are_unreadable() {
   wait_last '.threads[1].summary == "最後の報告 done: 直した"'
   eq 2 "$(watch_lines)" "直った後の行数"
   eq 2 "$(wc -l < "$T/watch.err" | tr -d ' ')" "理由の行数"
+  # 壊す前と同じ中身に戻して一覧が前と同じでも、直ったことを伝えるために出し直す（呼び出し側は一覧の行で理由を消す）
+  cp "$PROJECT/threads/t001/status.json" "$T/status.json"
+  printf '{"status":' > "$PROJECT/threads/t001/status.json"
+  wait_lines "$T/watch.err" 3
+  cp "$T/status.json" "$PROJECT/threads/t001/status.json"
+  wait_lines "$T/watch.out" 3
+  eq "$(awk 'NR == 2' "$T/watch.out")" "$(awk 'NR == 3' "$T/watch.out")" "同じ中身に戻した後の行"
   kill -0 "$LS_WATCH_PID" || ng "監視が終わった"
+  stop_ls_watch
+}
+
+# bin/start は terminal を起動してから thread.json を書く。thread.json を書いた知らせを取りこぼしても、cwd が threads/<id> の
+# 動いている terminal があれば、thread.json を読めるまで読み直して、取りこぼしに備えた 30 秒の見比べより前に一覧に出す。
+# 知らせが届かない形は、threads/<id> を project の外のフォルダへの symlink にして作る（fs.watch は symlink の先の変化を知らせない）
+test_pj_ls_watch_rereads_thread_of_live_terminal_without_notice() {
+  make_project
+  mkdir -p "$T/outside/t005"
+  ln -s "$T/outside/t005" "$PROJECT/threads/t005"
+  jq -n --arg cwd "$PROJECT/threads/t005" '{address: "t905", state: "live", cwd: $cwd, status: {app: "claude-code", state: "working"}}' \
+    > "$STUB_STATE/get-t905.json"
+  start_ls_watch
+  wait_lines "$T/watch.out" 1
+  eq '[]' "$(head -n 1 "$T/watch.out" | jq -c '[.threads[].id]')" "thread.json を書く前の一覧"
+  jq -n '{id: "t005", title: "題 t005", terminal: "t905", startedAt: "2026-12-01T00:00:00Z"}' > "$T/outside/t005/thread.json"
+  wait_last '[.threads[].id] == ["t005"]'
   stop_ls_watch
 }
 
@@ -8793,8 +8817,8 @@ test_pj_ls_watch_fails_when_host_events_ends() {
   wait "$LS_WATCH_PID"
   code=$?
   eq 1 "$code" "終了コード"
-  eq "terminal の様子を host から受けられなくなりました（hc events が終わりました）" "$(tail -n 1 "$T/watch.err")" "最後の理由"
-  grep -q "connection reset" "$T/watch.err" || ng "host の理由を通していない: $(cat "$T/watch.err")"
+  # 最後の 1 行（TUI が出す理由）に、host のコマンドが出した理由が入る
+  eq "terminal の様子を host から受けられなくなりました（connection reset）" "$(tail -n 1 "$T/watch.err")" "最後の理由"
 }
 
 # host_events は hc の行を host に依らない形（host_terminals と同じ 1 件の形の配列）にして、host の terminal 全部を変わったときだけ出す。
@@ -8815,8 +8839,7 @@ test_host_events_prints_terminals_when_changed() {
 [{"address":"t901","state":"live","status":"idle","cwd":"/somewhere"},{"address":"t902","state":"finished","status":null,"cwd":"/x"}]
 [{"address":"t901","state":"live","status":"idle","cwd":"/somewhere"},{"address":"t902","state":"finished","status":null,"cwd":"/x"},{"address":"t903","state":"live","status":null,"cwd":"/y"}]' \
     "$out" "出した行"
-  eq "connection reset
-hc events が終わりました" "$(cat "$T/err")" "理由"
+  eq "connection reset" "$(cat "$T/err")" "理由"
 }
 
 test_pj_attach_opens_live_thread_terminal() {

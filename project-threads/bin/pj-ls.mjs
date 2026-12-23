@@ -164,7 +164,8 @@ async function listOnce(project, json) {
   process.stdout.write(json ? `${JSON.stringify(listing, null, 2)}\n` : tableOf(listing));
 }
 
-// 一覧が変わるたびに 1 行出す。読めないファイルがある間は、理由を stderr に 1 行出してその回の一覧を出さない（直ったら次の変化で出す）。
+// 一覧が変わるたびに 1 行出す。読めないファイルがある間は、理由を stderr に 1 行出してその回の一覧を出さない（直ったら次の変化で、
+// 一覧が理由を出す前と同じでも出す）。
 // host_events が終わったら、理由を stderr に 1 行出して 1 で終わる（つなぎ直すのは呼び出し側）
 async function listForever(project) {
   let terminals = null;
@@ -202,9 +203,11 @@ async function listForever(project) {
       report(error);
       return;
     }
+    // 理由を出した後は、一覧が前と同じでも出し直す。呼び出し側（TUI）は次の一覧の行を受けて、出していた理由を消す
+    const recovered = lastError !== null;
     lastError = null;
     const line = JSON.stringify(listingOf(project, files.threads(), terminals, projectFile.umbrella));
-    if (line === last) return;
+    if (line === last && !recovered) return;
     last = line;
     process.stdout.write(`${line}\n`);
   };

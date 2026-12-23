@@ -70,10 +70,10 @@ test("一覧は pj ls --json --watch の行を描き、stderr の最後の 1 行
 test("pj ls --watch が終わったら理由を出してつなぎ直す", async () => {
   const { app, script, calls, done } = await setup();
   try {
-    await script("ls.1.sh", "echo 'terminal の様子を host から受けられなくなりました（hc events が終わりました）' >&2\nexit 1");
+    await script("ls.1.sh", "echo 'terminal の様子を host から受けられなくなりました（connection refused）' >&2\nexit 1");
     await script("ls.2.sh", `echo ${json(listing([thread("t001")]))}`);
     app.start();
-    await until(() => /^pj ls が終わりました（terminal の様子を host から受けられなくなりました（hc events が終わりました））/.test(app.screen.errors.list ?? ""), "終わった理由");
+    await until(() => /^pj ls が終わりました（terminal の様子を host から受けられなくなりました（connection refused））/.test(app.screen.errors.list ?? ""), "終わった理由");
     await until(() => app.screen.threads().length === 1, "つなぎ直した後の一覧");
     assert.equal(app.screen.errors.list, "");
     assert.deepEqual(await calls(), [`ls ${P} --json --watch`, `ls ${P} --json --watch`]);
