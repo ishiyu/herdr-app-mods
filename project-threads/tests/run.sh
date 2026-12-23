@@ -8342,6 +8342,8 @@ test_project_json_kept_when_write_fails() {
   kept_original "$PROJECT/project.json" "$T/keep" "describe --clear"
   fails "$BIN/connectors" "$PROJECT" off
   kept_original "$PROJECT/project.json" "$T/keep" "connectors off"
+  fails "$BIN/connectors" "$PROJECT" on
+  kept_original "$PROJECT/project.json" "$T/keep" "connectors on"
   fails "$BIN/umbrella" "$PROJECT" ishiyu/demo#5
   kept_original "$PROJECT/project.json" "$T/keep" "umbrella"
   fails "$BIN/umbrella" "$PROJECT" --clear
