@@ -8664,14 +8664,14 @@ test_pj_answer_passes_to_bin_answer() {
 }
 
 # pj ls --json --watch を裏で動かす。出力は $T/watch.out・$T/watch.err。テストが途中で失敗しても止める
-start_watch() {
+start_ls_watch() {
   STUB_LOG_FD9='' "$BIN/pj" ls "$PROJECT" --json --watch > "$T/watch.out" 2> "$T/watch.err" &
-  WATCH_PID=$!
-  trap 'kill "$WATCH_PID" 2>/dev/null; rm -rf "$T"' EXIT
+  LS_WATCH_PID=$!
+  trap 'kill "$LS_WATCH_PID" 2>/dev/null; rm -rf "$T"' EXIT
 }
-stop_watch() {
-  kill "$WATCH_PID" 2>/dev/null
-  wait "$WATCH_PID" 2>/dev/null
+stop_ls_watch() {
+  kill "$LS_WATCH_PID" 2>/dev/null
+  wait "$LS_WATCH_PID" 2>/dev/null
 }
 # <ファイル> が <行数> 行になるまで待つ（上限 10 秒）。sleep は偽物なので本物を呼ぶ
 wait_lines() { # <ファイル> <行数>
@@ -8714,7 +8714,7 @@ test_pj_ls_watch_prints_listing_when_changed() {
   local once n
   once="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
   : > "$STUB_LOG"
-  start_watch
+  start_ls_watch
   wait_lines "$T/watch.out" 1
   eq "$(jq -Sc . <<<"$once")" "$(head -n 1 "$T/watch.out" | jq -Sc .)" "最初の 1 行"
   logged '["hc","events","--json"]'
@@ -8747,7 +8747,7 @@ test_pj_ls_watch_prints_listing_when_changed() {
   eq "$n" "$(jq -c . "$T/watch.out" | wc -l | tr -d ' ')" "JSON の数"
   not_logged '"get"'
   not_logged '["hc","ls"'
-  stop_watch
+  stop_ls_watch
 }
 
 # 読めないファイルがある間は、理由を stderr に 1 行出してその回の一覧を出さず（読めた thread だけの一覧や前の値の一覧を出さない）、
@@ -8757,7 +8757,7 @@ test_pj_ls_watch_skips_listing_while_files_are_unreadable() {
   pj_thread t001 t901
   mkdir -p "$PROJECT/threads/t002"
   printf '{"id":' > "$PROJECT/threads/t002/thread.json"
-  start_watch
+  start_ls_watch
   wait_lines "$T/watch.err" 1
   [[ "$(cat "$T/watch.err")" == "読めないファイルがあります: threads/t002/thread.json を JSON として読めません: "* ]] ||
     ng "起動したときの理由: $(cat "$T/watch.err")"
@@ -8774,22 +8774,22 @@ test_pj_ls_watch_skips_listing_while_files_are_unreadable() {
   wait_last '.threads[1].summary == "最後の報告 done: 直した"'
   eq 2 "$(watch_lines)" "直った後の行数"
   eq 2 "$(wc -l < "$T/watch.err" | tr -d ' ')" "理由の行数"
-  kill -0 "$WATCH_PID" || ng "監視が終わった"
-  stop_watch
+  kill -0 "$LS_WATCH_PID" || ng "監視が終わった"
+  stop_ls_watch
 }
 
 # host から terminal の変化を受けられなくなったら、理由を stderr に 1 行出して 1 で終わる（つなぎ直すのは呼び出し側）
 test_pj_ls_watch_fails_when_host_events_ends() {
   make_project
   touch "$STUB_STATE/events-ends"
-  start_watch
+  start_ls_watch
   local i code
   for ((i = 0; i < 100; i++)); do
-    if ! kill -0 "$WATCH_PID" 2>/dev/null; then break; fi
+    if ! kill -0 "$LS_WATCH_PID" 2>/dev/null; then break; fi
     /bin/sleep 0.1
   done
-  kill -0 "$WATCH_PID" 2>/dev/null && ng "host から受けられなくなった後も終わらない"
-  wait "$WATCH_PID"
+  kill -0 "$LS_WATCH_PID" 2>/dev/null && ng "host から受けられなくなった後も終わらない"
+  wait "$LS_WATCH_PID"
   code=$?
   eq 1 "$code" "終了コード"
   eq "terminal の様子を host から受けられなくなりました（hc events が終わりました）" "$(tail -n 1 "$T/watch.err")" "最後の理由"
