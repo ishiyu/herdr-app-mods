@@ -1,7 +1,7 @@
-// project の thread の一覧。bin/open が coordinator の右の pane に props { project: <project のフォルダ> } で開く。
+// project の thread の一覧。bin/open（herdr/open-list）が coordinator の右の pane に props { project: <project のフォルダ> } で開く。
 // thread の記録（threads/<id>/thread.json・status.json・question.md）と hc の terminal の状態を合わせて、選んだタブの thread を見出しごとに並べる。
 // 行を押すと、thread の質問か最後の報告をこの pane の中で開く（あなた待ち・行き詰まり・terminal の無い行）か、thread の画面を重ねて開く（ほかの行）。
-// props に view: "umbrella" があれば、一覧ではなく umbrella の配下の進み具合（umbrella-view.js）を描く。bin/overview が新しいタブに開く。
+// props に view: "umbrella" があれば、一覧ではなく umbrella の配下の進み具合（umbrella-view.js）を描く。bin/overview（herdr/open-overview）が新しいタブに開く。
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";

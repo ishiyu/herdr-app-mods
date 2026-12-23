@@ -8,6 +8,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$(cd "$HERE/../bin" && pwd)"
+HERDR_DIR="$(cd "$HERE/../herdr" && pwd)"
 
 # 偽物の hc・gh・herdr-app・ghq・uuidgen・sleep は関数として export し、bin/ のスクリプトに PATH より先に使わせる。
 # テストは Microsoft Defender などの検査を受け、新しいプロセスの起動が重い。偽物は全件で数千回呼ばれるので、
@@ -39,6 +40,8 @@ setup() {
   export PATH="$HERE/stubs:$PATH"
   # このテスト自体が hc の terminal の中で動いていても、その番号を拾わせない
   unset HC_TERMINAL_ID
+  # Herdr アプリの terminal の中で動いていても、一覧・タブを開く経路に入らせない（入るテストは HERDR_SESSION を付けて呼ぶ）
+  unset HERDR_SESSION
   # 会話の記録は手元の claude のものを読ませない
   export CLAUDE_CONFIG_DIR="$T/claude-config"
   # hc run の子（thread の claude）の設定フォルダ。本物の hc run は呼び出し元の環境変数を子に渡さないので、偽の hc は
@@ -80,8 +83,9 @@ fails() { # <コマンド...>  失敗することを確かめ、stderr を $ERR 
   return 0
 }
 
+# Herdr アプリの terminal の中で開く（一覧の pane を開く）
 open_project() {
-  (cd "$REPO" && HC_TERMINAL_ID=t100 HOME="$T/home" "$BIN/open" demo "$@")
+  (cd "$REPO" && HC_TERMINAL_ID=t100 HERDR_SESSION=s1 HOME="$T/home" "$BIN/open" demo "$@")
 }
 # open が作った project を、threadConnectors の欄ができる前に作った project（thread で claude.ai の connector を読み込む）にする
 drop_thread_connectors() {
@@ -311,6 +315,38 @@ test_open_without_own_pane_skips_list() {
   not_logged '"pane.split"'
   eq "null" "$(jq -r '.listPane' "$PROJECT/project.json")" "一覧の pane は記録しない"
   [[ -f "$STUB_STATE/claude-args.json" ]] || ng "一覧が無くても coordinator は起動する"
+}
+
+# 一覧の pane を割れなくても、理由を出して coordinator を起動する
+test_open_when_list_split_fails_starts_coordinator() {
+  touch "$STUB_STATE/split-fails"
+  local err
+  err="$(open_project 2>&1 >/dev/null)" || ng "一覧を開けないだけで open が失敗した: $err"
+  [[ "$err" == *"thread の一覧の pane を開けませんでした"* ]] || ng "理由が出ていない: $err"
+  eq "null" "$(jq -r '.listPane' "$PROJECT/project.json")" "一覧の pane は記録しない"
+  [[ -f "$STUB_STATE/claude-args.json" ]] || ng "一覧が無くても coordinator は起動する"
+}
+
+# Herdr アプリの terminal の外（HERDR_SESSION が無い）では herdr-app を呼ばず、一覧を開かない旨を出して coordinator を起動する。
+# 前回 Herdr アプリで開いた一覧の pane は閉じていないので、記録も残す
+test_open_outside_herdr_does_not_call_herdr_app() {
+  open_project 2>/dev/null
+  : > "$STUB_LOG"
+  rm "$STUB_STATE/claude-args.json"
+  local err
+  err="$(cd "$REPO" && HC_TERMINAL_ID=t100 HOME="$T/home" "$BIN/open" demo 2>&1 >/dev/null)" || ng "open が失敗: $err"
+  not_logged '"herdr-app"'
+  [[ "$err" == *"Herdr アプリの terminal の外なので、thread の一覧は開きません"* ]] || ng "一覧を開かない旨が出ていない: $err"
+  eq "pLIST" "$(jq -r '.listPane' "$PROJECT/project.json")" "前回の一覧の pane の記録"
+  eq "t100" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "coordinator の terminal"
+  [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
+}
+
+# 中核のスクリプト（bin/）は Herdr アプリを直接呼ばない。画面を開く処理は herdr/ に置く（#16 の切り分け）
+test_bin_does_not_call_herdr_app() {
+  local found
+  found="$(awk '!/^[[:space:]]*#/ && /herdr-app/ {print FILENAME ":" FNR ": " $0}' "$BIN"/*)"
+  eq "" "$found" "bin/ の herdr-app の呼び出し"
 }
 
 test_open_fails_outside_hc() {
@@ -7956,7 +7992,7 @@ test_overview_fetches_and_opens_tab() {
   overview_project
   local out
   # 取得は node が gh を起こすので、偽物の記録の fd 9 が届かない（cloud-watch.mjs のテストと同じ）
-  out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
+  out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
   eq "ishiyu/demo#5" "$(jq -r .umbrella "$PROJECT/umbrella/status.json")" "status.json の umbrella"
   eq "本文" "$(cat "$PROJECT/umbrella/bodies/ishiyu__demo__5.md")" "本文の写し"
   logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"project-threads\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
@@ -7968,7 +8004,7 @@ test_overview_selects_open_tab() {
   overview_project
   # 同じ名前でも terminal のあるタブ（user が手で付けた名前）は選ばない
   echo '{"spaces":[{"tabs":[{"id":"tbT","name":"進み具合 · demo","terminals":[{"terminal":"t1"}]},{"id":"tbM","name":"進み具合 · demo","terminals":[]}]}]}' > "$STUB_STATE/ls.json"
-  STUB_LOG_FD9='' "$BIN/overview" "$PROJECT" >/dev/null || ng "overview が失敗した"
+  STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT" >/dev/null || ng "overview が失敗した"
   logged '["herdr-app","do","tab.select","--id","tbM"]'
   not_logged '"tab.new"'
 }
@@ -7982,7 +8018,7 @@ test_overview_continues_with_pr_and_missing_refs() {
     repository: {nameWithOwner: "ishiyu/demo"}}}, a1: {issueOrPullRequest: null}},
     errors: [{type: "NOT_FOUND", path: ["a1", "issueOrPullRequest"], message: "no 999"}]}' > "$STUB_STATE/gh-umbrella-refs.json"
   local out
-  out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
+  out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
   [[ "$out" == *"引けない参照: ishiyu/demo#5 の Blocked by → ishiyu/demo#999（no 999）"* ]] || ng "出力: $out"
   eq "true MERGED" "$(jq -r '.issues["ishiyu/demo#80"] | "\(.pr) \(.state)"' "$PROJECT/umbrella/status.json")" "PR の状態"
 }
@@ -7992,16 +8028,28 @@ test_overview_stops_when_gh_fails() {
   overview_project
   echo '{"errors":[{"type":"RATE_LIMITED","message":"x"}]}' > "$STUB_STATE/gh-umbrella-tree.json"
   local out
-  if out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT" 2>&1)"; then ng "gh が失敗したのに成功した"; fi
+  if out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT" 2>&1)"; then ng "gh が失敗したのに成功した"; fi
   [[ "$out" == *"gh api graphql が失敗しました"* ]] || ng "理由: $out"
   [[ ! -e "$PROJECT/umbrella" ]] || ng "取得に失敗したのに umbrella/ を作った"
   not_logged '"herdr-app","do","tab'
 }
 
+# Herdr アプリの terminal の外では、取り直しはこれまでどおり行い、タブは開かずにその旨を出す
+test_overview_outside_herdr_fetches_without_tab() {
+  overview_project
+  local out
+  out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT" 2>"$T/err")" || ng "overview が失敗した: $(cat "$T/err")"
+  eq "ishiyu/demo#5" "$(jq -r .umbrella "$PROJECT/umbrella/status.json")" "status.json の umbrella"
+  [[ "$out" == *"完了 0・着手中 0・未着手 0"* ]] || ng "取り直した結果を出していない: $out"
+  [[ "$(cat "$T/err")" == *"Herdr アプリの terminal の外なので、進み具合のタブは開きません（取り直した結果は $PROJECT/umbrella/status.json）"* ]] ||
+    ng "タブを開かない旨が出ていない: $(cat "$T/err")"
+  not_logged '"herdr-app"'
+}
+
 test_overview_stops_without_umbrella() {
   make_project
   local out
-  if out="$(STUB_LOG_FD9='' "$BIN/overview" "$PROJECT" 2>&1)"; then ng "umbrella が無いのに成功した"; fi
+  if out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT" 2>&1)"; then ng "umbrella が無いのに成功した"; fi
   [[ "$out" == *"umbrella が登録されていません"* ]] || ng "理由: $out"
   not_logged '"herdr-app","do","tab'
   [[ ! -e "$PROJECT/umbrella" ]] || ng "取得していないのに umbrella/ を作った"
@@ -8413,6 +8461,37 @@ test_stub_hc_replaces_terminal_state_without_overwriting() {
   # 置き換えに使った一時ファイルを残さない
   local files=("$STUB_STATE"/get-*)
   eq "$file" "${files[*]}" "状態のフォルダの get- で始まるファイル"
+}
+
+# --- herdr/（Herdr アプリの画面の側）
+
+test_herdr_open_list_closes_old_pane_and_prints_new_pane() {
+  touch "$STUB_STATE/close-ok"
+  local out
+  out="$("$HERDR_DIR/open-list" "$PROJECT" t100 pOLD)" || ng "open-list が失敗"
+  eq "pLIST" "$out" "開いた pane の番号"
+  logged '["herdr-app","do","pane.close","--pane","pOLD"]'
+  logged '["herdr-app","do","pane.split","--direction","right","--pane","pOWN","--mod","project-threads","--props","{\"project\":\"'"$PROJECT"'\"}"]'
+  logged '["herdr-app","do","pane.focus","--pane","pOWN"]'
+}
+
+test_herdr_open_list_fails_without_own_pane() {
+  echo '{"spaces":[]}' > "$STUB_STATE/ls.json"
+  fails "$HERDR_DIR/open-list" "$PROJECT" t100
+  [[ "$ERR" == *"この terminal の pane が herdr-app ls に見つからないので、thread の一覧は開きません"* ]] || ng "理由: $ERR"
+  not_logged '"pane.split"'
+  not_logged '"pane.close"'
+}
+
+test_herdr_open_overview_opens_or_selects_tab() {
+  local out
+  out="$("$HERDR_DIR/open-overview" "$PROJECT" demo)" || ng "open-overview が失敗"
+  eq "タブ「進み具合 · demo」に開きました" "$out" "出力"
+  logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"project-threads\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
+  echo '{"spaces":[{"tabs":[{"id":"tbM","name":"進み具合 · demo","terminals":[]}]}]}' > "$STUB_STATE/ls.json"
+  out="$("$HERDR_DIR/open-overview" "$PROJECT" demo)" || ng "open-overview が失敗"
+  eq "開いていたタブ「進み具合 · demo」を選びました" "$out" "開いていたときの出力"
+  logged '["herdr-app","do","tab.select","--id","tbM"]'
 }
 
 # --- 実行
