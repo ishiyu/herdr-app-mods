@@ -101,6 +101,8 @@ function listingOf(project, threads, terminals, umbrella) {
     version: VERSION,
     project,
     umbrella,
+    // 一覧が変わりうるときに中身が変わるフォルダ。my-agents は thread のファイルの置き場所を知らずに、ここを監視して読み直す
+    watch: join(project, "threads"),
     tabs: tabCountsOf(rows),
     threads: rows.map(({ thread, terminal, group, summary }) => ({
       id: thread.id,

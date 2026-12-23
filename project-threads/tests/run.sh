@@ -8525,7 +8525,8 @@ DIR=$PROJECT/threads/t001" "$out" "pj start の出力"
 
 # 見出し・タブ・要約は一覧（state.js）の決まりで付け、並びは見出しの順、同じ見出しの中は新しい id が上。
 # thread.json の無い thread と threads/.deleted/ は出さない。terminal の様子は thread の動いている terminal の分だけ host に問う。
-# 画面が thread のファイルと project.json を読まずに描けるよう、モデル・質問の全文・context の大きさ・umbrella も出す
+# 画面が thread のファイルと project.json を読まずに描けるよう、モデル・質問の全文・context の大きさ・umbrella も出す。
+# watch は一覧が変わりうるときに中身が変わるフォルダ（my-agents が監視する）
 test_pj_ls_json_lists_threads_with_tabs() {
   make_project '.umbrella = "ishiyu/demo#5" | .umbrellaTitle = "通知を届ける"'
   pj_thread t001 t901
@@ -8549,7 +8550,7 @@ test_pj_ls_json_lists_threads_with_tabs() {
   live_terminal t905 working
   local out
   out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
-  eq "$(jq -Scn --arg p "$PROJECT" '{version: 1, project: $p, umbrella: "ishiyu/demo#5 通知を届ける",
+  eq "$(jq -Scn --arg p "$PROJECT" '{version: 1, project: $p, umbrella: "ishiyu/demo#5 通知を届ける", watch: "\($p)/threads",
     tabs: {"要対応": 1, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
       {id: "t002", title: "題 t002", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "許可待ち", terminal: "t902",
        status: "blocked", summary: "", report: null, question: "どちらで進めるか",

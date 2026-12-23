@@ -1,6 +1,4 @@
 // 一覧の質問の画面の回答欄が使う、herdr に依存しない部分。node のテストから読む。
-// state.js に置かないのは、state.js を変えると my-agents の写し（thread-state.js）と my-agents の置き直しも要るため
-// （my-agents は回答欄を使わない）
 
 // 送る 1 行の末尾に付ける印。coordinator の prompt（「user に判断を仰ぐ」）が、この形でも user の答えとして受ける
 export const ANSWER_MARK = "（一覧の回答欄から）";

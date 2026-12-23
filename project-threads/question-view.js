@@ -1,5 +1,4 @@
 // 一覧の質問の画面で、question.md の Markdown を描き分けるための、herdr に依存しない部分。node のテストから読む。
-// state.js に置かないのは、state.js を変えると my-agents の写し（thread-state.js）と my-agents の置き直しも要るため
 
 import { choicesOf } from "./answer.js";
 
