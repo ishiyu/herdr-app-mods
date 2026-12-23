@@ -1,12 +1,12 @@
 // 一覧の画面の状態（選んでいるタブ・行・開いている質問・回答欄）と、キーの扱いと、画面の行の組み立て。
-// Ink にも hc にもファイルにも触らない（main.mjs が渡したデータを描き、送信は action として返す）ので、node のテストから動かせる。
-// どの thread をどの見出し・タブに入れるか、回答の 1 行の形、送信済みの印を出す条件は、一覧の mod と同じ
+// Ink にもプロセスにもファイルにも触らない（app.mjs が渡した pj ls --json の一覧を描き、送信と画面を開くことは action として返す）ので、
+// node のテストから動かせる。どの thread をどの見出し・タブに入れるかは pj ls が決めた group・tab・summary をそのまま使い、
+// 自分では判定しない。回答の 1 行の形、送信済みの印を出す条件と表示だけの関数は、一覧の mod と同じ
 // project-threads/state.js・answer.js・question-view.js をそのまま使う
 
 import { Chalk } from "chalk";
 import {
-  GROUPS, TABS, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, contextLabel, age,
-  hasQuestion, questionCount, questionTitleOf, questionLabel, detailKindOf, reportSummaryText, textKey,
+  TABS, tabColorOf, tabLabel, contextLabel, age, hasQuestion, questionCount, questionLabel, detailKindOf, reportSummaryText, textKey,
 } from "../../project-threads/state.js";
 import { choicesOf, withChoice, answerLine, answerStateFor, isSendingFor, answerDraftFor } from "../../project-threads/answer.js";
 import { recommendedOf } from "../../project-threads/question-view.js";
@@ -16,7 +16,7 @@ import * as editor from "./editor.mjs";
 
 // 回答欄から送れた後、一覧の上に「送りました」を出しておく時間（一覧の mod と同じ）
 export const SENT_NOTICE_MS = 20000;
-// 「質問がありません」などの一言を出しておく時間
+// thread の画面を開けなかった理由（pj attach の stderr）などの一言を出しておく時間
 const NOTICE_MS = 5000;
 // 回答欄の高さ（折った行の数）
 const BOX_MIN = 3;
@@ -39,18 +39,19 @@ export function isSendKey(input, key) {
   return (key.ctrl && input === "s") || (key.super && key.return);
 }
 
+// pj ls --json の thread の 1 件を、state.js・answer.js の表示の関数が読む thread の形（question は question.md の全文）にする
+function asThread(x) {
+  return { id: x.id, question: x.questionText, report: x.report };
+}
+
 export class Screen {
   constructor({ project, chalk = new Chalk() }) {
     this.project = project;
     this.c = chalk;
-    this.threads = [];
-    this.terminals = [];
-    this.umbrella = "";
-    // coordinator が使う bin/ のフォルダ（project.json の coordinator.bin）。無ければ回答欄から送れない
-    this.bin = null;
+    // pj ls --json の一覧。最初の 1 行が届くまでは null（読み込み中）
+    this.listing = null;
     // 画面の上に出す読めなかった・見張れなかったことの一覧（{ key: 文 }）
     this.errors = {};
-    this.loading = true;
     this.tab = TABS[0];
     this.selected = null;
     this.listScroll = 0;
@@ -67,17 +68,21 @@ export class Screen {
     this.layout = { bodyHeight: 10, boxWidth: 40, listHeight: 10 };
   }
 
-  setData({ threads, terminals }) {
-    if (threads) this.threads = threads;
-    if (terminals) this.terminals = terminals;
+  setListing(listing) {
+    this.listing = listing;
   }
 
-  rows() {
-    return rowsOf(this.threads, this.terminals);
+  get loading() {
+    return this.listing === null;
   }
 
-  tabRows(rows = this.rows()) {
-    return GROUPS.filter((g) => tabOf(g) === this.tab).flatMap((g) => rows.filter((r) => r.group === g));
+  // 一覧の行。pj ls が見出しの順（同じ見出しの中は新しい id が上）に並べてある
+  threads() {
+    return this.listing?.threads ?? [];
+  }
+
+  tabRows(all = this.threads()) {
+    return all.filter((x) => x.tab === this.tab);
   }
 
   say(text, now = Date.now()) {
@@ -93,18 +98,19 @@ export class Screen {
     }
   }
 
-  // キー 1 つ。送るときは { type: "send", id, line } を、終わるときは { type: "quit" } を返す
+  // キー 1 つ。送るときは { type: "send", id, line, ... } を、thread の画面を開くときは { type: "attach", id } を、
+  // 終わるときは { type: "quit" } を返す
   key(input, key, now = Date.now()) {
     if (this.detail !== null) return this.detailKey(input, key, now);
-    return this.listKey(input, key, now);
+    return this.listKey(input, key);
   }
 
-  listKey(input, key, now) {
+  listKey(input, key) {
     const list = this.tabRows();
-    const at = Math.max(0, list.findIndex((r) => r.thread.id === this.selected));
+    const at = Math.max(0, list.findIndex((x) => x.id === this.selected));
     const move = (delta) => {
       if (!list.length) return;
-      this.selected = list[Math.min(list.length - 1, Math.max(0, at + delta))].thread.id;
+      this.selected = list[Math.min(list.length - 1, Math.max(0, at + delta))].id;
     };
     const switchTab = (delta) => {
       this.tab = TABS[(TABS.indexOf(this.tab) + delta + TABS.length) % TABS.length];
@@ -124,8 +130,8 @@ export class Screen {
     } else if (key.return) {
       const row = list[at];
       if (!row) return null;
-      if (hasQuestion(row.thread)) this.openDetail(row.thread);
-      else this.say(`${row.thread.id} には未回答の質問がありません（thread の画面・最後の報告を開くのは次の段で作ります）`, now);
+      if (hasQuestion(asThread(row))) this.openDetail(row);
+      else return { type: "attach", id: row.id };
     } else if (input === "q") return { type: "quit" };
     return null;
   }
@@ -151,8 +157,8 @@ export class Screen {
       else if (key.home) d.scroll = 0;
       else if (key.end) d.scroll = Number.MAX_SAFE_INTEGER;
       else if (input && !key.ctrl && !key.meta && !sending) {
-        const thread = this.threads.find((x) => x.id === d.id);
-        const choice = /^[a-zA-Z]$/.test(input) ? choicesOf(thread?.question).find((c) => c.key === input.toUpperCase()) : undefined;
+        const thread = this.threads().find((x) => x.id === d.id);
+        const choice = /^[a-zA-Z]$/.test(input) ? choicesOf(thread?.questionText).find((c) => c.key === input.toUpperCase()) : undefined;
         if (choice) {
           // 選択肢の記号を回答欄の先頭に入れ、補足を続けて打てるよう回答欄へ移る（mod の選択肢のボタンと同じ）
           this.editor = editor.emptyEditor(withChoice(this.editor.value, choice.key));
@@ -201,17 +207,13 @@ export class Screen {
       this.answerState = { id, kind: "error", text: "回答欄が空です" };
       return null;
     }
-    if (this.bin === null) {
-      this.answerState = { id, kind: "error", text: "coordinator を開き直してください（開き直すと、送り先のスクリプトの場所が project.json に書かれます）", value };
-      return null;
-    }
     // user が読んで答えた質問の文。送れた後に question.md が次の問いへ書き直されたかを、これと比べて見分ける
-    const question = this.threads.find((x) => x.id === id)?.question ?? null;
+    const question = this.threads().find((x) => x.id === id)?.questionText ?? null;
     this.answerState = { id, kind: "sending", text: "", question, value };
-    return { type: "send", id, line, question, value, bin: this.bin };
+    return { type: "send", id, line, question, value };
   }
 
-  // bin/answer が終わった。result は { ok: true } か { ok: false, error }
+  // pj answer が終わった。result は { ok: true } か { ok: false, error }
   sendFinished(request, result, now = Date.now()) {
     const { id, question, value } = request;
     const next = result.ok
@@ -230,11 +232,11 @@ export class Screen {
   // cursor は回答欄に文字を打っているときだけ置く（日本語の変換中の文字を terminal がそこに描く）
   render(columns, rows, now = Date.now()) {
     const W = Math.max(20, columns - 1);
-    const all = this.rows();
+    const all = this.threads();
     const top = this.headerLines(all, W, now);
-    if (this.detail !== null && !all.some((r) => r.thread.id === this.detail.id)) this.detail = null;
+    if (this.detail !== null && !all.some((x) => x.id === this.detail.id)) this.detail = null;
     const body = this.detail !== null
-      ? this.detailLines(all.find((r) => r.thread.id === this.detail.id), W, rows - top.length, now)
+      ? this.detailLines(all.find((x) => x.id === this.detail.id), W, rows - top.length, now)
       : { lines: this.listLines(all, W, rows - top.length, now), cursor: undefined };
     const lines = [...top, ...body.lines].slice(0, rows);
     while (lines.length < rows) lines.push("");
@@ -248,12 +250,12 @@ export class Screen {
 
   headerLines(all, W, now) {
     const c = this.c;
-    const questions = questionCount(this.threads);
+    const questions = questionCount(all.map(asThread));
     const right = [questions > 0 ? c.bold.red(questionLabel(questions)) : "", c.gray(String(all.length))].filter(Boolean).join("  ");
     const rightWidth = (questions > 0 ? widthOf(questionLabel(questions)) + 2 : 0) + widthOf(String(all.length));
     const name = `Threads · ${this.project.split("/").pop()}${this.loading ? "（読み込み中）" : ""}`;
     const lines = [c.gray(padEnd(name, W - rightWidth)) + right];
-    if (this.umbrella) lines.push(c.gray(truncate(this.umbrella, W)));
+    if (this.listing?.umbrella) lines.push(c.gray(truncate(this.listing.umbrella, W)));
     for (const text of Object.values(this.errors)) if (text) lines.push(c.red(truncate(text, W)));
     if (this.notice && now < this.notice.until) lines.push(c.yellow(truncate(this.notice.text, W)));
     return lines;
@@ -261,7 +263,7 @@ export class Screen {
 
   listLines(all, W, height, now) {
     const c = this.c;
-    const counts = tabCountsOf(all);
+    const counts = this.listing?.tabs ?? Object.fromEntries(TABS.map((tab) => [tab, 0]));
     const tabs = TABS.map((tab) => {
       const color = this.color(tabColorOf(tab));
       const label = ` ${tabLabel(tab, counts[tab])} `;
@@ -269,7 +271,8 @@ export class Screen {
       return counts[tab] > 0 ? color(label) : c.gray(label);
     }).join(" ");
     const out = [tabs];
-    const sentState = answerStateFor(this.answerState, this.threads.find((x) => x.id === this.answerState?.id));
+    const sentThread = all.find((x) => x.id === this.answerState?.id);
+    const sentState = sentThread ? answerStateFor(this.answerState, asThread(sentThread)) : null;
     if (sentState?.kind === "sent" && now - sentState.at < SENT_NOTICE_MS) {
       out.push(c.green(truncate(`${sentState.id} への答えを coordinator に送りました。coordinator が thread に伝えると、質問は回答済みになります`, W)));
     }
@@ -277,23 +280,24 @@ export class Screen {
     if (!list.length) {
       out.push(c.gray(this.loading ? "読み込み中…" : !all.length ? "thread はまだありません" : `${this.tab}の thread はありません`));
     }
-    if (list.length && !list.some((r) => r.thread.id === this.selected)) this.selected = list[0].thread.id;
-    // 見出しと行を並べ、選んでいる行が見える範囲にずらす
+    if (list.length && !list.some((x) => x.id === this.selected)) this.selected = list[0].id;
+    // 見出しと行を並べ、選んでいる行が見える範囲にずらす。行は見出しの順に並んでいるので、見出しが変わるところに見出しを置く
     const items = [];
     let selStart = 0;
     let selEnd = 0;
-    for (const group of GROUPS.filter((g) => tabOf(g) === this.tab)) {
-      const mine = list.filter((r) => r.group === group);
-      if (!mine.length) continue;
-      items.push(`${this.color(GROUP_COLOR[group])("●")} ${c.gray(`${group} ${mine.length}`)}`);
-      for (const r of mine) {
-        const lines = this.rowLines(r, W, now);
-        if (r.thread.id === this.selected) {
-          selStart = items.length;
-          selEnd = items.length + lines.length;
-        }
-        items.push(...lines);
+    let group = null;
+    for (const x of list) {
+      if (x.group !== group) {
+        group = x.group;
+        const count = list.filter((y) => y.group === group).length;
+        items.push(`${this.color(GROUP_COLOR[group])("●")} ${c.gray(`${group} ${count}`)}`);
       }
+      const lines = this.rowLines(x, W, now);
+      if (x.id === this.selected) {
+        selStart = items.length;
+        selEnd = items.length + lines.length;
+      }
+      items.push(...lines);
     }
     const listHeight = Math.max(1, height - out.length - 1);
     this.layout.listHeight = listHeight;
@@ -302,17 +306,17 @@ export class Screen {
     this.listScroll = Math.max(0, Math.min(this.listScroll, Math.max(0, items.length - listHeight)));
     out.push(...items.slice(this.listScroll, this.listScroll + listHeight));
     while (out.length < height - 1) out.push("");
-    out.push(c.gray(truncate("↑↓ 選ぶ  ←→ タブ  Enter 質問を開く  q 終わる", W)));
+    out.push(c.gray(truncate("↑↓ 選ぶ  ←→ タブ  Enter 質問か thread の画面を開く  q 終わる", W)));
     return out;
   }
 
-  rowLines({ thread, terminal, summary }, W, now) {
+  rowLines(thread, W, now) {
     const c = this.c;
     const selected = thread.id === this.selected;
     const since = Date.parse(thread.report?.at ?? thread.startedAt);
     const meta = [thread.model, contextLabel(thread.report?.contextTokens), Number.isNaN(since) ? "" : age(now - since)].filter(Boolean).join(" · ");
-    const question = hasQuestion(thread);
-    const sent = question && answerStateFor(this.answerState, thread)?.kind === "sent";
+    const question = hasQuestion(asThread(thread));
+    const sent = question && answerStateFor(this.answerState, asThread(thread))?.kind === "sent";
     const mark = question ? (sent ? "回答を送信済み" : "質問") : "";
     const lead = `${selected ? "›" : " "} ${thread.id} ${mark ? `${mark} ` : ""}`;
     let titleWidth = W - widthOf(lead) - widthOf(meta) - 2;
@@ -320,12 +324,12 @@ export class Screen {
     if (!showMeta) titleWidth = W - widthOf(lead);
     const title = padEnd(thread.title ?? "", titleWidth);
     const dim = selected ? (s) => s : c.gray;
-    const styledTitle = terminal === null ? dim(title) : selected ? c.bold(title) : title;
+    const styledTitle = thread.terminal === null ? dim(title) : selected ? c.bold(title) : title;
     const line1 = (selected ? c.cyan.bold("›") : " ") + " " + dim(thread.id) + " "
       + (mark ? `${sent ? c.green.bold(mark) : c.red.bold(mark)} ` : "")
       + styledTitle + (showMeta ? `  ${dim(meta)}` : "");
     // 質問があれば報告の要約より質問の一言を出す（mod と同じ）
-    const note = question ? questionTitleOf(thread.question) : summary;
+    const note = question ? thread.question : thread.summary;
     const text = note ? truncate(note, W - 4) : "";
     const lines = note ? [line1, `    ${question ? text : dim(text)}`] : [line1];
     if (!selected) return lines;
@@ -334,20 +338,19 @@ export class Screen {
     return lines.map((l) => c[SELECTED_STYLE](l + " ".repeat(Math.max(0, W - widthOf(l)))));
   }
 
-  detailLines(row, W, height, now) {
+  detailLines(thread, W, height, now) {
     const c = this.c;
-    const { thread, terminal } = row;
     const d = this.detail;
-    const question = hasQuestion(thread);
+    const question = hasQuestion(asThread(thread));
     if (question) d.sawQuestion = true;
-    const kind = detailKindOf(thread, "question");
+    const kind = detailKindOf(asThread(thread), "question");
     const out = [];
-    out.push(`${c.gray("Esc ←")} ${c.gray(thread.id)} ${terminal === null ? c.gray(truncate(thread.title ?? "", W - 12)) : c.bold(truncate(thread.title ?? "", W - 12))}`);
+    out.push(`${c.gray("Esc ←")} ${c.gray(thread.id)} ${thread.terminal === null ? c.gray(truncate(thread.title ?? "", W - 12)) : c.bold(truncate(thread.title ?? "", W - 12))}`);
     if (d.sawQuestion && !question) {
       out.push(c.gray(truncate(`質問は回答済みになりました（threads/${thread.id}/questions/ に残っています）`, W)));
     }
     // 質問の文（無くなったら報告の要約。最後の報告のファイルを開くのは次の段）
-    const text = kind === "question" ? thread.question : reportSummaryText(thread.report);
+    const text = kind === "question" ? thread.questionText : reportSummaryText(thread.report);
     const recommended = kind === "question" ? recommendedOf(text) : [];
     const cacheKey = `${kind}-${thread.id}-${textKey(text)}-${W}`;
     if (this.bodyCache.key !== cacheKey) this.bodyCache = { key: cacheKey, lines: renderMarkdown(text, W, recommended, c) };
@@ -373,11 +376,11 @@ export class Screen {
   answerLines(thread, recommended, W) {
     const c = this.c;
     const d = this.detail;
-    const state = answerStateFor(this.answerState, thread);
+    const state = answerStateFor(this.answerState, asThread(thread));
     const sending = state?.kind === "sending";
     const out = [c.gray("─".repeat(W))];
     // 選択肢（question.md の「### A: <案の名前>」）。推奨は「推奨」の印を付ける
-    const chips = choicesOf(thread.question).map((ch) => {
+    const chips = choicesOf(thread.questionText).map((ch) => {
       const rec = recommended.includes(ch.key);
       const name = truncate(`${ch.key}: ${ch.name}`, 36);
       return { text: `[${name}${rec ? " 推奨" : ""}]`, styled: rec ? c.magenta(`[${name} `) + c.magenta.bold("推奨") + c.magenta("]") : c.white(`[${name}]`) };
@@ -413,12 +416,10 @@ export class Screen {
     if (value === "" && !sending) {
       out[boxTop] = prefix + c.gray(truncate(d.focus === "answer" ? "答えを書く（日本語も可）" : "A〜Z で選択肢を入れる。Tab で回答欄へ", boxWidth));
     }
-    const status = this.bin === null
-      ? c.red("回答欄から送るには coordinator を開き直してください（開き直すと、送り先のスクリプトの場所が project.json に書かれます）")
-      : state === null ? c.gray(`Ctrl+S で、coordinator に「${thread.id} は …」として送ります`)
-        : sending ? c.gray("送信中…（coordinator の入力欄に書きかけがあると、最大 1 分待ちます）")
-          : state.kind === "sent" ? c.green("送りました。coordinator が thread に伝えると、質問は回答済みになります")
-            : c.red(`送れませんでした: ${state.text}`);
+    const status = state === null ? c.gray(`Ctrl+S で、coordinator に「${thread.id} は …」として送ります`)
+      : sending ? c.gray("送信中…（coordinator の入力欄に書きかけがあると、最大 1 分待ちます）")
+        : state.kind === "sent" ? c.green("送りました。coordinator が thread に伝えると、質問は回答済みになります")
+          : c.red(`送れませんでした: ${state.text}`);
     // 色の付いた行は、幅を超えた分を Ink（Text の truncate-end）が切り詰める
     out.push(status);
     return { lines: out, caret: sending ? null : { x: 2 + col, y: boxTop + (row - scroll) } };
