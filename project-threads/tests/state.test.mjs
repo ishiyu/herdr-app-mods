@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { GROUPS, TABS, currentReportOf, groupOf, tabOf, tabColorOf, tabCountsOf, tabLabel, summaryOf, signatureOf, unreadThreadIds, rowsOf, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, threadsChanged, textKey } from "../state.js";
+import { existsSync, readFileSync } from "node:fs";
+import { GROUPS, TABS, currentReportOf, threadIdsOf, threadOf, groupOf, tabOf, tabColorOf, tabCountsOf, tabLabel, summaryOf, signatureOf, unreadThreadIds, rowsOf, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, threadsChanged, textKey } from "../state.js";
 
 const live = (status) => ({ address: "t7", state: "live", status, cwd: "/p/threads/t001" });
 // 報告の印（threads/<id>/report-current）を読んだ形
@@ -12,6 +12,43 @@ test("currentReportOf: bin が書く 1 行を読み、無い・空・書きか�
   assert.equal(currentReportOf(null), null);
   assert.equal(currentReportOf(""), null);
   assert.equal(currentReportOf("done"), null);
+});
+
+test("threadIdsOf: threads/ の直下の t<数字> だけを古い順に。.deleted やほかの名前は外す", () => {
+  assert.deepEqual(threadIdsOf(["t010", ".deleted", "t002", "notes.md", "t1x", "t001"]), ["t001", "t002", "t010"]);
+  assert.deepEqual(threadIdsOf([]), []);
+});
+
+test("threadOf: thread.json が無ければ null（bin/start が書くまでは一覧に出さない）", () => {
+  assert.equal(threadOf({ thread: null, status: '{"status":"done"}', question: "# 問い", current: "done 2026-11-10T01:00:00Z" }), null);
+});
+
+test("threadOf: 4 つのファイルの中身から一覧が使う値を組む。無いファイルは null のまま", () => {
+  assert.deepEqual(
+    threadOf({
+      thread: '{"id":"t001","title":"題","terminal":"t7"}',
+      status: '{"status":"needs-you","at":"2026-11-10T01:00:00Z","summary":"聞きたい"}',
+      question: "# 問い\n",
+      current: "needs-you 2026-11-10T01:00:00Z\n",
+    }),
+    {
+      id: "t001", title: "題", terminal: "t7",
+      report: { status: "needs-you", at: "2026-11-10T01:00:00Z", summary: "聞きたい" },
+      question: "# 問い\n",
+      current: { status: "needs-you", at: "2026-11-10T01:00:00Z" },
+    },
+  );
+  assert.deepEqual(threadOf({ thread: '{"id":"t002"}', status: null, question: null, current: null }), { id: "t002", report: null, question: null, current: null });
+});
+
+// 一覧・pj ls・sidebar が別々に読み方を書くと、一方だけ直したときにタブの件数がずれても検査が落ちない（#29 のレビュー）
+test("thread を読む 3 か所（一覧の mod・pj ls・my-agents）は threadIdsOf と threadOf を使い、読み方を自分で書かない", () => {
+  for (const rel of ["../main.js", "../bin/pj-ls.mjs", "../../my-agents/coordinator.js"]) {
+    const text = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.match(text, /threadIdsOf\(/, `${rel} が threadIdsOf を使っていない`);
+    assert.match(text, /threadOf\(\{/, `${rel} が threadOf を使っていない`);
+    assert.doesNotMatch(text, /currentReportOf\(/, `${rel} が報告の印を自分で読んでいる`);
+  }
 });
 
 test("groupOf: terminal が無ければ停止", () => {

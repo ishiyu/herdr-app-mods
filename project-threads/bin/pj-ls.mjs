@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { currentReportOf, hasQuestion, questionTitleOf, rowsOf, tabCountsOf, tabOf } from "../state.js";
+import { hasQuestion, questionTitleOf, rowsOf, tabCountsOf, tabOf, threadIdsOf, threadOf } from "../state.js";
 
 // 項目を消す・意味を変えるときだけ上げる。足すだけなら上げない
 const VERSION = 1;
@@ -22,19 +22,18 @@ async function readTextFile(path) {
   }
 }
 
-// Herdr の mod（main.js の read）と同じファイルを同じ意味で読む。threads/.deleted/ は名前で外れる。
-// bin/start は terminal を起動してから thread.json を書くので、書かれるまでは出さない
+// Herdr の mod（main.js の read）と同じ規則（state.js の threadIdsOf・threadOf）で読む
 async function readThreads(project) {
   const dir = join(project, "threads");
-  const ids = (await readdir(dir)).filter((name) => /^t\d+$/.test(name)).sort();
   const threads = [];
-  for (const id of ids) {
-    const meta = await readTextFile(join(dir, id, "thread.json"));
-    if (meta === null) continue;
-    const report = await readTextFile(join(dir, id, "status.json"));
-    const question = await readTextFile(join(dir, id, "question.md"));
-    const current = currentReportOf(await readTextFile(join(dir, id, "report-current")));
-    threads.push({ ...JSON.parse(meta), report: report === null ? null : JSON.parse(report), question, current });
+  for (const id of threadIdsOf(await readdir(dir))) {
+    const thread = threadOf({
+      thread: await readTextFile(join(dir, id, "thread.json")),
+      status: await readTextFile(join(dir, id, "status.json")),
+      question: await readTextFile(join(dir, id, "question.md")),
+      current: await readTextFile(join(dir, id, "report-current")),
+    });
+    if (thread !== null) threads.push(thread);
   }
   return threads;
 }

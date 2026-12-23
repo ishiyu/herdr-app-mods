@@ -2,7 +2,7 @@
 // herdr に依存させず、node のテストから読めるようにしてある。
 // 数は project-threads の一覧のタブの件数と同じにするため、判定は thread-state.js（project-threads/state.js の写し）をそのまま使う。
 // mod は自分のフォルダの外を import できないので写しを置く（tests/coordinator.test.mjs が元と同じ中身かを検査する）
-import { TABS, currentReportOf, rowsOf, tabCountsOf } from "./thread-state.js";
+import { TABS, rowsOf, tabCountsOf, threadIdsOf, threadOf } from "./thread-state.js";
 
 // project のフォルダ（<repo>/.local/hc-projects/<名前>。project-threads の find_projects と同じ置き場所）と、その下の thread のフォルダ
 const PROJECT = /^(.+\/\.local\/hc-projects\/[^/]+)(?:\/threads\/t\d+)?\/?$/;
@@ -36,20 +36,20 @@ export function threadCounts(threads, all) {
 export const countsLabel = (counts) => counts.join("/");
 export const countsTip = (counts) => TABS.map((tab, i) => `${tab} ${counts[i]}`).join(" / ");
 
-// project の threads/ の thread を読む。一覧（project-threads/main.js の read）と同じ読み方にする:
+// project の threads/ の thread を読む。一覧（project-threads/main.js の read）と同じ規則（thread-state.js の threadIdsOf・threadOf）で読む:
 // threads/ の直下の t<数字> だけ（片付けた .deleted/ は見ない）、thread.json がまだ無いものは飛ばす。
 // io: { readdir（fs/promises）, readTextFile（herdr。無いファイルは null） }
 export async function readThreads(project, { readdir, readTextFile }) {
   const dir = `${project}/threads`;
-  const ids = (await readdir(dir)).filter((name) => /^t\d+$/.test(name)).sort();
   const threads = [];
-  for (const id of ids) {
-    const meta = await readTextFile(`${dir}/${id}/thread.json`);
-    if (meta === null) continue;
-    const report = await readTextFile(`${dir}/${id}/status.json`);
-    const question = await readTextFile(`${dir}/${id}/question.md`);
-    const current = currentReportOf(await readTextFile(`${dir}/${id}/report-current`));
-    threads.push({ ...JSON.parse(meta), report: report === null ? null : JSON.parse(report), question, current });
+  for (const id of threadIdsOf(await readdir(dir))) {
+    const thread = threadOf({
+      thread: await readTextFile(`${dir}/${id}/thread.json`),
+      status: await readTextFile(`${dir}/${id}/status.json`),
+      question: await readTextFile(`${dir}/${id}/question.md`),
+      current: await readTextFile(`${dir}/${id}/report-current`),
+    });
+    if (thread !== null) threads.push(thread);
   }
   return threads;
 }
