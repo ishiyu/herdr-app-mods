@@ -4,13 +4,11 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, machines, run, exec, watchFolder, readTextFile, theme, shared, setShared, setAgentOrder, openOverlay, window, layout } from "herdr";
-import * as fs from "fs/promises";
 import { clean, telling, kidLabel, quietName } from "./label.js";
 import { anyAffectsBranch } from "./gitwatch.js";
 import { kidLook, kidRows, mostUrgent, foldLook } from "./kids.js";
 import { noteCache, applyHc, pruneCache, cacheState, cacheLook } from "./cache.js";
-import { projectOf, threadCounts, countsLabel, countsTip, readThreads } from "./coordinator.js";
-import { signatureOf, unreadThreadIds, threadsChanged } from "./thread-state.js";
+import { childCwdsOf, projectFoldersOf, coordinatorProjectOf, listingOf, countsLabel, countsTip, signatureOf, unlistedTerminalsOf } from "./coordinator.js";
 
 // spaces mod (mods/spaces/main.js) の MARK の写し。Spaces と同じ色でアイコンを描くため
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -79,6 +77,8 @@ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
+// pj ls の待ちの上限（hc get と同じ）。1 度も読めていない project を読み直すまでの間も同じにして、呼び出しを重ねない
+const PJ_TIMEOUT = 10000;
 
 function duration(ms) {
   const m = Math.floor(ms / 60000);
@@ -132,7 +132,9 @@ export default class Agents extends View {
     this.born = {};
     this.pressed = null;
     this.over = null;
-    // project のフォルダ -> { threads, error, signature, loading, again, retrying }: coordinator の行の畳みに出す thread の数の元
+    // coordinator の address -> { key（子の作業フォルダの組）, found（coordinatorProjectOf の結果。読み終える前は null）, error }
+    this.coordinators = new Map();
+    // project のフォルダ -> { bin, listing, error, watchError, signature, watching, loading, again, retrying }: coordinator の行の畳みに出す thread の数の元
     this.projects = new Map();
     cx.timer.every(30000, (cx) => cx.notify());
     // `git status` walks the whole tree, on another machine a process there:
@@ -285,33 +287,64 @@ export default class Agents extends View {
     });
   }
 
-  // coordinator の行に出す project の thread。読み直すきっかけは project-threads の一覧（main.js）と同じにし、数が一覧と同時に変わるようにする:
-  // thread の terminal の変化（報告の写しのラベルを含む。signatureOf）、threads/ の監視（報告の印・質問の書き込み・片付け。threadsChanged）、
-  // thread.json がまだ書かれていない thread の terminal があるうちの 1 秒ごとの読み直し（unreadThreadIds）。
-  // `all`: terminals()。描くたびに呼ぶ。描かなかった project は render が this.projects から外し、監視も止まる
-  threadsOf(project, all, cx) {
-    let p = this.projects.get(project);
-    if (!p) {
-      p = { threads: null, error: null, watchError: null, signature: null, loading: false, again: false, retrying: false };
-      this.projects.set(project, p);
-      this.watchThreads(project, p, cx);
+  // agent（`address`）が coordinator を務める project を探した結果: { found（coordinatorProjectOf の結果。違う・読み終える前は null）, error }。
+  // 子の作業フォルダの組が無ければ（ほかのマシンの agent・動いている子が無い）null。
+  // project.json の読みは非同期なので結果を覚えておき、子の作業フォルダの組が変わったときだけ読み直す（描くたびには読まない）
+  coordinatorOf(address, all, cx) {
+    const cwds = childCwdsOf(address, all);
+    if (cwds === null || cwds.length === 0) return null;
+    const key = JSON.stringify(cwds);
+    let c = this.coordinators.get(address);
+    if (c?.key !== key) {
+      c = { key, found: null, error: null };
+      this.coordinators.set(address, c);
+      cx.spawn(async (cx) => {
+        try {
+          const configs = [];
+          for (const folder of projectFoldersOf(cwds)) configs.push({ folder, text: await readTextFile(`${folder.replace(/\/$/, "")}/project.json`) });
+          c.found = coordinatorProjectOf(address, configs);
+        } catch (e) {
+          c.error = String(e?.message ?? e);
+        }
+        if (this.coordinators.get(address) === c) cx.notify();
+      });
     }
-    const signature = signatureOf(project, all);
-    if (signature !== p.signature) {
-      p.signature = signature;
-      this.reloadThreads(project, p, cx);
+    return c;
+  }
+
+  // coordinator の行に出す project の thread の数（pj ls --json）。読み直すきっかけは project-threads の一覧（main.js）と同じにし、数が一覧と同時に変わるようにする:
+  // pj ls の watch の下の terminal の変化（報告の写しのラベルを含む。signatureOf）、watch のフォルダの監視（中の変化ならどれでも）、
+  // pj ls にまだ出ていない terminal が watch の下にあるうちの 1 秒ごとの読み直し（unlistedTerminalsOf）。
+  // `found`: coordinatorOf の found。`all`: terminals()。描くたびに呼ぶ。描かなかった project は render が this.projects から外し、監視も止まる
+  threadsOf({ folder, bin }, all, cx) {
+    let p = this.projects.get(folder);
+    // coordinator を開き直すと coordinator.bin が変わりうるので、違えば読み直す
+    if (!p || p.bin !== bin) {
+      p = { bin, listing: null, error: null, watchError: null, signature: null, watching: false, loading: false, again: false, retrying: false };
+      this.projects.set(folder, p);
+      this.reloadThreads(folder, p, cx);
     }
-    if (p.threads && !p.loading && !p.retrying && unreadThreadIds(project, all, p.threads).length) {
+    if (p.listing !== null) {
+      const signature = signatureOf(p.listing.watch, all);
+      if (signature !== p.signature) {
+        p.signature = signature;
+        this.reloadThreads(folder, p, cx);
+      }
+    }
+    // 1 度も読めていなければ watch が分からず、terminal の変化も監視もきっかけにできないので、間を置いて読み直す
+    const wait = p.listing === null ? (p.error === null ? null : PJ_TIMEOUT) : unlistedTerminalsOf(p.listing, all).length ? 1000 : null;
+    if (wait !== null && !p.loading && !p.retrying) {
       p.retrying = true;
-      cx.timer.after(1000, (cx) => {
+      cx.timer.after(wait, (cx) => {
         p.retrying = false;
-        if (this.projects.get(project) === p) this.reloadThreads(project, p, cx);
+        if (this.projects.get(folder) === p) this.reloadThreads(folder, p, cx);
       });
     }
     return p;
   }
 
-  // 読んでいる間に次の変化が来たら、終わってからもう一度読む
+  // 読んでいる間に次の変化が来たら、終わってからもう一度読む。
+  // signature は pj ls を呼ぶ直前の terminal で作り、読んでいる間の terminal の変化を次の描画で読み直させる
   reloadThreads(project, p, cx) {
     if (p.loading) {
       p.again = true;
@@ -321,31 +354,40 @@ export default class Agents extends View {
     cx.spawn(async (cx) => {
       do {
         p.again = false;
-        try {
-          p.threads = await readThreads(project, { readdir: (dir) => fs.readdir(dir), readTextFile });
-          p.error = null;
-        } catch (e) {
-          p.error = String(e?.message ?? e);
+        const seen = terminals();
+        const read = p.bin === null
+          ? { error: "project.json に coordinator.bin がありません（coordinator を開き直すと、pj のあるフォルダが書かれます）" }
+          : await exec(`${p.bin}/pj`, ["ls", project, "--json"], { timeout: PJ_TIMEOUT })
+            .then(listingOf, (e) => ({ error: `pj ls を実行できません: ${String(e?.message ?? e)}` }));
+        if (read.error !== undefined) {
+          p.error = read.error;
+          continue;
         }
+        p.listing = read.listing;
+        p.error = null;
+        p.signature = signatureOf(read.listing.watch, seen);
+        if (!p.watching) this.watchThreads(project, p, cx);
       } while (p.again);
       p.loading = false;
       cx.notify();
     });
   }
 
+  // 最初に pj ls を読めた後に、その watch のフォルダを監視する
   watchThreads(project, p, cx) {
+    p.watching = true;
+    const watch = p.listing.watch;
     cx.spawn(async (cx) => {
       while (this.projects.get(project) === p) {
-        let changed;
         try {
-          changed = await watchFolder(`${project}/threads`);
+          await watchFolder(watch);
         } catch (e) {
           // 監視が止まると、質問の書き込みと片付けが次の thread の terminal の変化（報告と入力のラベルを含む）まで数に出ない。黙って止めず hover に出す
           p.watchError = String(e?.message ?? e);
           cx.notify();
           return;
         }
-        if (this.projects.get(project) === p && threadsChanged(project, changed)) this.reloadThreads(project, p, cx);
+        if (this.projects.get(project) === p) this.reloadThreads(project, p, cx);
       }
     });
   }
@@ -660,19 +702,20 @@ export default class Agents extends View {
       return [row(a, subs, hidden, conn), ...rows.map((s) => this.subRow(t, s, shown, conn, rowText(a), now))];
     };
 
-    // この描画で数を出した project。ほかは this.projects から外す（coordinator が終わった・行が畳んだ space に隠れた）
+    // この描画で数を出した project と、project を探した agent。ほかは this.projects・this.coordinators から外す
+    // （coordinator が終わった・行が畳んだ space に隠れた）
     const counted = new Set();
-    // coordinator の行の畳みに出す、project の thread の数（要対応/作業中/待ち/対応完了。一覧のタブと同じ数）と hover の文と、
-    // 色に足す要対応の数（need。読めないときは null）。読み終える前は null
-    const threadsLook = (project) => {
-      const p = this.threadsOf(project, all, cx);
-      counted.add(project);
-      if (p.error !== null) return { text: "?", tip: `threads/ を読めません: ${p.error}`, need: null };
-      if (p.threads === null) return null;
-      const counts = threadCounts(p.threads, all);
-      const watch = p.watchError === null ? "" : `\nthreads/ を監視できません（質問の書き込みと片付けは、次の thread の報告か terminal の変化まで数に出ません）: ${p.watchError}`;
-      // counts は一覧のタブ（TABS）の順で、先頭が要対応
-      return { text: countsLabel(counts), tip: `${countsTip(counts)}${watch}`, need: counts[0] };
+    const asked = new Set();
+    // coordinator の行の畳みに出す、project の thread の数（pj ls --json の tabs を鍵の順に。一覧のタブと同じ数）と hover の文と、
+    // 色に足す要対応の数（need。tabs の先頭の値。読めないときは null）。読み終える前は null
+    const threadsLook = (found) => {
+      const p = this.threadsOf(found, all, cx);
+      counted.add(found.folder);
+      if (p.error !== null) return { text: "?", tip: `thread の数を読めません: ${p.error}`, need: null };
+      if (p.listing === null) return null;
+      const { tabs, watch } = p.listing;
+      const stopped = p.watchError === null ? "" : `\n${watch} を監視できません（質問の書き込みと片付けは、次の thread の報告か terminal の変化まで数に出ません）: ${p.watchError}`;
+      return { text: countsLabel(tabs), tip: `${countsTip(tabs)}${stopped}`, need: tabs[0][1] };
     };
 
     // The fold chevron; folded, the count of the kids still hidden, colored by the most urgent of them.
@@ -681,8 +724,11 @@ export default class Agents extends View {
     // sub-agent も入り、止まった thread は子にいないので、子の数は thread の数と合わない）。色には要対応の数も足す（foldLook）
     const fold = (a, hidden) => {
       const open = !this.folded.has(a.address);
-      const project = projectOf(a.address, all);
-      const look = project === null ? null : threadsLook(project);
+      const c = this.coordinatorOf(a.address, all, cx);
+      if (c !== null) asked.add(a.address);
+      const project = c?.found ?? null;
+      const look = c !== null && c.error !== null ? { text: "?", tip: `project.json を読めません: ${c.error}`, need: null }
+        : project === null ? null : threadsLook(project);
       const top = foldLook(mostUrgent(hidden, this.listed), look?.need ?? null);
       return div()
         .id(`fold-${a.address}`)
@@ -702,7 +748,7 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
-        .when(!open && project === null && hidden.length > 0, (el) => el.child(String(hidden.length)))
+        .when(!open && look === null && project === null && hidden.length > 0, (el) => el.child(String(hidden.length)))
         .when(!open && look !== null, (el) => el.child(div().id(`threads-${a.address}`).tooltip(look.tip).child(look.text)));
     };
 
@@ -874,6 +920,7 @@ export default class Agents extends View {
           ...spaceRows.flatMap(spaceBlock),
         ];
     for (const project of this.projects.keys()) if (!counted.has(project)) this.projects.delete(project);
+    for (const address of this.coordinators.keys()) if (!asked.has(address)) this.coordinators.delete(address);
 
     return v_flex()
       .size_full()

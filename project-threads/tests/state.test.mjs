@@ -41,9 +41,10 @@ test("threadOf: 4 つのファイルの中身から一覧が使う値を組む�
   assert.deepEqual(threadOf({ thread: '{"id":"t002"}', status: null, question: null, current: null }), { id: "t002", report: null, question: null, current: null });
 });
 
-// 一覧・pj ls・sidebar が別々に読み方を書くと、一方だけ直したときにタブの件数がずれても検査が落ちない（#29 のレビュー）
-test("thread を読む 3 か所（一覧の mod・pj ls・my-agents）は threadIdsOf と threadOf を使い、読み方を自分で書かない", () => {
-  for (const rel of ["../main.js", "../bin/pj-ls.mjs", "../../my-agents/coordinator.js"]) {
+// 一覧と pj ls が別々に読み方を書くと、一方だけ直したときにタブの件数がずれても検査が落ちない（#29 のレビュー）。
+// my-agents（sidebar）は thread を自分で読まず、pj ls --json の数を出す
+test("thread を読む 2 か所（一覧の mod・pj ls）は threadIdsOf と threadOf を使い、読み方を自分で書かない", () => {
+  for (const rel of ["../main.js", "../bin/pj-ls.mjs"]) {
     const text = readFileSync(new URL(rel, import.meta.url), "utf8");
     assert.match(text, /threadIdsOf\(/, `${rel} が threadIdsOf を使っていない`);
     assert.match(text, /threadOf\(\{/, `${rel} が threadOf を使っていない`);
