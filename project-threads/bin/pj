@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # project-threads の入口。サブコマンドで bin/ のスクリプトを呼び分ける。
-# open・start・message・report は、後ろの引数をそのまま bin/<サブコマンド> に渡す（pj open <引数> は bin/open <引数> と同じ）。
+# open・start・message・report・answer は、後ろの引数をそのまま bin/<サブコマンド> に渡す（pj open <引数> は bin/open <引数> と同じ）。
 # bin/ のスクリプトもいまのパスのまま使える（project.json の coordinator.bin と、動いている coordinator・thread の prompt が
 # 絶対パスで呼ぶ）。
 #
-# usage: pj open <name> [...]                        project を作るか開き、coordinator を起動する
-#        pj start <project のフォルダ> ...            thread を起動する
-#        pj message <project のフォルダ> <id> ...     thread に追加の依頼・回答を送る
-#        pj report <status> ...                       thread が報告する
-#        pj ls <project のフォルダ> [--json]          thread の一覧を出す。--json なら一覧のタブの判定まで済ませた JSON
-#        pj attach <project のフォルダ> <id>          thread の terminal の画面を開く
+# usage: pj open <name> [...]                          project を作るか開き、coordinator を起動する
+#        pj start <project のフォルダ> ...              thread を起動する
+#        pj message <project のフォルダ> <id> ...       thread に追加の依頼・回答を送る
+#        pj report <status> ...                         thread が報告する
+#        pj answer <project のフォルダ> <id> <1 行>     一覧の回答欄の答えを coordinator に送る
+#        pj ls <project のフォルダ> [--json]            thread の一覧を出す。--json なら一覧のタブの判定まで済ませた JSON
+#        pj ls <project のフォルダ> --json --watch       一覧の JSON を 1 行に詰めて、変わるたびに 1 行出し続ける
+#        pj attach <project のフォルダ> <id>            thread の terminal の画面を開く
 set -euo pipefail
 
 usage() {
@@ -30,11 +32,11 @@ BIN="$(cd "$(dirname "$SELF")" && pwd)"
 COMMAND="$1"
 shift
 case "$COMMAND" in
-  open | start | message | report)
+  open | start | message | report | answer)
     exec "$BIN/$COMMAND" "$@"
     ;;
   ls)
-    [[ ($# -eq 1 || ($# -eq 2 && "$2" == --json)) && -f "$1/project.json" ]] || usage
+    [[ ($# -eq 1 || ($# -eq 2 && "$2" == --json) || ($# -eq 3 && "$2" == --json && "$3" == --watch)) && -f "$1/project.json" ]] || usage
     exec node "$BIN/pj-ls.mjs" "$(cd "$1" && pwd)" "${@:2}"
     ;;
   attach)

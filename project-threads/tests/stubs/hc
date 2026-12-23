@@ -5,6 +5,10 @@
 #   run-fails            あれば hc run が失敗する
 #   run-fails-late       あれば hc run が terminal を作った後に失敗を返す（hc の registry の書き込みが時間切れになった形）
 #   ls-fails             あれば hc ls が失敗する
+#   ls-hangs             あれば hc ls が 60 秒応答しない（hc が固まった形）。待っているプロセスの番号を ls-hangs-pid に書く
+#   events               hc events --json が、起動した時点の写し（get-*.json 全部の {terminals: [...]}）の後に流す行。
+#                        テストが足した行も流す（本物の差分と heartbeat の代わり）
+#   events-ends          あれば hc events --json が写しと events の行を出した後、理由を stderr に出して終わる
 #   run-then-touch       hc run が terminal を作った後に、中身の名前（1 行に 1 つ）のファイルをこのフォルダに作る
 #                        （起動の後だけ hc get・hc ls を失敗させる）
 #   (どれも無いとき)     起動した claude（--session-id か --resume で会話の id を渡されたもの）は、状態を working と報告し、
@@ -143,6 +147,11 @@ hc() (
         echo "connection refused" >&2
         exit 1
       fi
+      # sleep は関数の偽物に差し替えてあるので、本物を呼ぶ。止められたかをテストが見られるよう、番号を ls-hangs-pid に書く
+      if [[ -f "$STUB_STATE/ls-hangs" ]]; then
+        # shellcheck disable=SC2016  # $$ は sh の側で展開する
+        /bin/sh -c 'echo $$ > "$1"; exec /bin/sleep 60' sh "$STUB_STATE/ls-hangs-pid"
+      fi
       wanted=()
       while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -163,6 +172,24 @@ hc() (
           | . as $t
           | select(all($ARGS.positional[]; ($t.labels // {})[sub("=.*"; ""; "s")] == sub("^[^=]*="; ""; "s")))
           | {address, cwd, state}]}' "${files[@]}" --args -- "${wanted[@]+"${wanted[@]}"}"
+      ;;
+    events)
+      files=()
+      for file in "$STUB_STATE"/get-*.json; do
+        if [[ -f "$file" ]]; then files+=("$file"); fi
+      done
+      if [[ ${#files[@]} -eq 0 ]]; then
+        echo '{"channel":null,"seq":1,"terminals":[]}'
+      else
+        jq -sc '{channel: null, seq: 1, terminals: .}' "${files[@]}"
+      fi
+      if [[ -f "$STUB_STATE/events-ends" ]]; then
+        if [[ -f "$STUB_STATE/events" ]]; then stub_cat "$STUB_STATE/events"; fi
+        echo "connection reset" >&2
+        exit 1
+      fi
+      touch "$STUB_STATE/events"
+      exec tail -n +1 -f "$STUB_STATE/events"
       ;;
     read)
       # この呼び出しは記録に足してあるので、記録の中の hc read の数がこの呼び出しの番号になる。プロセスを起動せずに数える

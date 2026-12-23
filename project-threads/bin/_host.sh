@@ -122,6 +122,14 @@ host_terminals() { # <terminal>...
   jq -cs 'map({address, state, status: (.status.state // null), cwd: (.cwd // null)})' <<<"$out"
 }
 
+# host の terminal 全部の様子を、1 件を host_terminals と同じ {address, state, status, cwd} とする JSON の配列で 1 行に出し、
+# 変わるたびに次の 1 行を出す。最初の 1 行は起動した時点の全部。終わらずに流し続け、host から受けられなくなったら失敗して終わる。
+# 状態の変化は host から流れてくるものを受けるので、何も変わらない間は host に問い合わせない（pj ls --watch が使う）。
+# hc の行の形の読み替えは hc-events.mjs（hc-terminals.mjs）にある
+host_events() {
+  hc events --json | node "${BASH_SOURCE[0]%/*}/hc-events.mjs"
+}
+
 # terminal の画面をこの terminal に出して操作できるようにする。user が離れるまで戻らない
 host_attach() { # <terminal>
   hc attach "$1"

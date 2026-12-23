@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm, rename, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ThreadFiles, changeOf } from "../lib/thread-files.mjs";
+import { ThreadFiles, changeOf } from "../bin/thread-files.mjs";
 
 async function project() {
-  const dir = await mkdtemp(join(tmpdir(), "threads-tui-"));
+  const dir = await mkdtemp(join(tmpdir(), "thread-files-"));
   await mkdir(join(dir, "threads"));
   return dir;
 }
@@ -130,7 +130,7 @@ test("報告の印の出入りを拾い、印の変化では status.json も読�
   }
 });
 
-test("書きかけの JSON は前の値を残し、次の見比べで読み直す", async () => {
+test("書きかけの JSON は前の値を残し、次の見比べで読み直す。読めないファイルの名前を理由に書く", async () => {
   const dir = await project();
   try {
     await thread(dir, "t1", { status: { status: "waiting", at: "a", summary: "前" } });
@@ -142,6 +142,7 @@ test("書きかけの JSON は前の値を残し、次の見比べで読み直�
     await files.refresh("t1");
     assert.equal(files.threads()[0].report.summary, "前");
     assert.equal(files.errors().length, 1);
+    assert.match(files.errors()[0], /^threads\/t1\/status\.json を JSON として読めません: /);
     await writeFile(path, JSON.stringify({ status: "done", at: "b", summary: "後" }));
     await touch(path, 10);
     await files.sweep();
@@ -152,13 +153,33 @@ test("書きかけの JSON は前の値を残し、次の見比べで読み直�
   }
 });
 
-test("threads/ がまだ無い project は空", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "threads-tui-"));
+test("読めないファイルのある thread は、ほかのファイルの知らせでも読めないまま理由を消さない", async () => {
+  const dir = await project();
   try {
+    await thread(dir, "t1", { status: { status: "waiting", at: "a", summary: "前" } });
     const files = new ThreadFiles(dir);
     await files.loadAll();
-    await files.sweep();
-    assert.deepEqual(files.threads(), []);
+    const path = join(dir, "threads", "t1", "status.json");
+    await writeFile(path, "{\"status\":");
+    await touch(path, 5);
+    await files.handleWatch("t1/status.json");
+    assert.equal(files.errors().length, 1);
+    // 質問の書き込みの知らせ（question.md だけを見る）でも、壊れた status.json を読み直して理由を残す
+    await writeFile(join(dir, "threads", "t1", "question.md"), "# 問い\n");
+    await files.handleWatch("t1/question.md");
+    assert.equal(files.errors().length, 1);
+    assert.equal(files.threads()[0].question, null, "読めない間は前の値のまま");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("threads/ が無ければ読み込みに失敗する（bin/open が作るので、無いのは壊れた project）", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "thread-files-"));
+  try {
+    const files = new ThreadFiles(dir);
+    await assert.rejects(files.loadAll(), { code: "ENOENT" });
+    await assert.rejects(files.sweep(), { code: "ENOENT" });
   } finally {
     await rm(dir, { recursive: true });
   }

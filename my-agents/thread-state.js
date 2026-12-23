@@ -14,7 +14,7 @@ export function currentReportOf(text) {
   return m ? { status: m[1], at: m[2] } : null;
 }
 
-// 一覧（main.js）・pj ls（bin/pj-ls.mjs）・sidebar（my-agents/coordinator.js）が同じ thread を同じ値で読むよう、読む規則をここに置く。
+// 一覧（main.js）・pj ls（bin/thread-files.mjs）・sidebar（my-agents/coordinator.js）が同じ thread を同じ値で読むよう、読む規則をここに置く。
 // ファイルを読む手段（herdr の readTextFile・node の fs）だけを各自に残す。
 
 // threads/ の直下の名前のうち、読む thread の id（t<数字>）を古い順に。片付けた .deleted/ はここで外れる
