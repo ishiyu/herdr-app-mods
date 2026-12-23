@@ -26,15 +26,15 @@
 
 ## project-threads の一覧を terminal で開く（project-threads-tui）
 
-[project-threads-tui](project-threads-tui/) は、project-threads の一覧（mod）と同じ情報を、terminal の中で動く画面（node と [Ink](https://github.com/vadimdemedes/ink)）として出すもの。rex（Superlogical の terminal）の pane に置く想定で作った。mod ではないので `~/.config/herdr-app/mods/` には置かず、この repo の中から直接動かす。どの thread をどの見出し・タブに入れるか、回答の 1 行の形、送信済みの印を出す条件は、mod と同じ `project-threads/state.js`・`answer.js`・`question-view.js` を import して使う（写しは作らない）。
+[project-threads-tui](project-threads-tui/) は、project-threads の一覧（mod）と同じ情報を、terminal の中で動く画面（node と [Ink](https://github.com/vadimdemedes/ink)）として出すもの。rex（Superlogical の terminal）の pane に置く想定で作った。mod ではないので `~/.config/herdr-app/mods/` には置かず、この repo の中から直接動かす。一覧と thread の状態は中核の `pj ls --json --watch` から読み、thread の画面は `pj attach`、回答欄の答えは `pj answer` で扱う（`pj` は TUI のフォルダからの相対パス `../project-threads/bin/pj` で呼ぶ）。hc・Herdr・Tern と thread のファイル・`project.json` には直接触らない。どの thread をどの見出し・タブに入れるかは `pj ls` が決めた値（`group`・`tab`・`summary`・`tabs`）をそのまま描き、自分では判定しない。回答の 1 行の形、送信済みの印を出す条件と、色・ラベル・経過時間などの表示は、mod と同じ `project-threads/state.js`・`answer.js`・`question-view.js` を import して使う（写しは作らない）。
 
 - 入れ方: `pnpm -C project-threads-tui install`（依存は `package.json` で版を固定し、`pnpm-lock.yaml` を git に入れる）。node 22 以上
 - 起動: `node project-threads-tui/main.mjs <project のフォルダ>`（1 project に 1 つ）。rex では、shell の pane で `project-threads-tui/open-in-rex.sh <project のフォルダ> [幅の割合（%）]` を打つと、その pane の右に開く（`rex split --focus=false`。打った shell の PATH を写す）
-- 出すもの: ヘッダ（project の名前・未回答の質問の数・thread の数・umbrella）、4 つのタブ（要対応・作業中・待ち・対応完了）と件数、見出しごとの行（id・質問／回答を送信済みの印・題名・モデル・context の大きさ・経過時間と、質問の一言か報告の要約）。質問（`question.md`）のある行で Enter を押すと質問の Markdown を開く（見出しは太字と下の線、推奨の選択肢は色と「推奨」の印、表は日本語の幅で桁をそろえる）
-- 回答欄: 質問を読んでいる間に選択肢の記号（`A`〜`Z`、小文字も可）を押すと、回答欄の先頭に `A。` を入れて回答欄へ移る。選択肢でない文字（日本語の確定など）を打つと、回答欄へ移ってそのまま入る。Enter は改行、`Ctrl+S` で送る（kitty keyboard protocol で ⌘ が届く terminal では ⌘Enter も）。`Tab` で質問と回答欄を行き来し、`Esc` で一覧に戻る。送るのは mod と同じく coordinator の `bin/answer`（`project.json` の `coordinator.bin`）で、1 行の形も同じ `<id> は <答え>（一覧の回答欄から）`。日本語の変換は terminal が受け持ち、TUI は回答欄のカーソルの位置に terminal のカーソルを置く（変換中の文字がそこに出る）
+- 出すもの: ヘッダ（project の名前・未回答の質問の数・thread の数・umbrella）、4 つのタブ（要対応・作業中・待ち・対応完了）と件数、見出しごとの行（id・質問／回答を送信済みの印・題名・モデル・context の大きさ・経過時間と、質問の一言か報告の要約）。質問（`question.md`）のある行で Enter を押すと質問の Markdown を開く（見出しは太字と下の線、推奨の選択肢は色と「推奨」の印、表は日本語の幅で桁をそろえる）。それ以外の行で Enter を押すと、`pj attach` で thread の画面を開く（Ink の画面を止めて端末を渡し、戻ったら描き直す）。開けなければ（terminal が動いていないなど）、`pj attach` の理由を一覧の上に一言で出す
+- 回答欄: 質問を読んでいる間に選択肢の記号（`A`〜`Z`、小文字も可）を押すと、回答欄の先頭に `A。` を入れて回答欄へ移る。選択肢でない文字（日本語の確定など）を打つと、回答欄へ移ってそのまま入る。Enter は改行、`Ctrl+S` で送る（kitty keyboard protocol で ⌘ が届く terminal では ⌘Enter も）。`Tab` で質問と回答欄を行き来し、`Esc` で一覧に戻る。送るのは `pj answer`（mod と同じ `bin/answer`）で、1 行の形も同じ `<id> は <答え>（一覧の回答欄から）`。送れなければ `pj answer` の理由を回答欄の下に出す（待ちの上限は 150 秒）。日本語の変換は terminal が受け持ち、TUI は回答欄のカーソルの位置に terminal のカーソルを置く（変換中の文字がそこに出る）
 - 一覧のキー: `↑↓`（`j` `k`）で行、`←→`（`h` `l`・`Tab`）か `1`〜`4` でタブ、`q` か `Ctrl+C` で終わる
-- 読み方: terminal の状態は `hc events --json` を子のプロセスとして 1 本流して受ける（周期的な `hc ls` はしない。hc には書き込まない）。threads/ のファイルは変わったものだけ読む。きっかけは thread の terminal が増えたこと、threads/ の監視（`fs.watch`。macOS では FSEvents）、30 秒ごとの stat の見比べ（mtime・size・inode が変わったファイルだけ開く）。node はファイルを開くたびにセキュリティ製品に待たされうるため。初回は全部の thread を同時に 4 本ずつ読み、新しい thread から出す。`node project-threads-tui/main.mjs --measure-load [--concurrency N] <project のフォルダ>` で初回の読み込みの時間を測れる
-- mod にあって、まだ無いもの: 行を押して thread の画面を開く（`hc attach`）・タブで開く・停止、最後の報告のファイルを開く（質問が回答済みになった後は報告の要約だけを出す）、方針（自律的にやってよいこと・確認すること）の欄
+- 読み方: `pj ls <project> --json --watch` を子のプロセスとして 1 本流し、届いた一覧の行を描く（変わったときだけ届くので、何も起きていない間は何もしない。監視の仕組みは「project-threads の入口 `pj`」の節）。`pj ls` の stderr の最後の 1 行を画面の上にエラーとして出し、次の一覧の行を受けたら消す。`pj ls` が終わったら、理由を出して 2 秒後につなぎ直す。経過時間の表示は 30 秒ごとに描き直して進める
+- mod にあって、まだ無いもの: タブで開く・停止、最後の報告のファイルを開く（質問が回答済みになった後は報告の要約だけを出す）、方針（自律的にやってよいこと・確認すること）の欄
 - テスト: `pnpm -C project-threads-tui test`（`node --test project-threads-tui/tests/*.test.mjs`）
 
 ## project-threads の「自律的にやってよいこと」「確認すること」
@@ -101,18 +101,21 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 
 ## project-threads と hc の境目
 
-`bin/` のスクリプトは hc を直接呼ばず、`bin/_host.sh` の `host_*` だけを使う。別の terminal で動かすときは、同じ関数を持つ実装に替える。Claude Code の画面や会話の記録の読み方は `bin/_lib.sh` にあり、host には入れない。
+`bin/` のスクリプトは hc を直接呼ばず、`bin/_host.sh` の `host_*` だけを使う。別の terminal で動かすときは、同じ関数を持つ実装に替える。`hc events --json` の行の読み替え（`bin/hc-events.mjs`・`bin/hc-terminals.mjs`）は `host_events` の hc の実装の一部で、`pj ls --watch` の本体は hc の行の形を知らない。Claude Code の画面や会話の記録の読み方は `bin/_lib.sh` にあり、host には入れない。
 
 `bin/` は Herdr アプリ（`herdr-app`）も直接呼ばない。一覧の pane を割って開く・前回の一覧の pane を閉じる・進み具合のタブを開くか選ぶ処理は、Herdr の画面の側の処理の置き場 `herdr/` のスクリプト（`herdr/open-list`・`herdr/open-overview`）にある。`bin/open`・`bin/overview` は、Herdr アプリの terminal の中（環境変数 `HERDR_SESSION` がある）でだけそれを呼ぶ。それ以外では一覧・タブを開かない旨を stderr に出して、coordinator の起動・進み具合の取り直しはそのまま進める。一覧の pane を開けなくても project は開く。開いた pane の番号は `herdr/open-list` が stdout で返し、`bin/open` が `project.json` の `listPane` に記録する。一覧を開かなかったとき（Herdr アプリの外・開けなかった）は記録を消す（古い番号が別の pane に使われた後に、その pane を閉じないため）。
 
 ## project-threads の入口 `pj`
 
-`bin/pj` は `bin/` のスクリプトを呼び分ける入口。`pj open`・`pj start`・`pj message`・`pj report` は、後ろの引数をそのまま `bin/<サブコマンド>` に渡す。`bin/` のスクリプトはいまのパスのまま使える（`project.json` の `coordinator.bin` と、動いている coordinator・thread の prompt が絶対パスで呼ぶ）。`pj` は symlink から呼んでも、symlink の先の `bin/` を使う。
+`bin/pj` は `bin/` のスクリプトを呼び分ける入口。`pj open`・`pj start`・`pj message`・`pj report`・`pj answer` は、後ろの引数をそのまま `bin/<サブコマンド>` に渡す（`pj answer` は一覧の回答欄の答えを送る `bin/answer`。TUI が使う）。`bin/` のスクリプトはいまのパスのまま使える（`project.json` の `coordinator.bin` と、動いている coordinator・thread の prompt が絶対パスで呼ぶ）。`pj` は symlink から呼んでも、symlink の先の `bin/` を使う。
 
-- `pj ls <project のフォルダ> [--json]`: thread の一覧を出す。`--json` は、一覧のタブ（要対応・作業中・待ち・対応完了）の判定まで済ませた JSON（`version`・`project`・`watch`・`tabs`・`threads`）。`watch` は、一覧が変わりうるときに中身が変わるフォルダの絶対パス（いまは `<project のフォルダ>/threads`）。my-agents はここを監視して読み直す。画面（TUI・後で作る Tern のプラグイン）と my-agents が、thread のファイルの置き場所や判定の写しを持たずに同じ一覧を読むための形。`--json` が無ければ、タブ・見出し・id・題名・要約をタブ区切りで出す
-  - 本体は `bin/pj-ls.mjs`（node）。判定は `state.js`（`rowsOf`・`tabOf`・`tabCountsOf` など）をそのまま使い、thread のファイルは一覧の mod（`main.js` の thread の読み込み）と同じものを同じ意味で読む。terminal の様子は `bin/_host.sh` の `host_terminals` から取る（thread の動いている terminal の分だけ host に問う）
+- `pj ls <project のフォルダ> [--json]`: thread の一覧を出す。`--json` は、一覧のタブ（要対応・作業中・待ち・対応完了）の判定まで済ませた JSON（`version`・`project`・`umbrella`・`watch`・`tabs`・`threads`）。`watch` は、一覧が変わりうるときに中身が変わるフォルダの絶対パス（いまは `<project のフォルダ>/threads`）。my-agents はここを監視して読み直す。画面（TUI・後で作る Tern のプラグイン）と my-agents が、thread のファイルの置き場所や判定の写しを持たずに同じ一覧を読むための形。thread ごとに見出し（`group`）・タブ（`tab`）・要約（`summary`）のほか、画面が thread のファイルを読まずに描けるよう、モデル（`model`）・質問の題名（`question`）と全文（`questionText`）・最後の報告（`report`。`contextTokens` を含む）を出す。`report` の項目は `status.json` に欠けていても消さずに null にする。`--json` が無ければ、タブ・見出し・id・題名・要約をタブ区切りで出す
+  - 本体は `bin/pj-ls.mjs`（node）。判定は `state.js`（`rowsOf`・`tabOf`・`tabCountsOf` など）をそのまま使い、thread のファイルは `bin/thread-files.mjs` が一覧の mod（`main.js` の thread の読み込み）と同じ規則（`state.js` の `threadIdsOf`・`threadOf`）で読む。terminal の様子は `bin/_host.sh` の `host_terminals` から取る（thread の動いている terminal の分だけ host に問う）
   - `version` は、項目を消す・意味を変えるときだけ上げる。項目を足すだけなら上げない
-  - host から terminal の様子を読めなければ、全部を止まった thread として出さずに失敗する
+  - host から terminal の様子を読めない・10 秒待っても応答が無いときは、全部を止まった thread として出さずに失敗する。`threads/` が無い・壊れた `thread.json`・`status.json`・`project.json` があるときも、誤った一覧を出さずに、読めなかったファイルを 1 行出して失敗する
+- `pj ls <project のフォルダ> --json --watch`: 一覧の JSON（`--json` と同じもの）を改行の無い 1 行に詰めて、起動してすぐ 1 行出し、その後は中身が変わったときだけ 1 行出し続ける（TUI が使う）。`--watch` は `--json` と一緒のときだけ受ける
+  - 変化の受け方: terminal の変化は `bin/_host.sh` の `host_events`（host の terminal 全部の様子を変わるたびに 1 行で流す。hc では `hc events --json` を `bin/hc-events.mjs` で `host_terminals` と同じ形に読み替える）で、`threads/` と `project.json` の変化は project のフォルダの `fs.watch`（macOS では FSEvents）で受ける。取りこぼしに備えて 30 秒ごとに stat で見比べ（変わったファイルだけ開く）、動いている thread の terminal のうち `thread.json` をまだ読めていないものは 1 秒おきに読み直す。何も起きていない間は host に問い合わせず、ファイルも読み直さない。周期的に `pj ls --json` を呼ぶ形は、thread 32 の project で 1 回 CPU 0.19〜0.32 秒かかり、何も起きていない間も CPU を使い続けるので取らない
+  - 読めないファイルがある間は、理由を stderr に 1 行出してその回の一覧を出さずに監視を続け、直ったら次の変化で出す。host から変化を受けられなくなったら、理由を stderr に 1 行出して 1 で終わる（つなぎ直すのは呼び出し側）
 - `pj attach <project のフォルダ> <thread の id>`: thread の terminal の画面を開く（`host_attach`。hc なら `hc attach`）。thread が無い・`thread.json` に terminal が無い・terminal が動いていないときは、理由を出して失敗する
 
 ## project-threads の done の後の入力と報告の印
