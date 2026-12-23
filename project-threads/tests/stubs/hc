@@ -263,6 +263,9 @@ hc() (
       # 本物は terminal の JSON を stdout に出す
       printf '{"address":"%s"}\n' "$terminal"
       ;;
+    attach)
+      # 本物は user が離れるまで画面を出す。記録だけ残して戻る
+      ;;
     *)
       echo "stub hc: 知らないコマンド $cmd" >&2
       exit 2

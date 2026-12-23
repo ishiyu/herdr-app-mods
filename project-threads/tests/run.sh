@@ -8463,6 +8463,173 @@ test_stub_hc_replaces_terminal_state_without_overwriting() {
   eq "$file" "${files[*]}" "状態のフォルダの get- で始まるファイル"
 }
 
+# --- pj
+
+# make_project の project に thread を置く。terminal は thread.json に書くだけで、動いているかは live_terminal で決める
+pj_thread() { # <id> <terminal>
+  mkdir -p "$PROJECT/threads/$1"
+  jq -n --arg id "$1" --arg terminal "$2" '{id: $id, title: "題 \($id)", terminal: $terminal, startedAt: "2026-12-01T00:00:00Z"}' \
+    > "$PROJECT/threads/$1/thread.json"
+}
+live_terminal() { # <terminal> <agent の状態>
+  jq -n --arg t "$1" --arg s "$2" '{address: $t, state: "live", cwd: "/somewhere", status: {app: "claude-code", state: $s}}' \
+    > "$STUB_STATE/get-$1.json"
+}
+# pj ls は node が host_terminals の bash を起こすので、偽物の記録の fd 9 が届かない（overview のテストと同じ）
+pj_ls() {
+  STUB_LOG_FD9='' "$BIN/pj" ls "$@"
+}
+
+test_pj_shows_usage_for_missing_or_unknown_subcommand() {
+  make_project
+  fails "$BIN/pj"
+  [[ "$ERR" == *"pj ls <project のフォルダ> [--json]"* && "$ERR" == *"pj attach <project のフォルダ> <id>"* ]] || ng "usage が出ていない: $ERR"
+  fails "$BIN/pj" bogus
+  [[ "$ERR" == *"pj open <name>"* ]] || ng "知らないサブコマンドで usage が出ていない: $ERR"
+  fails pj_ls "$T/nowhere"
+  fails pj_ls "$PROJECT" --yaml
+  fails "$BIN/pj" attach "$PROJECT" .deleted
+}
+
+# open・start・report・message は bin/ の同じ名前のスクリプトに引数をそのまま渡す。別の場所に置いた symlink から呼んでも
+# bin/ を使う（coordinator.bin が bin/ を指す）。report の後の pj ls は、bin/ が書いた記録を一覧の判定まで済ませて読む
+test_pj_passes_subcommands_to_bin() {
+  mkdir -p "$T/links"
+  ln -s "$BIN/pj" "$T/links/pj"
+  local pj="$T/links/pj" out
+  (cd "$REPO" && HC_TERMINAL_ID=t100 HERDR_SESSION=s1 HOME="$T/home" "$pj" open demo 2>/dev/null) || ng "pj open が失敗"
+  eq "t100" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "pj open の coordinator の terminal"
+  eq "$BIN" "$(jq -r .coordinator.bin "$PROJECT/project.json")" "pj open が使った bin/"
+  eq "pLIST" "$(jq -r .listPane "$PROJECT/project.json")" "pj open の一覧の pane"
+  printf 'README を直す\n' > "$T/brief.md"
+  out="$(HC_TERMINAL_ID=t100 "$pj" start "$PROJECT" "README の修正" "$T/brief.md")" || ng "pj start が失敗"
+  eq "THREAD_ID=t001
+TERMINAL=t900
+DIR=$PROJECT/threads/t001" "$out" "pj start の出力"
+  HC_TERMINAL_ID=t900 "$pj" report needs-you "案を選んでほしい" >/dev/null || ng "pj report が失敗"
+  eq "needs-you 案を選んでほしい" "$(jq -r '"\(.status) \(.summary)"' "$PROJECT/threads/t001/status.json")" "pj report の記録"
+  out="$(STUB_LOG_FD9='' "$pj" ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq '{"要対応":1,"作業中":0,"待ち":0,"対応完了":0}' "$(jq -c .tabs <<<"$out")" "report の後のタブの件数"
+  eq "t001 あなた待ち t900 案を選んでほしい" "$(jq -r '.threads[] | "\(.id) \(.group) \(.terminal) \(.summary)"' <<<"$out")" "report の後の行"
+  : > "$STUB_LOG"
+  "$pj" message "$PROJECT" t001 "案 1 で進めて" >/dev/null || ng "pj message が失敗"
+  logged '["hc","send","t900","<hc from=\"t100\">案 1 で進めて</hc>"]'
+}
+
+# 見出し・タブ・要約は一覧（state.js）の決まりで付け、並びは見出しの順、同じ見出しの中は新しい id が上。
+# thread.json の無い thread と threads/.deleted/ は出さない。terminal の様子は thread の動いている terminal の分だけ host に問う
+test_pj_ls_json_lists_threads_with_tabs() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 working
+  pj_thread t007 t907
+  live_terminal t907 working
+  pj_thread t002 t902
+  live_terminal t902 blocked
+  printf '<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n' > "$PROJECT/threads/t002/question.md"
+  # terminal が止まった thread には最後の報告を出す
+  pj_thread t003 t903
+  jq -n '{status: "done", summary: "直した", at: "2026-12-01T01:00:00Z", detail: "/d/r.md", contextTokens: 5}' > "$PROJECT/threads/t003/status.json"
+  pj_thread t004 t904
+  live_terminal t904 idle
+  jq -n '{status: "done", summary: "終えた", at: "2026-12-01T02:00:00Z"}' > "$PROJECT/threads/t004/status.json"
+  echo "done 2026-12-01T02:00:00Z" > "$PROJECT/threads/t004/report-current"
+  mkdir -p "$PROJECT/threads/t005" "$PROJECT/threads/.deleted/t006"
+  echo '{"id":"t006","title":"片付けた","terminal":"t906"}' > "$PROJECT/threads/.deleted/t006/thread.json"
+  live_terminal t906 working
+  live_terminal t905 working
+  local out
+  out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq "$(jq -Scn --arg p "$PROJECT" '{version: 1, project: $p, tabs: {"要対応": 1, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
+      {id: "t002", title: "題 t002", startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "許可待ち", terminal: "t902", status: "blocked",
+       summary: "", report: null, question: "どちらで進めるか"},
+      {id: "t007", title: "題 t007", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t907", status: "working",
+       summary: "", report: null, question: null},
+      {id: "t001", title: "題 t001", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t901", status: "working",
+       summary: "", report: null, question: null},
+      {id: "t004", title: "題 t004", startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "報告済み", terminal: "t904", status: "idle",
+       summary: "終えた", report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null}, question: null},
+      {id: "t003", title: "題 t003", startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "停止", terminal: null, status: null,
+       summary: "最後の報告 done: 直した", report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md"}, question: null}]}')" \
+    "$(jq -Sc . <<<"$out")" "pj ls --json"
+  logged '["hc","ls","--json"]'
+  not_logged '"get","t905"'
+  not_logged '"get","t906"'
+  not_logged '"get","t903"'
+}
+
+test_pj_ls_prints_table() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 working
+  pj_thread t003 t903
+  jq -n '{status: "done", summary: "直した", at: "2026-12-01T01:00:00Z"}' > "$PROJECT/threads/t003/status.json"
+  local out
+  out="$(pj_ls "$PROJECT")" || ng "pj ls が失敗"
+  # 要約の無い行も、列の数をそろえて末尾にタブを置く
+  eq "$(printf '%s\t%s\t%s\t%s\t%s\n' タブ 見出し id 題名 要約 作業中 作業中 t001 "題 t001" "" 対応完了 停止 t003 "題 t003" "最後の報告 done: 直した")" \
+    "$out" "pj ls の表"
+}
+
+# thread が terminal を持たなければ host に問わない。0 件のタブも出す
+test_pj_ls_without_threads_does_not_ask_host() {
+  make_project
+  local out
+  out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq '[{"要対応":0,"作業中":0,"待ち":0,"対応完了":0},[]]' "$(jq -c '[.tabs, .threads]' <<<"$out")" "thread の無い一覧"
+  not_logged '"hc"'
+}
+
+# host から terminal の様子を読めなければ、全部を止まった thread として出さずに失敗する
+test_pj_ls_fails_when_host_fails() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 working
+  touch "$STUB_STATE/ls-fails"
+  fails pj_ls "$PROJECT" --json
+  [[ "$ERR" == *"thread の terminal の様子を host から読めませんでした"*"connection refused"* ]] || ng "理由が出ていない: $ERR"
+  rm "$STUB_STATE/ls-fails"
+  touch "$STUB_STATE/get-error"
+  fails pj_ls "$PROJECT" --json
+  [[ "$ERR" == *"thread の terminal の様子を host から読めませんでした"* ]] || ng "hc get の失敗で理由が出ていない: $ERR"
+}
+
+test_pj_attach_opens_live_thread_terminal() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 idle
+  "$BIN/pj" attach "$PROJECT" t001 || ng "pj attach が失敗"
+  logged '["hc","attach","t901"]'
+}
+
+test_pj_attach_fails_without_thread_or_live_terminal() {
+  make_project
+  fails "$BIN/pj" attach "$PROJECT" t001
+  [[ "$ERR" == *"thread t001 がありません"* ]] || ng "thread が無い理由: $ERR"
+  mkdir -p "$PROJECT/threads/t002"
+  echo '{"id":"t002","title":"起動しきれなかった"}' > "$PROJECT/threads/t002/thread.json"
+  fails "$BIN/pj" attach "$PROJECT" t002
+  [[ "$ERR" == *"thread t002 の thread.json に terminal がありません"* ]] || ng "terminal が無い理由: $ERR"
+  pj_thread t003 t903
+  fails "$BIN/pj" attach "$PROJECT" t003
+  [[ "$ERR" == *"thread t003 の terminal（t903）は動いていません"* ]] || ng "terminal が無くなった理由: $ERR"
+  pj_thread t004 t904
+  echo '{"address":"t904","state":"finished"}' > "$STUB_STATE/get-t904.json"
+  fails "$BIN/pj" attach "$PROJECT" t004
+  [[ "$ERR" == *"thread t004 の terminal（t904）は動いていません"* ]] || ng "terminal が終わった理由: $ERR"
+  touch "$STUB_STATE/get-error"
+  fails "$BIN/pj" attach "$PROJECT" t004
+  [[ "$ERR" == *"thread t004 の terminal（t904）の様子を host から読めませんでした"* ]] || ng "host が読めない理由: $ERR"
+  not_logged '"attach"'
+}
+
+# pj ls・pj attach は terminal の様子と開き方を host（bin/_host.sh）から取り、hc を直接呼ばない
+test_pj_does_not_call_hc_directly() {
+  local found
+  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send)' "$BIN/pj" "$BIN/pj-ls.mjs" || true)"
+  eq "" "$found" "pj の hc の直接の呼び出し"
+}
+
 # --- herdr/（Herdr アプリの画面の側）
 
 test_herdr_open_list_closes_old_pane_and_prints_new_pane() {

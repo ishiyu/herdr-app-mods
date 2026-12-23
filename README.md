@@ -105,6 +105,16 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 
 `bin/` は Herdr アプリ（`herdr-app`）も直接呼ばない。一覧の pane を割って開く・前回の一覧の pane を閉じる・進み具合のタブを開くか選ぶ処理は、Herdr の画面の側の処理の置き場 `herdr/` のスクリプト（`herdr/open-list`・`herdr/open-overview`）にある。`bin/open`・`bin/overview` は、Herdr アプリの terminal の中（環境変数 `HERDR_SESSION` がある）でだけそれを呼ぶ。それ以外では一覧・タブを開かない旨を stderr に出して、coordinator の起動・進み具合の取り直しはそのまま進める。一覧の pane を開けなくても project は開く。開いた pane の番号は `herdr/open-list` が stdout で返し、`bin/open` が `project.json` の `listPane` に記録する（Herdr アプリの外で開いたときは、前回の pane を閉じていないので記録を残す）。
 
+## project-threads の入口 `pj`
+
+`bin/pj` は `bin/` のスクリプトを呼び分ける入口。`pj open`・`pj start`・`pj message`・`pj report` は、後ろの引数をそのまま `bin/<サブコマンド>` に渡す。`bin/` のスクリプトはいまのパスのまま使える（`project.json` の `coordinator.bin` と、動いている coordinator・thread の prompt が絶対パスで呼ぶ）。`pj` は symlink から呼んでも、symlink の先の `bin/` を使う。
+
+- `pj ls <project のフォルダ> [--json]`: thread の一覧を出す。`--json` は、一覧のタブ（要対応・作業中・待ち・対応完了）の判定まで済ませた JSON（`version`・`project`・`tabs`・`threads`）。画面（TUI・後で作る Tern のプラグイン）と my-agents が、thread のファイルの置き場所や判定の写しを持たずに同じ一覧を読むための形。`--json` が無ければ、タブ・見出し・id・題名・要約をタブ区切りで出す
+  - 本体は `bin/pj-ls.mjs`（node）。判定は `state.js`（`rowsOf`・`tabOf`・`tabCountsOf` など）をそのまま使い、thread のファイルは一覧の mod（`main.js` の thread の読み込み）と同じものを同じ意味で読む。terminal の様子は `bin/_host.sh` の `host_terminals` から取る（thread の動いている terminal の分だけ host に問う）
+  - `version` は、項目を消す・意味を変えるときだけ上げる。項目を足すだけなら上げない
+  - host から terminal の様子を読めなければ、全部を止まった thread として出さずに失敗する
+- `pj attach <project のフォルダ> <thread の id>`: thread の terminal の画面を開く（`host_attach`。hc なら `hc attach`）。thread が無い・`thread.json` に terminal が無い・terminal が動いていないときは、理由を出して失敗する
+
 ## project-threads の done の後の入力と報告の印
 
 thread の最後の報告が、続きの依頼を受けないまま残っていることは、thread のフォルダの `report-current`（`<status> <報告の時刻>` の 1 行。報告の印）で表す。一覧・`cleanup`・`start` の「並行して動く thread」はこのファイルを読む。hc の terminal のラベル（`report`・`report.at`）は、thread のフォルダを見ない sidebar（`my-agents` の `kids.js`）のための写し。一覧の mod と `my-agents` の件数は、ラベルの時刻の変化を `threads/` を読み直すきっかけにも使う（`threads/` の監視が止まっても報告が遅れないように）が、判定には使わない。`bin/` は印のファイルを変えてからラベルを変える。
