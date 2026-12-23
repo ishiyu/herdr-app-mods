@@ -6,7 +6,7 @@
 //   印: {bin}・{project}・{rules_dir} はそのまま置き換える。{rules_repos} は <repo> の並び、{thread_rules} の行は thread 用の
 //   決まりの節、{auto_memory} は project を置いた repo の auto-memory の索引のパス。写す物・索引が無ければその行ごと書かない
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export type Context = {
@@ -179,7 +179,9 @@ function main(args: string[]): void {
   for (let i = 0; i < pairs.length; i += 2) writeFileSync(pairs[i + 1], renderPrompt(pairs[i], ctx));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// node は import.meta.url を symlink を解いたパスにし、process.argv[1] は解かない。呼ぶパスに symlink が入っても
+// main を呼ぶよう、実体のパスどうしで比べる（呼ばれないと何も書かずに 0 で終わり、呼び出し側が気づけない）
+if (realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     main(process.argv.slice(2));
   } catch (e) {
