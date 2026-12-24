@@ -8781,7 +8781,7 @@ test_umbrella_keeps_messages_and_format_of_bash_version() {
   run_umbrella "$PROJECT" ishiyu/demo#5 2> "$T/err" > /dev/null
   eq 1 "$?" "gh repo view が失敗したときの終了コード"
   eq "gh: not logged in
-project を置いた repo（${REPO}）を gh repo view で読めません" "$(cat "$T/err")" "gh repo view が失敗したときの理由"
+project を置いた repo（${REPO}）を gh repo view で読めません: 終了コード 1" "$(cat "$T/err")" "gh repo view が失敗したときの理由"
   rm "$STUB_STATE/gh-fails"
   run_umbrella "$PROJECT" ishiyu/other#5 2> "$T/err" > /dev/null
   eq 1 "$?" "ほかの repo の issue の終了コード"
@@ -8790,7 +8790,7 @@ project を置いた repo（${REPO}）を gh repo view で読めません" "$(ca
   run_umbrella "$PROJECT" ishiyu/demo#999 2> "$T/err" > /dev/null
   eq 1 "$?" "読めない issue の終了コード"
   eq "GraphQL: Could not resolve to an issue or pull request
-ishiyu/demo#999 の issue を読めません（gh issue view が失敗）" "$(cat "$T/err")" "読めない issue の理由"
+ishiyu/demo#999 の issue を読めません（gh issue view が失敗）: 終了コード 1" "$(cat "$T/err")" "読めない issue の理由"
 
   local usage="usage: $BIN/umbrella <project のフォルダ> <owner/repo#番号 | issue の URL>
        $BIN/umbrella <project のフォルダ> --clear"
