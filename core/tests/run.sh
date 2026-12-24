@@ -4076,6 +4076,7 @@ test_pr_watch_records_pr_and_tells_queue_and_merge() {
   gh_prs "[$(pr_entry 50 tmp/pushed OPEN false SUCCESS)]"
   : > "$STUB_LOG"
   pr_watch || ng "pr-watch が失敗"
+  [[ ! -e "$PROJECT/notices.jsonl" ]] || ng "知らせを送っていないのに notices.jsonl に記録した"
   eq 1 "$(grep -c '"api","graphql"' "$STUB_LOG")" "gh を呼んだ回数"
   logged '"v0=tmp/pushed"'
   not_logged 'tmp/local'
@@ -4094,6 +4095,9 @@ test_pr_watch_records_pr_and_tells_queue_and_merge() {
   pr_watch
   logged '"send","t100","'"$PR_HEAD"'PR #50（o/r）が merge queue に入った（t001「README の修正」）"'
   logged '["send-from",""]'
+  # 送った知らせは status が後から見せるので、1 件 1 行で記録する
+  eq 'pr PR #50（o/r）が merge queue に入った（t001「README の修正」）' "$(jq -r '"\(.kind) \(.text)"' "$PROJECT/notices.jsonl")" "記録した知らせ"
+  [[ "$(jq -r .at "$PROJECT/notices.jsonl")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || ng "記録の時刻の形: $(cat "$PROJECT/notices.jsonl")"
   gh_prs "[$(pr_entry 50 tmp/pushed MERGED false SUCCESS)]"
   : > "$STUB_LOG"
   pr_watch
@@ -4157,11 +4161,34 @@ test_pr_watch_resends_notice_when_coordinator_is_away() {
   pr_watch 2>/dev/null
   not_logged '"send"'
   [[ -s "$PROJECT/pr-notice-pending" ]] || ng "送れなかった知らせを残していない"
+  [[ ! -e "$PROJECT/notices.jsonl" ]] || ng "送れなかった知らせを notices.jsonl に記録した"
   coordinator_alive
   gh_prs "[$(pr_entry 70 tmp/a MERGED false SUCCESS)]"
   pr_watch
   logged '"send","t100","'"$PR_HEAD"'PR #70（o/r）が merge queue に入った（t001「README の修正」） / PR #70（o/r）がマージされた'
   [[ ! -e "$PROJECT/pr-notice-pending" ]] || ng "送った後も残っている"
+  # 送れずに残していた前の知らせも、送った 1 件として記録する
+  eq "pr PR #70（o/r）が merge queue に入った（t001「README の修正」）
+pr PR #70（o/r）がマージされた（t001「README の修正」は残っている。片付けは user の /pj:merged か引き継ぎのとき）" \
+    "$(jq -r '"\(.kind) \(.text)"' "$PROJECT/notices.jsonl")" "記録した知らせ"
+}
+
+# 送った知らせを notices.jsonl に記録できなくても、送ったことに変わりはないので、終了コードと pr-notice-pending の扱いは変えない。
+# 記録できないのは notices.jsonl がフォルダのとき
+test_pr_watch_sends_even_when_notices_cannot_be_recorded() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local a
+  a="$(make_worktree a)"
+  push_branch tmp/a
+  done_thread t900 "$a"
+  gh_prs "[$(pr_entry 71 tmp/a OPEN true SUCCESS)]"
+  mkdir "$PROJECT/notices.jsonl"
+  : > "$STUB_LOG"
+  pr_watch 2> "$T/err" || ng "記録できないと pr-watch が失敗した"
+  logged '"send","t100","'"$PR_HEAD"'PR #71（o/r）が merge queue に入った（t001「README の修正」）"'
+  [[ ! -e "$PROJECT/pr-notice-pending" ]] || ng "送ったのに pr-notice-pending に残した"
+  [[ "$(cat "$T/err")" == *"notices.jsonl に記録できませんでした"* ]] || ng "理由が出ていない: $(cat "$T/err")"
 }
 
 # --merged で merge queue 中だった PR は、マージを確かめたら見張りが --merged と同じ判定で片付ける
@@ -5206,12 +5233,16 @@ test_cloud_notice_keeps_pending_until_sent() {
   fails "$BIN/cloud-notice" "$PROJECT" "実装 #2（o/r）の draft PR #5 ができて終わった"
   eq "実装 #1（o/r）のセッションが着手した
 実装 #2（o/r）の draft PR #5 ができて終わった" "$(cat "$PROJECT/cloud-notice-pending")" "送れなかった後の知らせ"
+  [[ ! -e "$PROJECT/notices.jsonl" ]] || ng "送れなかった知らせを notices.jsonl に記録した"
   rm "$STUB_STATE/send-fails"
   : > "$STUB_LOG"
   HC_TERMINAL_ID=t555 "$BIN/cloud-notice" "$PROJECT" || ng "送り直しが失敗"
   logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した / 実装 #2（o/r）の draft PR #5 ができて終わった"'
   logged '["send-from",""]'
   [[ ! -e "$PROJECT/cloud-notice-pending" ]] || ng "送った後も残っている"
+  # 送った知らせは status が後から見せるので、残していた分も含めて 1 件 1 行で記録する
+  eq "cloud 実装 #1（o/r）のセッションが着手した
+cloud 実装 #2（o/r）の draft PR #5 ができて終わった" "$(jq -r '"\(.kind) \(.text)"' "$PROJECT/notices.jsonl")" "記録した知らせ"
   : > "$STUB_LOG"
   "$BIN/cloud-notice" "$PROJECT" || ng "送るものが無いのに失敗"
   not_logged '"send"'
@@ -5238,6 +5269,21 @@ test_cloud_notice_exits_2_when_it_cannot_keep_notice() {
   eq 2 "$?" "残せなかったときの終了コード"
   [[ "$(cat "$T/err")" == "cloud-notice: "* ]] || ng "理由が出ていない: $(cat "$T/err")"
   not_logged '"send"'
+}
+
+# 送った知らせを notices.jsonl に記録できなくても、送ったことに数えて 0 で終え、cloud-notice-pending を消す。
+# 記録できないのは notices.jsonl がフォルダのとき
+test_cloud_notice_counts_as_sent_when_notices_cannot_be_recorded() {
+  open_project 2>/dev/null
+  coordinator_alive
+  echo "実装 #1（o/r）のセッションが着手した" > "$PROJECT/cloud-notice-pending"
+  mkdir "$PROJECT/notices.jsonl"
+  : > "$STUB_LOG"
+  "$BIN/cloud-notice" "$PROJECT" "実装 #2（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  eq 0 "$?" "記録できなかったときの終了コード"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した / 実装 #2（o/r）のセッションが着手した"'
+  [[ ! -e "$PROJECT/cloud-notice-pending" ]] || ng "送ったのに cloud-notice-pending に残した"
+  [[ "$(cat "$T/err")" == *"notices.jsonl に記録できませんでした"* ]] || ng "理由が出ていない: $(cat "$T/err")"
 }
 
 # 送れた後に cloud-notice-pending を消せなくても、送ったことに数えて 0 で終える。2 で終えると常駐が知らせを作り直し、
