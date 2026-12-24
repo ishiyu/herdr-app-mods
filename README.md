@@ -101,7 +101,7 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 
 ## local projects と hc の境目
 
-`bin/` のスクリプトは hc を直接呼ばず、`bin/_host.sh` の `host_*` だけを使う。別の terminal で動かすときは、同じ関数を持つ実装に替える。`hc events --json` の行の読み替え（`bin/hc-events.mjs`・`bin/hc-terminals.mjs`）は `host_events` の hc の実装の一部で、`pj ls --watch` の本体は hc の行の形を知らない。Claude Code の画面や会話の記録の読み方は `bin/_lib.sh` にあり、host には入れない。
+`bin/` のスクリプトは hc を直接呼ばず、`bin/_host.sh` の `host_*` だけを使う。別の terminal で動かすときは、同じ関数を持つ実装に替える。`hc events --json` の行の読み替え（`bin/hc-events.ts`・`lib/host.ts`）は `host_events` の hc の実装の一部で、`pj ls --watch` の本体は hc の行の形を知らない。Claude Code の画面や会話の記録の読み方は `bin/_lib.sh` にあり、host には入れない。
 
 `bin/` は Herdr アプリ（`herdr-app`）も直接呼ばない。一覧の pane を割って開く・前回の一覧の pane を閉じる・進み具合のタブを開くか選ぶ処理は、Herdr の画面の側の処理の置き場 `herdr-mod/src/bin/` のスクリプト（`open-list`・`open-overview`）にある。`bin/open`・`bin/overview` は、Herdr アプリの terminal の中（環境変数 `HERDR_SESSION` がある）でだけそれを呼ぶ。それ以外では一覧・タブを開かない旨を stderr に出して、coordinator の起動・進み具合の取り直しはそのまま進める。一覧の pane を開けなくても project は開く。開いた pane の番号は `open-list` が stdout で返し、`bin/open` が `project.json` の `listPane` に記録する。一覧を開かなかったとき（Herdr アプリの外・開けなかった）は記録を消す（古い番号が別の pane に使われた後に、その pane を閉じないため）。
 
@@ -114,7 +114,7 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
   - `version` は、項目を消す・意味を変えるときだけ上げる。項目を足すだけなら上げない
   - host から terminal の様子を読めない・10 秒待っても応答が無いときは、全部を止まった thread として出さずに失敗する。`threads/` が無い・壊れた `thread.json`・`status.json`・`project.json` があるときも、誤った一覧を出さずに、読めなかったファイルを 1 行出して失敗する
 - `pj ls <project のフォルダ> --json --watch`: 一覧の JSON（`--json` と同じもの）を改行の無い 1 行に詰めて、起動してすぐ 1 行出し、その後は中身が変わったときだけ 1 行出し続ける（TUI が使う）。`--watch` は `--json` と一緒のときだけ受ける
-  - 変化の受け方: terminal の変化は `bin/_host.sh` の `host_events`（host の terminal 全部の様子を変わるたびに 1 行で流す。hc では `hc events --json` を `bin/hc-events.mjs` で `host_terminals` と同じ形に読み替える）で、`threads/` と `project.json` の変化は project のフォルダの `fs.watch`（macOS では FSEvents）で受ける。取りこぼしに備えて 30 秒ごとに stat で見比べ（変わったファイルだけ開く）、動いている thread の terminal のうち `thread.json` をまだ読めていないものは 1 秒おきに読み直す。何も起きていない間は host に問い合わせず、ファイルも読み直さない。周期的に `pj ls --json` を呼ぶ形は、thread 32 の project で 1 回 CPU 0.19〜0.32 秒かかり、何も起きていない間も CPU を使い続けるので取らない
+  - 変化の受け方: terminal の変化は `bin/_host.sh` の `host_events`（host の terminal 全部の様子を変わるたびに 1 行で流す。hc では `hc events --json` を `bin/hc-events.ts` で `host_terminals` と同じ形に読み替える）で、`threads/` と `project.json` の変化は project のフォルダの `fs.watch`（macOS では FSEvents）で受ける。取りこぼしに備えて 30 秒ごとに stat で見比べ（変わったファイルだけ開く）、動いている thread の terminal のうち `thread.json` をまだ読めていないものは 1 秒おきに読み直す。何も起きていない間は host に問い合わせず、ファイルも読み直さない。周期的に `pj ls --json` を呼ぶ形は、thread 32 の project で 1 回 CPU 0.19〜0.32 秒かかり、何も起きていない間も CPU を使い続けるので取らない
   - 読めないファイルがある間は、理由を stderr に 1 行出してその回の一覧を出さずに監視を続け、直ったら次の変化で出す。host から変化を受けられなくなったら、理由を stderr に 1 行出して 1 で終わる（つなぎ直すのは呼び出し側）
 - `pj attach <project のフォルダ> <thread の id>`: thread の terminal の画面を開く（`host_attach`。hc なら `hc attach`）。thread が無い・`thread.json` に terminal が無い・terminal が動いていないときは、理由を出して失敗する
 

@@ -9543,11 +9543,18 @@ test_pj_attach_fails_without_thread_or_live_terminal() {
 }
 
 # pj ls・pj attach は terminal の様子と開き方を host（bin/_host.sh）から取り、hc を直接呼ばない。
-# hc の行の読み替え（hc-terminals.mjs・hc-events.mjs）は host の hc の実装の一部なので除く
+# hc の行の読み替え（lib/host.ts・hc-events.ts）は host の hc の実装の一部なので除く
 test_pj_does_not_call_hc_directly() {
   local found
   found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/thread-files.ts" || true)"
   eq "" "$found" "pj の hc の直接の呼び出し"
+}
+
+# TS のコマンドと lib は hc を lib/host.ts からだけ起動する。別の host で動かすときに、host.ts と同じ形の実装を足せば済むように
+test_ts_calls_hc_only_through_host() {
+  local found
+  found="$(grep -lE '"hc"' "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -v '/lib/host\.ts$' || true)"
+  eq "" "$found" "hc を直接起動する TS"
 }
 
 # --- herdr-mod/src/bin/（Herdr アプリの画面の側）
