@@ -44,6 +44,27 @@ data_dir_of "$REPO_ROOT"
 DATA_DIR="$REPLY"
 PROJECT_DIR="$DATA_DIR/$NAME"
 
+# 同じ project の coordinator が別の terminal で動いていれば、何も書く前に断る。開くと coordinator.terminal と見張りを
+# この terminal に付け替えるので、報告・マージ・クラウドのセッションの知らせは新しい方にしか届かず、前の方は知らせを
+# 受けないまま動き続ける（2026-12-24 の external-api）。--continue なら同じ会話をもう 1 つのプロセスで開く。--new でも断る
+# （新しい会話で開くのであって、2 つ目を開くのではない）。見るのは記録された terminal だけ。ここで断るので、2 つ目は起動せず、
+# 記録された terminal が動いている coordinator のすべてになる。記録された terminal そのもので打ったなら、その前面は
+# この open なので確かめない。hc から読めないときも断る（動いていないとみなすと 2 つ目を起こしうる）
+if [[ -f "$PROJECT_DIR/project.json" ]]; then
+  RECORDED_TERMINAL="$(jq -r '.coordinator.terminal // empty' "$PROJECT_DIR/project.json")"
+  if [[ -n "$RECORDED_TERMINAL" && "$RECORDED_TERMINAL" != "$OWN_TERMINAL" ]]; then
+    rc=0
+    is_claude_with "$RECORDED_TERMINAL" "$PROJECT_DIR/coordinator-prompt.md" || rc=$?
+    if [[ $rc -eq 0 ]]; then
+      echo "project ${NAME} の coordinator が terminal ${RECORDED_TERMINAL} で動いているので、開いていません（2 つ目を開くと、報告や知らせが新しい方にしか届かなくなります）。続けるなら terminal ${RECORDED_TERMINAL} に移ってください。この terminal で開くなら、terminal ${RECORDED_TERMINAL} の coordinator を /pj:exit で終えてから、open をもう一度実行してください" >&2
+      exit 1
+    elif [[ $rc -ne 1 ]]; then
+      echo "hc から project ${NAME} の coordinator の terminal ${RECORDED_TERMINAL} の状態を読めなかったので、開いていません（動いていれば 2 つ目を開くことになります）。少し待って、open をもう一度実行してください" >&2
+      exit 1
+    fi
+  fi
+fi
+
 # coordinator を動かす Claude の設定フォルダ（アカウント）を、project の値（--config-dir で渡せば、その値）にそろえる。
 # coordinator は open を打った terminal の環境を受け継ぐので、terminal の CLAUDE_CONFIG_DIR に任せると、別のアカウントで
 # 開いたり、--continue で別のアカウントの会話を拾ったりする。値の無い project では外す（既定のアカウント）。~/.claude を
