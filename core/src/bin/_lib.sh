@@ -5,9 +5,10 @@
 source "${BASH_SOURCE[0]%/*}/_host.sh"
 
 # 全 project 共通の決まり（user が手で書く。無くてもよい）のフォルダ。coordinator-rules.md は coordinator だけが従い、
-# thread-rules.md は thread が従う（start が thread の prompt に写す）。repo 固有は <repo の元の checkout>/.local/hc-projects/ の
-# repo-coordinator-rules.md と repo-thread-rules.md。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
-RULES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/project-threads"
+# thread-rules.md は thread が従う（start が thread の prompt に写す）。repo 固有は <repo の元の checkout>/.local/local-projects/
+# か .local/hc-projects/ の repo-coordinator-rules.md と repo-thread-rules.md（読む順は state.js の policyPathsOf）。
+# XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
+RULES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects"
 
 # 雛形の印を置き換えて prompt を書き出す。claude に渡すコマンドとファイルを絶対パスで示すため。本体と印の意味は render-prompt.ts。
 # 元と先の組を並べて渡すと、node を 1 回だけ起動して全部書く。<repo> は thread 用の決まりを写す repo の元の checkout（thread の prompt だけ）
@@ -469,7 +470,7 @@ cloud_hub_url() {
 # 手で書く。無ければ github）。github はクラウドの自動実装が GitHub に残すラベルと PR を読み、Workers を使わない。
 # workers は上の Workers から出来事を受け、pr-watch もマージ・close を Workers に書く。読み方は cloud-watch/common.mjs と同じ
 # （# で始まる行は飛ばし、同じ名前が 2 回あれば後ろを使い、値の前後の空白を除く）
-CLOUD_WATCH_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/project-threads/cloud-watch.conf"
+CLOUD_WATCH_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/cloud-watch.conf"
 
 # 読む先（github か workers）を REPLY に入れる。値が決めた形でなければ理由を stderr に出して失敗する
 cloud_watch_source() {
@@ -529,7 +530,7 @@ handoff_proposal_line() { # <context>
 # 「<曜日の範囲> <時刻の範囲>」の 1 行で、曜日は 1（月）〜7（日）、時刻は終わりを含まない（例 1-5 09:00-21:00）。
 # off の 1 行で延ばさない。# から後ろは読まない。無ければ KEEPALIVE_DEFAULT_HOURS（user が決めた営業時間。祝日は考えない）。
 # XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため（手元では ~/.config と同じ）
-KEEPALIVE_HOURS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/project-threads/coordinator-keepalive.txt"
+KEEPALIVE_HOURS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/coordinator-keepalive.txt"
 KEEPALIVE_DEFAULT_HOURS="1-5 09:00-21:00"
 
 # 延ばす時間帯を REPLY に入れる。off なら空。書式が違えば失敗する
@@ -667,11 +668,11 @@ LEAN_UNUSED_TOOLS="Skill,Agent,AskUserQuestion,Artifact"
 # 名前だけにする。一覧の説明は thread の毎回の入力に載るので、新しく足した skill が何もしなくても入力を増やさないようにする。
 # 名前だけの skill も、名前を指定すれば Skill ツールで呼べる。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
 # （手元では ~/.config と同じ）
-THREAD_SKILLS="${XDG_CONFIG_HOME:-$HOME/.config}/project-threads/thread-skills.txt"
+THREAD_SKILLS="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/thread-skills.txt"
 # thread の会話の記録の skill の一覧に出た名前（launch_thread が足す）。Claude Code の組み込みの skill はファイルから列挙
 # できないので、記録から覚える。覚える前（Claude Code の更新で増えた組み込みの skill を初めて見る thread）は説明つきで載る。
 # coordinator（open）も読む（組み込みの skill は coordinator と thread で同じ）
-THREAD_SKILL_NAMES_SEEN="${XDG_STATE_HOME:-$HOME/.local/state}/project-threads/thread-skill-names.txt"
+THREAD_SKILL_NAMES_SEEN="${XDG_STATE_HOME:-$HOME/.local/state}/local-projects/thread-skill-names.txt"
 
 # thread の起動の settings に、THREAD_SKILLS の skill のほかを名前だけにする skillOverrides を足して返す。
 # THREAD_SKILLS が無ければ雛形から作る。出力は coordinator が読む

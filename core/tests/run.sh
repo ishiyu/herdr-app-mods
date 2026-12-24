@@ -178,15 +178,15 @@ test_open_creates_project_and_starts_coordinator() {
   [[ -f "$PROJECT/memory/MEMORY.md" && -d "$PROJECT/threads" && -d "$PROJECT/drafts" ]] || ng "フォルダが足りない"
   grep -qF "$BIN/start $PROJECT" "$PROJECT/coordinator-prompt.md" || ng "prompt の {bin} と {project} が置き換わっていない"
   ! grep -q '{bin}\|{project}\|{rules_dir}' "$PROJECT/coordinator-prompt.md" || ng "prompt に置き換え前の印が残っている"
-  grep -qF "$XDG_CONFIG_HOME/project-threads/coordinator-rules.md" "$PROJECT/coordinator-prompt.md" || ng "prompt に全 project 共通の coordinator 用の決まりが無い"
-  grep -qF "$XDG_CONFIG_HOME/project-threads/thread-rules.md" "$PROJECT/coordinator-prompt.md" || ng "prompt に全 project 共通の thread 用の決まりが無い"
+  grep -qF "$XDG_CONFIG_HOME/local-projects/coordinator-rules.md" "$PROJECT/coordinator-prompt.md" || ng "prompt に全 project 共通の coordinator 用の決まりが無い"
+  grep -qF "$XDG_CONFIG_HOME/local-projects/thread-rules.md" "$PROJECT/coordinator-prompt.md" || ng "prompt に全 project 共通の thread 用の決まりが無い"
   local rules
   for rules in repo-coordinator-rules.md repo-thread-rules.md; do
     cmp -s "$BIN/../templates/$rules" "$REPO/.local/hc-projects/$rules" || ng "repo 固有の決まりの雛形 $rules を置いていない"
   done
   # 全 project 共通の決まりは手で作る（user の ~/.config に雛形を置かない）
   for rules in rules.md coordinator-rules.md thread-rules.md; do
-    [[ ! -e "$XDG_CONFIG_HOME/project-threads/$rules" ]] || ng "全 project 共通の決まり $rules を作った"
+    [[ ! -e "$XDG_CONFIG_HOME/local-projects/$rules" ]] || ng "全 project 共通の決まり $rules を作った"
   done
   grep -qF "$BIN/next-actions $PROJECT" "$PROJECT/coordinator-prompt.md" || ng "prompt に next-actions が無い"
   grep -qF "$BIN/projects $PROJECT" "$PROJECT/coordinator-prompt.md" || ng "prompt に project の一覧が無い"
@@ -552,12 +552,12 @@ test_start_disables_connectors_when_project_turns_them_off() {
 # 名前は user の skill・claude.ai から同期した skill・thread のフォルダから git の最上位までの .claude/skills・覚えた名前から集め、
 # user 設定の skillOverrides にある skill は渡さない。直した内容は次に起動・再開する thread から効く
 thread_skills_file() { # <ファイルの中身>
-  mkdir -p "$XDG_CONFIG_HOME/project-threads"
-  printf '%s' "$1" > "$XDG_CONFIG_HOME/project-threads/thread-skills.txt"
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
+  printf '%s' "$1" > "$XDG_CONFIG_HOME/local-projects/thread-skills.txt"
 }
 seen_skill_names_file() { # <ファイルの中身>
-  mkdir -p "$XDG_STATE_HOME/project-threads"
-  printf '%s' "$1" > "$XDG_STATE_HOME/project-threads/thread-skill-names.txt"
+  mkdir -p "$XDG_STATE_HOME/local-projects"
+  printf '%s' "$1" > "$XDG_STATE_HOME/local-projects/thread-skill-names.txt"
 }
 skill_dir() { # <skill のフォルダ>...  SKILL.md を置く
   local d
@@ -633,7 +633,7 @@ kept'
   start_thread >/dev/null 2>&1 || ng "start が失敗"
   eq '{"dataviz":"name-only"}' "$(skill_overrides_of "$STUB_STATE/get-t900.json")" "覚えていた名前"
   eq 'dataviz kept plugin-authoring workflow-authoring' \
-    "$(tr '\n' ' ' < "$XDG_STATE_HOME/project-threads/thread-skill-names.txt" | awk '{$1=$1}1')" "覚えた名前（足したのは無かったものだけ）"
+    "$(tr '\n' ' ' < "$XDG_STATE_HOME/local-projects/thread-skill-names.txt" | awk '{$1=$1}1')" "覚えた名前（足したのは無かったものだけ）"
   echo t901 > "$STUB_STATE/next-address"
   printf 'README を直す\n' > "$T/brief.md"
   HC_TERMINAL_ID=t100 "$BIN/start" "$PROJECT" "別の作業" "$T/brief.md" >/dev/null 2>&1 || ng "2 本目の start が失敗"
@@ -647,7 +647,7 @@ test_start_warns_when_skill_names_cannot_be_remembered() {
   thread_skills_file 'kept'
   seen_skill_names_file 'dataviz
 '
-  chmod 444 "$XDG_STATE_HOME/project-threads/thread-skill-names.txt"
+  chmod 444 "$XDG_STATE_HOME/local-projects/thread-skill-names.txt"
   echo '["kept","plugin-authoring"]' > "$STUB_STATE/skill-listing"
   local err
   err="$(start_thread 2>&1 >/dev/null)" || ng "start が失敗: $err"
@@ -663,8 +663,8 @@ test_start_without_thread_skills_file_copies_template() {
   skill_dir "$CLAUDE_CONFIG_DIR/skills/dig-spec" "$CLAUDE_CONFIG_DIR/skills/dropped"
   local err
   err="$(start_thread 2>&1 >/dev/null)" || ng "start が失敗: $err"
-  cmp -s "$BIN/../templates/thread-skills.txt" "$XDG_CONFIG_HOME/project-threads/thread-skills.txt" || ng "雛形から作っていない"
-  [[ "$err" == *"雛形から $XDG_CONFIG_HOME/project-threads/thread-skills.txt を作りました"*"このことを user に 1 行で伝えてください。"* ]] ||
+  cmp -s "$BIN/../templates/thread-skills.txt" "$XDG_CONFIG_HOME/local-projects/thread-skills.txt" || ng "雛形から作っていない"
+  [[ "$err" == *"雛形から $XDG_CONFIG_HOME/local-projects/thread-skills.txt を作りました"*"このことを user に 1 行で伝えてください。"* ]] ||
     ng "作ったことの出力: $err"
   eq '{"dropped":"name-only"}' "$(skill_overrides_of "$STUB_STATE/get-t900.json")" "雛形の一覧で名前だけにする skill"
 }
@@ -686,7 +686,7 @@ test_start_with_empty_thread_skills_makes_every_skill_name_only() {
 test_start_fails_when_thread_skills_unreadable() {
   open_project 2>/dev/null
   thread_skills_file 'dig'
-  chmod 000 "$XDG_CONFIG_HOME/project-threads/thread-skills.txt"
+  chmod 000 "$XDG_CONFIG_HOME/local-projects/thread-skills.txt"
   fails start_thread
   [[ "$ERR" == *"thread を起動していません。このことを user に 1 行で伝えてください。"* ]] || ng "失敗の出力: $ERR"
   not_logged '"--outlive-parent"'
@@ -696,8 +696,8 @@ test_start_fails_when_thread_skills_unreadable() {
 # user 設定の skillOverrides の扱いは thread と同じ。repo の skill は project のフォルダを作る前でも git の最上位までたどって集める。
 # 直した一覧は次に開いたときから効く
 coordinator_skills_file() { # <ファイルの中身>
-  mkdir -p "$XDG_CONFIG_HOME/project-threads"
-  printf '%s' "$1" > "$XDG_CONFIG_HOME/project-threads/coordinator-skills.txt"
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
+  printf '%s' "$1" > "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt"
 }
 coordinator_skill_overrides() {
   jq -c '.[index("--settings") + 1] | fromjson | .skillOverrides' "$STUB_STATE/claude-args.json"
@@ -728,27 +728,43 @@ test_open_without_coordinator_skills_file_copies_template() {
   skill_dir "$CLAUDE_CONFIG_DIR/skills/dropped"
   local err
   err="$(open_project 2>&1 >/dev/null)" || ng "open が失敗: $err"
-  cmp -s "$BIN/../templates/coordinator-skills.txt" "$XDG_CONFIG_HOME/project-threads/coordinator-skills.txt" || ng "雛形から作っていない"
-  [[ "$err" == *"雛形から $XDG_CONFIG_HOME/project-threads/coordinator-skills.txt を作りました"*"open <name> --new で開き直した会話から効きます"* ]] ||
+  cmp -s "$BIN/../templates/coordinator-skills.txt" "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt" || ng "雛形から作っていない"
+  [[ "$err" == *"雛形から $XDG_CONFIG_HOME/local-projects/coordinator-skills.txt を作りました"*"open <name> --new で開き直した会話から効きます"* ]] ||
     ng "作ったことの出力: $err"
   eq '{"dropped":"name-only"}' "$(coordinator_skill_overrides)" "雛形の一覧で名前だけにする skill"
+}
+
+# 取り込みの日に user が設定のフォルダを新しい名前（local-projects）へ移し、古い名前（project-threads）をそれへの symlink にする。
+# その形で開いて thread を起動しても、雛形から作る処理は user が書いた一覧を上書きしない
+test_open_keeps_skills_files_in_renamed_config_dir() {
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
+  echo "kept-by-coordinator" > "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt"
+  echo "kept-by-thread" > "$XDG_CONFIG_HOME/local-projects/thread-skills.txt"
+  ln -s local-projects "$XDG_CONFIG_HOME/project-threads"
+  local err
+  err="$(open_project 2>&1 >/dev/null)" || ng "open が失敗: $err"
+  start_thread >/dev/null 2>>"$T/start-err" || ng "start が失敗: $(cat "$T/start-err")"
+  eq "kept-by-coordinator" "$(cat "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt")" "coordinator の skill の一覧"
+  eq "kept-by-thread" "$(cat "$XDG_CONFIG_HOME/local-projects/thread-skills.txt")" "thread の skill の一覧"
+  [[ "$err$(cat "$T/start-err")" != *"雛形から"* ]] || ng "雛形から作った: $err$(cat "$T/start-err")"
+  [[ -L "$XDG_CONFIG_HOME/project-threads" ]] || ng "古い名前の symlink を置き換えた"
 }
 
 # 読めない・作れないときは、黙って飛ばさず、project も作らずに止め、user の対応を出す
 test_open_fails_when_coordinator_skills_unreadable() {
   coordinator_skills_file 'kept'
-  chmod 000 "$XDG_CONFIG_HOME/project-threads/coordinator-skills.txt"
+  chmod 000 "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt"
   fails open_project
-  [[ "$ERR" == *"coordinator の skill の一覧を組み立てられない（$XDG_CONFIG_HOME/project-threads/coordinator-skills.txt・"*"coordinator を起動していません。読めないファイルを直してから、open をもう一度実行してください。"* ]] ||
+  [[ "$ERR" == *"coordinator の skill の一覧を組み立てられない（$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt・"*"coordinator を起動していません。読めないファイルを直してから、open をもう一度実行してください。"* ]] ||
     ng "失敗の出力: $ERR"
   [[ ! -e "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動した"
   [[ ! -e "$PROJECT" ]] || ng "project を作った"
 }
 test_open_fails_when_coordinator_skills_cannot_be_created() {
   mkdir -p "$XDG_CONFIG_HOME"
-  : > "$XDG_CONFIG_HOME/project-threads"
+  : > "$XDG_CONFIG_HOME/local-projects"
   fails open_project
-  [[ "$ERR" == *"（$XDG_CONFIG_HOME/project-threads/coordinator-skills.txt）を雛形から作れないので、coordinator を起動していません。作れない理由を直してから、open をもう一度実行してください。"* ]] ||
+  [[ "$ERR" == *"（$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt）を雛形から作れないので、coordinator を起動していません。作れない理由を直してから、open をもう一度実行してください。"* ]] ||
     ng "失敗の出力: $ERR"
   [[ ! -e "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動した"
   [[ ! -e "$PROJECT" ]] || ng "project を作った"
@@ -1422,7 +1438,7 @@ test_open_and_start_write_multibyte_prompts_unchanged() {
   # open が作る repo-thread-rules.md の見本は本文の無い欄だけなので、{thread_rules} の行ごと書かない。
   # coordinator には repo を渡さないので {rules_repos} は空になる
   for prompt in "coordinator.md $PROJECT/coordinator-prompt.md" "thread.md $PROJECT/threads/t001/system-prompt.md"; do
-    B="$BIN" P="$PROJECT" R="$XDG_CONFIG_HOME/project-threads" I="$index" REPOS="$([[ "$prompt" == thread.md* ]] && echo "$REPO")" \
+    B="$BIN" P="$PROJECT" R="$XDG_CONFIG_HOME/local-projects" I="$index" REPOS="$([[ "$prompt" == thread.md* ]] && echo "$REPO")" \
       perl -ne 'next if /\{thread_rules\}/;
         s/\{bin\}/$ENV{B}/g; s/\{project\}/$ENV{P}/g; s/\{rules_dir\}/$ENV{R}/g; s/\{rules_repos\}/$ENV{REPOS}/g; s/\{auto_memory\}/$ENV{I}/g;
         print' "$BIN/../prompts/${prompt%% *}" > "$want"
@@ -1435,11 +1451,11 @@ $(diff "$want" "${prompt#* }")"
 # 説明のコメント・ファイルの題名・空の欄は写さず、欄の見出しは prompt の節の下に置くので 2 段下げる。coordinator 用は写さない
 test_start_embeds_thread_rules() {
   open_project 2>/dev/null
-  mkdir -p "$XDG_CONFIG_HOME/project-threads"
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
   printf '%s\n' '# 全 project 共通の thread の決まり' '' '<!--' '説明' '## 確認すること' '-->' '' '## 自律的にやってよいこと' '' \
     '- ファイルは<!-- 補足 -->Read で読む' '  - 続きの行' '' '- 2 つ目' '' '' '## 確認すること' '' \
-    > "$XDG_CONFIG_HOME/project-threads/thread-rules.md"
-  printf '%s\n' '## 自律的にやってよいこと' '- coordinator だけの行' > "$XDG_CONFIG_HOME/project-threads/coordinator-rules.md"
+    > "$XDG_CONFIG_HOME/local-projects/thread-rules.md"
+  printf '%s\n' '## 自律的にやってよいこと' '- coordinator だけの行' > "$XDG_CONFIG_HOME/local-projects/coordinator-rules.md"
   printf '%s\n' '# この repo の thread の決まり' '## 自律的にやってよいこと' '' '## 確認すること' '' '- データの削除' '### 小見出し' '- その下' \
     > "$REPO/.local/hc-projects/repo-thread-rules.md"
   printf '%s\n' '## 確認すること' '- repo の coordinator だけの行' > "$REPO/.local/hc-projects/repo-coordinator-rules.md"
@@ -4495,8 +4511,8 @@ test_cleanup_deleted_reports_missing_thread() {
 
 # 読む先の設定（cloud-watch.conf）に行を書く
 set_cloud_watch() { # <設定の行>...
-  mkdir -p "$XDG_CONFIG_HOME/project-threads"
-  printf '%s\n' "$@" > "$XDG_CONFIG_HOME/project-threads/cloud-watch.conf"
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
+  printf '%s\n' "$@" > "$XDG_CONFIG_HOME/local-projects/cloud-watch.conf"
 }
 # 読む先を workers にし、Workers の設定と、Keychain の手元用のトークン（偽物の security が返す）を置く
 set_cloud_hub() {
@@ -7078,8 +7094,8 @@ coordinator_answered_ago() { # <分> <トークン数> [<会話の id>]
 KEEPALIVE_ALWAYS="1-7 00:00-24:00"
 KEEPALIVE_NEVER="1-7 00:00-00:00"
 keepalive_hours_are() { # <設定の中身>
-  mkdir -p "$XDG_CONFIG_HOME/project-threads"
-  printf '%s\n' "$1" > "$XDG_CONFIG_HOME/project-threads/coordinator-keepalive.txt"
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
+  printf '%s\n' "$1" > "$XDG_CONFIG_HOME/local-projects/coordinator-keepalive.txt"
 }
 # 待っている coordinator の claude が t100 の前面で動いている形にする
 coordinator_idle() {

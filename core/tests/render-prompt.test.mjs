@@ -42,7 +42,7 @@ test("日本語を含む prompt は、印だけを置き換えたバイト列に
   const t = tempDir();
   const repo = join(t, "日本語repo");
   const project = join(repo, ".local/hc-projects/demo");
-  const rulesDir = join(t, "config/project-threads");
+  const rulesDir = join(t, "config/local-projects");
   const config = join(t, "claude-config");
   gitInit(repo);
   mkdirSync(project, { recursive: true });

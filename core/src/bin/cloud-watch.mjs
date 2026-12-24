@@ -2,7 +2,7 @@
 // クラウドのセッション（claude.ai の自動実装など）の着手・終わりを、この project が呼んだ分だけ coordinator に 1 行で知らせる常駐。
 // coordinator が gh を繰り返し見るループの代わり。知らせは bin/cloud-notice が送る（送れなければ残して送り直す）。
 //
-// 読む先は手元の設定 ~/.config/project-threads/cloud-watch.conf の SOURCE= で選ぶ（plugin にも対象の repo にも書かない）:
+// 読む先は手元の設定 ~/.config/local-projects/cloud-watch.conf の SOURCE= で選ぶ（plugin にも対象の repo にも書かない）:
 //   github（既定）: クラウドの自動実装が GitHub に残すラベルと PR を REST で読む（../cloud-watch/github.mjs）。Workers は使わない
 //   workers       : Cloudflare Workers（cloud-session-hub）から WebSocket で出来事を受ける（../cloud-watch/workers.mjs）
 // 同じファイルの POLL_SEC・NO_START_MIN・NO_END_MIN・GIVE_UP_MIN で GitHub の見回りの間隔と判定の時間を変えられる（既定は
