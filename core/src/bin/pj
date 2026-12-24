@@ -13,6 +13,7 @@
 #        pj answer <project のフォルダ> <id> <1 行>     一覧の回答欄の答えを coordinator に送る
 #        pj ls <project のフォルダ> [--json]            thread の一覧を出す。--json なら一覧のタブの判定まで済ませた JSON
 #        pj ls <project のフォルダ> --json --watch       一覧の JSON を 1 行に詰めて、変わるたびに 1 行出し続ける
+#        pj status <project のフォルダ> [--peek]        thread の状況（前回から終わったもの・あなた待ち・取り込み待ちの PR など）を出す
 #        pj attach <project のフォルダ> <id>            thread の terminal の画面を開く
 set -euo pipefail
 
@@ -40,6 +41,10 @@ case "$COMMAND" in
   ls)
     [[ ($# -eq 1 || ($# -eq 2 && "$2" == --json) || ($# -eq 3 && "$2" == --json && "$3" == --watch)) && -f "$1/project.json" ]] || usage
     exec bun "$BIN/pj-ls.ts" "$(cd "$1" && pwd)" "${@:2}"
+    ;;
+  status)
+    [[ ($# -eq 1 || ($# -eq 2 && "$2" == --peek)) && -f "$1/project.json" ]] || usage
+    exec bun "$BIN/status.ts" "$(cd "$1" && pwd)" "${@:2}"
     ;;
   attach)
     [[ $# -eq 2 && -f "$1/project.json" && "$2" =~ ^t[0-9]+$ ]] || usage

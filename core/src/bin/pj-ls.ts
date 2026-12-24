@@ -3,30 +3,25 @@
 // 判定は state.js をそのまま使い、写しを作らない。thread のファイルは thread-files.ts（state.js の threadIdsOf・threadOf）で、
 // project.json は project-file.ts で読む。
 // terminal の様子は lib/host.ts の hostTerminals（1 回）・hostEvents（--watch）から取り、hc を直接呼ばない。
+// 1 回だけ読むときの読み方と失敗の文は、status と同じにするため thread-listing.ts に置く。
 //
 // usage: bun pj-ls.ts <project のフォルダの絶対パス> [--json [--watch]]
 //   --watch: 一覧の JSON を 1 行に詰めて、起動してすぐ 1 行、その後は中身が変わったときだけ 1 行出し続ける。
 //            何も起きていない間は host に問い合わせず、ファイルも読み直さない（取りこぼしに備えた周期の見比べは stat だけ）
 import { watch as watchFolder } from "node:fs";
 import { join } from "node:path";
-import { hostEvents, hostTerminals, type ListTerminal } from "../lib/host.ts";
-import { hasQuestion, questionTitleOf, type Row, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
+import { hostEvents, type ListTerminal } from "../lib/host.ts";
+import { hasQuestion, questionTitleOf, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
 import { ProjectFile } from "./project-file.ts";
 import { type Thread, ThreadFiles } from "./thread-files.ts";
+import { readListing, type Row } from "./thread-listing.ts";
 
 // 項目を消す・意味を変えるときだけ上げる。足すだけなら上げない
 const VERSION = 1;
-// hostTerminals の待ちの上限。host の一覧と、動いている thread の terminal の数だけの様子の読み取りにかかる時間より十分長くする
-const HOST_TIMEOUT_MS = 10000;
 // --watch: 取りこぼしに備えた見比べ（stat だけ。変わったファイルだけ開く）の間隔
 const SWEEP_MS = 30000;
 // --watch: 動いている thread の terminal のうち thread.json をまだ読めていないものを読み直す間隔
 const UNREAD_MS = 1000;
-
-// thread が持つ terminal の番号（重なりを除く）
-function addressesOf(threads: Thread[]): string[] {
-  return [...new Set(threads.map((x) => x.terminal).filter((x): x is string => typeof x === "string" && x !== ""))];
-}
 
 function listingOf(project: string, threads: Thread[], terminals: ListTerminal[], umbrella: string) {
   const rows: Row[] = rowsOf(threads, terminals);
@@ -76,20 +71,9 @@ function fail(message: string): never {
 }
 
 async function listOnce(project: string, json: boolean): Promise<void> {
-  const files = new ThreadFiles(project);
-  try {
-    await files.loadAll();
-  } catch (e) {
-    fail(`threads/ を読めません: ${(e as Error).message}`);
-  }
-  const projectFile = new ProjectFile(project);
-  await projectFile.refresh();
-  const error = files.errors()[0] ?? projectFile.error;
-  if (error) fail(`読めないファイルがあります: ${error}`);
-  const threads = files.threads();
-  const got = await hostTerminals(addressesOf(threads), HOST_TIMEOUT_MS).catch((e: Error) => ({ ok: false as const, reason: e.message }));
-  if (!got.ok) fail(`thread の terminal の様子を host から読めませんでした: ${got.reason}`);
-  const listing = listingOf(project, threads, got.terminals, projectFile.umbrella);
+  const read = await readListing(project);
+  if (!read.ok) fail(read.error);
+  const listing = listingOf(project, read.threads, read.terminals, read.umbrella);
   process.stdout.write(json ? `${JSON.stringify(listing, null, 2)}\n` : tableOf(listing));
 }
 
