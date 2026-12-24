@@ -3,81 +3,25 @@
 // 判定は state.js をそのまま使い、写しを作らない。thread のファイルは thread-files.ts（state.js の threadIdsOf・threadOf）で、
 // project.json は project-file.ts で読む。
 // terminal の様子は bin/_host.sh の host_terminals（1 回）・host_events（--watch）から取り、hc を直接呼ばない。
+// 1 回だけ読むときの読み方と失敗の文は、status と同じにするため thread-listing.ts に置く。
 //
 // usage: bun pj-ls.ts <project のフォルダの絶対パス> [--json [--watch]]
 //   --watch: 一覧の JSON を 1 行に詰めて、起動してすぐ 1 行、その後は中身が変わったときだけ 1 行出し続ける。
 //            何も起きていない間は host に問い合わせず、ファイルも読み直さない（取りこぼしに備えた周期の見比べは stat だけ）
-import { type ChildProcess, spawn } from "node:child_process";
 import { watch as watchFolder } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
 import { hasQuestion, questionTitleOf, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
 import { ProjectFile } from "./project-file.ts";
 import { type Thread, ThreadFiles } from "./thread-files.ts";
+import { readListing, type Row, spawnHost, stopHost, type Terminals } from "./thread-listing.ts";
 
 // 項目を消す・意味を変えるときだけ上げる。足すだけなら上げない
 const VERSION = 1;
-const BIN = dirname(fileURLToPath(import.meta.url));
-// host_terminals の待ちの上限。host の一覧と、動いている thread の terminal の数だけの様子の読み取りにかかる時間より十分長くする
-const HOST_TIMEOUT_MS = 10000;
 // --watch: 取りこぼしに備えた見比べ（stat だけ。変わったファイルだけ開く）の間隔
 const SWEEP_MS = 30000;
 // --watch: 動いている thread の terminal のうち thread.json をまだ読めていないものを読み直す間隔
 const UNREAD_MS = 1000;
-
-// host_terminals・host_events が JSON で出す terminal の様子。中身は state.js が読む
-type Terminals = unknown[];
-// state.js の rowsOf の 1 行。terminal は動いている terminal の様子（無ければ null）
-type Row = { thread: Thread; terminal: { address: string; status?: unknown } | null; group: string; summary: string };
-
-// _host.sh の関数を bash で呼ぶ子のプロセス。host のコマンド（hc など）まで含めて止められるよう、プロセスのまとまりを分ける
-function spawnHost(fn: string, args: string[]) {
-  return spawn("bash", ["-c", `source "$0" && ${fn} "$@"`, join(BIN, "_host.sh"), ...args], {
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
-}
-
-function stopHost(child: ChildProcess): void {
-  // pid が無いのは起動できなかったとき。止めるプロセスが無い
-  if (child.pid === undefined) return;
-  try {
-    process.kill(-child.pid, "SIGTERM");
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e;
-  }
-}
-
-// thread の terminal のうち動いているものの様子。thread が 1 つも terminal を持たなければ host に問い合わせない
-function terminalsOf(threads: Thread[]): Promise<Terminals> {
-  const addresses: string[] = [...new Set(threads.map((x) => x.terminal).filter((x) => typeof x === "string" && x !== ""))];
-  if (addresses.length === 0) return Promise.resolve([]);
-  return new Promise((resolve, reject) => {
-    const child = spawnHost("host_terminals", addresses);
-    let out = "";
-    let err = "";
-    child.stdout.setEncoding("utf8").on("data", (s: string) => {
-      out += s;
-    });
-    child.stderr.setEncoding("utf8").on("data", (s: string) => {
-      err += s;
-    });
-    const timer = setTimeout(() => {
-      stopHost(child);
-      reject(new Error(`${HOST_TIMEOUT_MS / 1000} 秒待っても応答がありませんでした`));
-    }, HOST_TIMEOUT_MS);
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve(JSON.parse(out));
-      else reject(new Error(err.trim() || `終了コード ${code}`));
-    });
-  });
-}
 
 function listingOf(project: string, threads: Thread[], terminals: Terminals, umbrella: string) {
   const rows: Row[] = rowsOf(threads, terminals);
@@ -127,24 +71,9 @@ function fail(message: string): never {
 }
 
 async function listOnce(project: string, json: boolean): Promise<void> {
-  const files = new ThreadFiles(project);
-  try {
-    await files.loadAll();
-  } catch (e) {
-    fail(`threads/ を読めません: ${(e as Error).message}`);
-  }
-  const projectFile = new ProjectFile(project);
-  await projectFile.refresh();
-  const error = files.errors()[0] ?? projectFile.error;
-  if (error) fail(`読めないファイルがあります: ${error}`);
-  const threads = files.threads();
-  let terminals: Terminals;
-  try {
-    terminals = await terminalsOf(threads);
-  } catch (e) {
-    fail(`thread の terminal の様子を host から読めませんでした: ${(e as Error).message}`);
-  }
-  const listing = listingOf(project, threads, terminals, projectFile.umbrella);
+  const read = await readListing(project);
+  if (!read.ok) fail(read.error);
+  const listing = listingOf(project, read.threads, read.terminals, read.umbrella);
   process.stdout.write(json ? `${JSON.stringify(listing, null, 2)}\n` : tableOf(listing));
 }
 
