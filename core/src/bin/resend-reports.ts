@@ -49,7 +49,9 @@ function pendingLines(file: string): string[] {
 }
 
 function main(args: string[]): number {
-  if (args.length < 1 || args.length > 2 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ> [<thread の id>]"], { exitCode: 2 });
+  if (args.length < 1 || args.length > 2 || !isFileOrThrow(`${args[0]}/project.json`)) {
+    usage(["<project のフォルダ> [<thread の id>]"], { exitCode: 2 });
+  }
   const projectDir = resolve(args[0]);
   let files: string[];
   if (args.length === 2) {
