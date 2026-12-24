@@ -1,12 +1,16 @@
 // 一覧の画面（Screen）と、中核の pj とのやり取り。一覧と thread の状態は `pj ls --json --watch` を子のプロセスとして 1 本流して受け
 // （変わったときだけ 1 行届く）、thread の画面は `pj attach`、回答欄の答えは `pj answer` で扱う。hc・Herdr・Tern と thread の
-// ファイル・project.json には直接触らない。Ink には触らない（端末を子に渡す suspendTerminal は main.mjs から受け取る）ので、
+// ファイル・project.json には直接触らない。Ink には触らない（端末を子に渡す suspendTerminal は main.ts から受け取る）ので、
 // node のテストから偽の pj で動かせる
 
-import { spawn, execFile } from "node:child_process";
+import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { Screen } from "./screen.mjs";
+import { Screen, type Action, type SendResult } from "./screen.ts";
+
+// main.ts が Ink の useApp() から渡すもの
+export type Controls = { exit: () => void; suspendTerminal: (run: () => Promise<void>) => Promise<void> };
+type AttachResult = { ok: true } | { ok: false; error: string };
 
 // TUI は repo の中から動く（state.js も中核の core/src/ から読む）。pj は PATH に無い
 export const PJ = fileURLToPath(new URL("../../../core/src/bin/pj", import.meta.url));
@@ -17,13 +21,24 @@ const TICK_MS = 30000;
 // pj ls --watch が終わったときにつなぎ直すまでの待ち
 const RETRY_MS = 2000;
 
-function lastLineOf(text) {
+function lastLineOf(text: string): string {
   return String(text).trim().split("\n").pop() ?? "";
 }
 
 export class App {
+  project: string;
+  pj: string;
+  retryMs: number;
+  screen: Screen;
+  listeners: Set<() => void>;
+  pending: boolean;
+  list: ChildProcess | null;
+  retryTimer: ReturnType<typeof setTimeout> | undefined;
+  tickTimer: ReturnType<typeof setInterval> | undefined;
+  closed: boolean;
+
   // pj と retryMs はテストで差し替える
-  constructor(project, { pj = PJ, retryMs = RETRY_MS } = {}) {
+  constructor(project: string, { pj = PJ, retryMs = RETRY_MS }: { pj?: string; retryMs?: number } = {}) {
     this.project = project;
     this.pj = pj;
     this.retryMs = retryMs;
@@ -31,18 +46,18 @@ export class App {
     this.listeners = new Set();
     this.pending = false;
     this.list = null;
-    this.retryTimer = null;
-    this.tickTimer = null;
+    this.retryTimer = undefined;
+    this.tickTimer = undefined;
     this.closed = false;
   }
 
-  subscribe(fn) {
+  subscribe(fn: () => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   }
 
   // 描き直しを次の tick にまとめる
-  emit() {
+  emit(): void {
     if (this.pending) return;
     this.pending = true;
     setImmediate(() => {
@@ -51,13 +66,13 @@ export class App {
     });
   }
 
-  start() {
+  start(): void {
     this.startList();
     this.tickTimer = setInterval(() => this.emit(), TICK_MS);
   }
 
   // pj ls --watch の stderr の最後の 1 行を画面の上のエラーに出し、次の一覧の行を受けたら消す。終わったらつなぎ直す
-  startList() {
+  startList(): void {
     if (this.closed) return;
     const child = spawn(this.pj, ["ls", this.project, "--json", "--watch"], { stdio: ["ignore", "pipe", "pipe"] });
     this.list = child;
@@ -84,7 +99,7 @@ export class App {
   }
 
   // Screen が返した action を行う。suspendTerminal は Ink の useApp() のもの（端末を子のプロセスに渡し、戻ったら描き直す）
-  async handle(action, { exit, suspendTerminal }) {
+  async handle(action: Action | null, { exit, suspendTerminal }: Controls): Promise<void> {
     if (action === null || action === undefined) return;
     if (action.type === "quit") {
       this.close();
@@ -93,7 +108,7 @@ export class App {
     }
     if (action.type === "send") {
       execFile(this.pj, ["answer", this.project, action.id, action.line], { timeout: ANSWER_TIMEOUT_MS }, (err, _stdout, stderr) => {
-        const result = err === null
+        const result: SendResult = err === null
           ? { ok: true }
           : { ok: false, error: String(stderr).trim() || (err.killed ? "pj answer が時間切れで止められました" : `pj answer が終了コード ${err.code} で終わりました`) };
         this.screen.sendFinished(action, result);
@@ -102,7 +117,8 @@ export class App {
       return;
     }
     if (action.type === "attach") {
-      let result;
+      // suspendTerminal は渡した関数が終わるのを待ってから戻るので、この後では result は入っている
+      let result!: AttachResult;
       await suspendTerminal(async () => {
         result = await this.attach(action.id);
       });
@@ -112,7 +128,7 @@ export class App {
   }
 
   // thread の画面を開き、user が離れるまで待つ。stdin・stdout は端末をそのまま渡し、失敗の理由を出す stderr だけを受ける
-  attach(id) {
+  attach(id: string): Promise<AttachResult> {
     return new Promise((resolve) => {
       const child = spawn(this.pj, ["attach", this.project, id], { stdio: ["inherit", "inherit", "pipe"] });
       let stderr = "";
@@ -126,7 +142,7 @@ export class App {
     });
   }
 
-  close() {
+  close(): void {
     this.closed = true;
     this.list?.kill();
     clearTimeout(this.retryTimer);
