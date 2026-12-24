@@ -36,8 +36,9 @@
 // open の PR・umbrella の配下をまとめて 1 つの GraphQL で引く）。見るものが無ければ gh を呼ばない。push しない repo
 // （thread のブランチを coordinator がローカルで取り込む repo）で umbrella も無ければ git だけで終わる。
 //
-// 書くファイルの形（prs.json は jq -c と同じ空白の無い 1 行、pr-notice-pending・cloud-hub-pending は 1 行に 1 件）と、gh・cleanup・
+// 書くファイルの形（prs.json は jq -c と同じ空白の無い 1 行、cloud-hub-pending は 1 行に 1 件）と、gh・cleanup・
 // security・curl の呼び方は、取り込む前から動いている見張りが同じ名前で呼び続ける間も変えない。
+// pr-notice-pending は 1 行に JSON の文字列で 1 件（読み書きは pr-watch だけ。前の形の控えも読む。parsePendingNotes）。
 // 入口は拡張子の無い pr-watch（見張りがパスを名前で指す）で、import されたら動く。
 //
 // usage: pr-watch <project のフォルダ>
@@ -597,7 +598,7 @@ function main(args: string[]): number {
   }
 
   // 送れなかった前の知らせを先に置く
-  if (isFileOrThrow(pendingFile)) notes.unshift(...readFileSync(pendingFile, "utf8").split("\n").filter((line) => line !== ""));
+  if (isFileOrThrow(pendingFile)) notes.unshift(...parsePendingNotes(readFileSync(pendingFile, "utf8")));
   if (notes.length === 0) return 0;
   // 改行を含めない。複数行は Claude Code が貼り付けた文（<pasted_content>）として包む
   const text = notes.join(" / ").replaceAll("\n", " ");
@@ -616,10 +617,29 @@ function main(args: string[]): number {
     appendNotices(projectDir, "pr", notes, new Date());
     rmSync(pendingFile, { force: true });
   } else {
-    writeLine(pendingFile, notes.join("\n"));
+    writeLine(pendingFile, notes.map((note) => JSON.stringify(note)).join("\n"));
     console.error("PR の変化の知らせを coordinator に送れませんでした。次の呼び出しで送り直します");
   }
   return 0;
+}
+
+// pr-notice-pending の中身を、書いた順の知らせの並びにする。1 件は改行を含みうる（cleanup --pr-merged の stdout と stderr をまとめた出力）ので、1 行に
+// JSON の文字列で 1 件を書く。JSON の文字列として読めない行は、JSON にする前の形（知らせの文をそのまま 1 行に書き、改行を含む
+// 1 件は行ごとに割れている）で書かれた控えの行とみなし、そのまま 1 件にする。取り込んだ時点で残っている控えを落とさないため
+// （割れた件は割れたまま送る）。前の形の行が " で始まり " で終わる JSON の文字列にたまたまなっていれば、引用符を外して読む
+function parsePendingNotes(text: string): string[] {
+  return text
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => {
+      try {
+        const value: unknown = JSON.parse(line);
+        if (typeof value === "string") return value;
+      } catch {
+        // 前の形の行
+      }
+      return line;
+    });
 }
 
 // cleanup --pr-merged を起動し、終了コードと、stdout と stderr を出た順にまとめた文（末尾の改行を除く）を返す。
