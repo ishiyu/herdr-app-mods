@@ -33,7 +33,9 @@ setInterval(() => {}, 1000);
 setTimeout(() => process.exit(1), 10_000);
 `,
   );
-  const result = await spawnWithTimeout(process.execPath, [script], { cwd: dir, env: process.env, timeoutSec: 0.2 });
+  // 子が SIGTERM の処理を登録し終える前に送ると印を書かずに死ぬので、混んだ CI の起動の遅れ（手元の約 30 ミリ秒の数十倍）でも
+  // 間に合う秒数にする
+  const result = await spawnWithTimeout(process.execPath, [script], { cwd: dir, env: process.env, timeoutSec: 2 });
   assert.deepEqual(result, { timedOut: true });
   assert.ok(await waitForFile(mark, 5_000), "子が SIGTERM を受けていない");
   assert.equal(readFileSync(mark, "utf8"), "TERM");
