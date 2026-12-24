@@ -6497,25 +6497,42 @@ watch_once() {
   "$BIN/watch" "$PROJECT" "$$" --once
 }
 
-# 終わるときに、テストが裏で起動したプロセス（常駐の見張りなど）を止める。止めないと、失敗したテストの見張りが残る
+# 終わるときに、テストが裏で起動したプロセス（常駐の見張りなど）を止める。止めないと、失敗したテストの見張りが残る。
+# 見張りは自分のプロセスグループの先頭なので、待っている sleep ごと止める
 stop_jobs_on_exit() {
-  trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
+  trap 'for job in $(jobs -p); do kill -- "-$job" 2>/dev/null || kill "$job" 2>/dev/null; done; rm -rf "$T"' EXIT
 }
 # 見張りを常駐の形で裏で起動し、PID を WATCH_PID に入れる。watch.pid を書くまで（前の見張りを止め終わるまで）待つ。
-# 見張りの sleep は、fd 8 の FIFO を読んで待つ関数に替える。tick_watch で次の周期に進められ、止めた見張りの sleep も残らない
+# 見張り（bun）が周期の間に起動する sleep は、$T/tick-bin を PATH の先頭に置いて偽物にする。偽物は FIFO の $T/tick をパスで開いて、
+# 渡された秒数を上限に 1 行読んで戻るので、tick_watch で次の周期に進められる（bun の子には export -f の関数も fd 8 も届かない）。
+# hc の子の見張りと同じく自分のプロセスグループの先頭として起動し（set -m）、次の見張りがグループごと止めて、止めた見張りの sleep が
+# 次の tick_watch の行を横取りしないようにする
 start_watch() { # <coordinator の PID>
   if [[ ! -p "$T/tick" ]]; then
     mkfifo "$T/tick"
+    # 見張りの sleep が読む前に tick_watch が書いても待たないよう、テストのシェルも読み書きで開いておく
     exec 8<>"$T/tick"
+    mkdir "$T/tick-bin"
+    printf '#!/usr/bin/env bash\nread -rt "$1" _ <> %q || true\n' "$T/tick" > "$T/tick-bin/sleep"
+    chmod +x "$T/tick-bin/sleep"
     stop_jobs_on_exit
   fi
-  (
-    sleep() { read -rt "$1" -u 8 || true; }
-    export -f sleep
-    exec "$BIN/watch" "$PROJECT" "$1" >/dev/null
-  ) &
+  set -m
+  PATH="$T/tick-bin:$PATH" "$BIN/watch" "$PROJECT" "$1" >/dev/null &
   WATCH_PID=$!
+  set +m
   wait_until watch_pid_is "$WATCH_PID" || ng "見張りが watch.pid を書かない"
+}
+# <見張りの PID> が周期の間に起動した、待っている偽物の sleep の PID を出す。無ければ失敗する
+watch_sleep_of() { # <見張りの PID>
+  local pid ppid command
+  while read -r pid ppid command; do
+    if [[ "$ppid" == "$1" && "$command" == *"$T/tick-bin/sleep "* ]]; then
+      echo "$pid"
+      return 0
+    fi
+  done < <(ps -axo pid=,ppid=,command=)
+  return 1
 }
 tick_watch() {
   echo >&8
@@ -6557,17 +6574,23 @@ test_open_starts_watch_as_child() {
   logged '["hc","run","--bg","--no-notify","--json","--cwd","'"$PROJECT"'","--","'"$BIN"'/watch","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
 }
 
-# coordinator を開き直すと、open が同じ terminal で新しい見張りを起動する。前の見張りは止まり、1 本だけが残る
+# coordinator を開き直すと、open が同じ terminal で新しい見張りを起動する。前の見張りは待っている sleep ごと止まり、1 本だけが残る
 test_watch_replaces_previous_watch() {
   open_project 2>/dev/null
-  local first second
+  local first second first_sleep second_sleep
   start_watch "$$"
   first="$WATCH_PID"
+  wait_until watch_sleep_of "$first" >/dev/null || ng "1 本目の見張りが周期の間に sleep で待たない"
+  first_sleep="$(watch_sleep_of "$first")"
   start_watch "$$"
   second="$WATCH_PID"
   wait_until exited "$first" || ng "前の見張りが止まっていない"
+  wait_until exited "$first_sleep" || ng "前の見張りの sleep が残っている"
+  wait_until watch_sleep_of "$second" >/dev/null || ng "2 本目の見張りが周期の間に sleep で待たない"
+  second_sleep="$(watch_sleep_of "$second")"
   start_watch "$$"
   wait_until exited "$second" || ng "2 本目の見張りが止まっていない"
+  wait_until exited "$second_sleep" || ng "2 本目の見張りの sleep が残っている"
   ! exited "$WATCH_PID" || ng "新しい見張りが止まった"
   eq 1 "$(running_watches)" "動いている見張りの数"
 }
@@ -6935,6 +6958,20 @@ test_watch_keeps_running_when_stall_due_cannot_be_written() {
   watch_once >/dev/null 2>"$T/err" || ng "watch が失敗: $(cat "$T/err")"
   not_logged '"send"'
   [[ "$(cat "$T/err")" == *"t001 の stall-due を書けません（thread のフォルダが移ったか消えた）"* ]] || ng "理由: $(cat "$T/err")"
+}
+
+# 1 つの確かめが想定外の理由で失敗しても（ここでは遅れを知らせる thread の thread.json が壊れている）、見張りは終わらず、
+# 理由を stderr に出して次の確かめ（coordinator の cache の延長）に進む
+test_watch_keeps_checking_after_unexpected_failure() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  keepalive_due
+  waiting_report "2000-01-01T00:00:00Z"
+  echo '{"terminal":' > "$PROJECT/threads/t001/thread.json"
+  : > "$STUB_LOG"
+  watch_once >/dev/null 2>"$T/err" || ng "見張りが終わった: $(cat "$T/err")"
+  [[ "$(cat "$T/err")" == *"checkOverdue が失敗しました（次の周期で見直します）"* ]] || ng "理由: $(cat "$T/err")"
+  logged "$KEEPALIVE_SENT"
 }
 
 # --- handoff
@@ -8524,6 +8561,26 @@ test_thread_keepalive_skips_stopped_claude_and_short_ttl() {
   watch_once >/dev/null || ng "watch が失敗"
   not_logged '"send"'
   eq "t001 skipped ttl-5m 50 190000" "$(thread_keepalive_records | tail -n 1)" "延長の記録"
+}
+
+# 動いている古い見張り（bash の版）も同じ呼び方で呼ぶので、呼び方と終了コード（全部決めた 0・決められない thread があった 1・
+# usage 2）を変えない。決められない thread は次の周期で見直し、ほかの thread は決める
+test_thread_keepalive_exit_codes() {
+  open_project 2>/dev/null
+  thread_keepalive_due needs-you 51
+  "$BIN/thread-keepalive" "$PROJECT" 2>/dev/null
+  eq 2 "$?" "thread を渡さないときの終了コード"
+  "$BIN/thread-keepalive" "$T/nowhere" "$PROJECT/threads/t001" 2>/dev/null
+  eq 2 "$?" "project でないフォルダの終了コード"
+  mkdir -p "$PROJECT/threads/t002"
+  echo '{"status":' > "$PROJECT/threads/t002/status.json"
+  : > "$STUB_LOG"
+  "$BIN/thread-keepalive" "$PROJECT" "$PROJECT/threads/t002" "$PROJECT/threads/t001" >/dev/null 2>"$T/err"
+  eq 1 "$?" "決められない thread があったときの終了コード"
+  [[ "$(cat "$T/err")" == *"t002 の prompt cache を延ばすかを決められませんでした（次の周期で見直します）"* ]] || ng "理由: $(cat "$T/err")"
+  (($(cat "$PROJECT/threads/t002/keepalive-due") <= $(date +%s))) || ng "決められない thread を次の周期で見直さない"
+  logged "$THREAD_KEEPALIVE_SENT"
+  "$BIN/thread-keepalive" "$PROJECT" "$PROJECT/threads/t001" || ng "全部決めたのに 0 でない"
 }
 
 # 延ばす入力では、報告の印を消さず（UserPromptSubmit の hook）、done の付け直しの判定で人の入力に数えない（Stop の hook）。
