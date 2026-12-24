@@ -309,13 +309,19 @@ export function prepareWorkers({ bin, projectDir }: { bin: string; projectDir: s
         pongTimer = undefined;
         return;
       }
-      let msg: { type?: unknown; event?: HubEvent };
+      // Workers はオブジェクトの形でしか送らない。読めない JSON も、null・数・文字列・真偽値・配列のような形の違う値も、相手の
+      // 不具合として同じに飛ばす（null の .type を読むと常駐ごと落ちるため、読む前に分ける）
+      let parsed: unknown;
       try {
-        msg = JSON.parse(String(m.data));
+        parsed = JSON.parse(String(m.data));
       } catch {
+        parsed = undefined;
+      }
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
         log(`読めない知らせを飛ばしました: ${String(m.data).slice(0, 120)}`);
         return;
       }
+      const msg: { type?: unknown; event?: HubEvent } = parsed;
       if (msg.type === "event" && msg.event) onEvent(gen, msg.event);
     });
     socket.addEventListener("close", (e) => {

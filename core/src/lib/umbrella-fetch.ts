@@ -4,7 +4,7 @@
 import { execFile, type ExecFileOptions } from "node:child_process";
 import { readFile, writeFile, mkdir, rename, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { buildStatus, missingRefs, refsOf, keyOf, bodyFileOf, countsOf, REF_LABEL } from "../umbrella-model.js";
+import { buildStatus, missingRefs, refsOf, keyOf, bodyFileOf, countsOf, REF_LABEL, type TreeNode, type Status } from "../umbrella-model.js";
 import { CHILD_MAX_BUFFER } from "./child-process.ts";
 
 // devflow の走査（scan.sh）の既定の深さと同じ
@@ -30,24 +30,12 @@ type GraphQLError = { type?: string; path?: (string | number)[]; message: string
 // 引けなかった参照。from: 参照している issue の鍵、kind: REF_LABEL の鍵、key: 引けなかった番号（分からなければ null）
 type Unresolved = { from: string | null; kind: string; key: string | null; reason: string };
 type Bodies = Record<string, string>;
-// buildStatus の結果。collect は根（umbrella）が引けなければ投げるので、nodes の先頭はいつも根で、root は null にならない
-type BuiltStatus = Omit<ReturnType<typeof buildStatus>, "root" | "issues"> & { root: string; issues: Record<string, { title: string }> };
-// status.json の中身。buildStatus の結果に、取り切れなかったものを足す
-export type UmbrellaStatus = BuiltStatus & {
+// status.json の中身。buildStatus の結果に、取り切れなかったものを足す。collect は根が無い結果を投げるので、root は null にならない
+export type UmbrellaStatus = Status & {
+  root: string;
   truncated: string[];
   unresolved: Unresolved[];
 };
-
-// tsc は umbrella-model.js の引数の既定値（[]）から outside・branches を never[] と読むので、渡す形と返す形を書く
-const buildStatusOf = buildStatus as (input: {
-  umbrella: string;
-  projectRepo: string;
-  nodes: unknown[];
-  outside: unknown[];
-  openPrs: unknown[];
-  branches: string[];
-  fetchedAt: string;
-}) => BuiltStatus;
 
 function run(cmd: string, args: string[], opts: ExecFileOptions = {}): Promise<string> {
   return new Promise((ok, ng) => {
@@ -110,8 +98,7 @@ export async function collect({ umbrella, projectRepo, gh, branches = [], now = 
 }): Promise<{ status: UmbrellaStatus; bodies: Bodies }> {
   const m = umbrella.match(/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/);
   if (!m) throw new Error(`umbrella（${umbrella}）を読めません（owner/repo#番号 の形で書きます）`);
-  // 中身は umbrella-model.js の buildStatus の nodes の形
-  const nodes: unknown[] = [];
+  const nodes: TreeNode[] = [];
   const bodies: Bodies = {};
   const seen = new Set<string>();
   let level: (ItemRef & { parent: string | null })[] = [{ repo: m[1], number: Number(m[2]), parent: null }];
@@ -154,8 +141,10 @@ export async function collect({ umbrella, projectRepo, gh, branches = [], now = 
   });
   const openPrs = JSON.parse(await gh(["pr", "list", "-R", projectRepo, "--state", "open", "--limit", "200", "--json", "number,title,headRefName"]));
   // buildStatus は本文から依存を読むだけで、status には本文を入れない（本文は write が issue ごとのファイルに書く）
-  const status = { ...buildStatusOf({ umbrella, projectRepo, nodes, outside, openPrs, branches, fetchedAt: now() }), truncated, unresolved };
-  return { status, bodies };
+  const built = buildStatus({ umbrella, projectRepo, nodes, outside, openPrs, branches, fetchedAt: now() });
+  // 深さ 0 で根が引けなければ上で投げるので、nodes の先頭はいつも根で、ここには届かない
+  if (built.root === null) throw new Error(`buildStatus が根を返しませんでした（${umbrella}）`);
+  return { status: { ...built, root: built.root, truncated, unresolved }, bodies };
 }
 
 // status.json は書き終えてから置き換える（pane が書きかけを読まないように）。本文は詳細を開いたときだけ読むので、
