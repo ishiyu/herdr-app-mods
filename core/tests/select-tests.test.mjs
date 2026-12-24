@@ -231,6 +231,8 @@ test("偽物・選び方・workflow・herdr-mod/・古いパスの symlink を�
     "herdr-mod/src/mod.json",
     // 古いパスの symlink
     "project-threads",
+    // node・bun・pnpm の版
+    "package.json",
   ]) {
     assert.equal(run([path]).mode, "all", path);
   }
@@ -239,6 +241,7 @@ test("偽物・選び方・workflow・herdr-mod/・古いパスの symlink を�
 test("参照の見つからないファイルは、.js なら node のテストだけ、ほかは全件", () => {
   assert.equal(run(["core/src/state.js"]).mode, "node");
   assert.equal(run(["core/tests/state.test.mjs"]).mode, "node");
+  assert.equal(run(["core/tests/json-file.test.ts"]).mode, "node");
   assert.equal(run(["core/src/package.json"]).mode, "all");
 });
 
@@ -246,13 +249,28 @@ test(".ts は node のテストだけにせず、_lib.sh の関数から呼ば�
   const TS = "core/src/bin/render-prompt.ts";
   const withTs = {
     ...files,
-    [LIB]: lib.replace('  cat "$MOD_DIR/prompts/commands"/*.md\n', '  cat "$MOD_DIR/prompts/commands"/*.md\n  node "${BASH_SOURCE[0]%/*}/render-prompt.ts" "$@"\n'),
+    [LIB]: lib.replace('  cat "$MOD_DIR/prompts/commands"/*.md\n', '  cat "$MOD_DIR/prompts/commands"/*.md\n  bun "${BASH_SOURCE[0]%/*}/render-prompt.ts" "$@"\n'),
     [TS]: 'import { readFileSync } from "node:fs";\nexport function renderPrompt(src: string): string { return readFileSync(src, "utf8"); }\n',
   };
   const got = select({ paths: [TS], files: withTs, libraryDiffs: {} });
   assert.equal(got.mode, "some");
   assert.deepEqual(got.tests, ["test_message_sends", "test_open_makes_project"]);
   assert.equal(select({ paths: [TS], files: { ...files, [TS]: withTs[TS] }, libraryDiffs: {} }).mode, "all");
+});
+
+test("bun の入口が import する .ts と、その .ts が import する lib/ の .ts を変えたら、入口を呼ぶテストを選ぶ。参照の無い lib/ の .ts は全件", () => {
+  const withDescribe = {
+    ...files,
+    [RUN_SH]: runSh.replace("for name", 'test_describe_writes() {\n  "$BIN/describe" "$PROJECT" x\n}\n\nfor name'),
+    "core/src/bin/describe": '#!/usr/bin/env bun\nimport "./describe.ts";\n',
+    "core/src/bin/describe.ts": 'import { writeJsonFile } from "../lib/json-file.ts";\nwriteJsonFile("p", {});\n',
+  };
+  for (const path of ["core/src/bin/describe.ts", "core/src/lib/json-file.ts"]) {
+    const got = select({ paths: [path], files: withDescribe, libraryDiffs: {} });
+    assert.equal(got.mode, "some", path);
+    assert.deepEqual(got.tests, ["test_describe_writes"], path);
+  }
+  assert.equal(select({ paths: ["core/src/lib/unused.ts"], files: withDescribe, libraryDiffs: {} }).mode, "all");
 });
 
 test("中核（core/）の外は、テストが参照するものだけを見る", () => {

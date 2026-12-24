@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "devEngines": {
+    "packageManager": { "name": "pnpm", "version": "11.25.0", "onFail": "download" },
+    "runtime": [
+      { "name": "node", "version": "22", "onFail": "download" },
+      { "name": "bun", "version": "1.4.4", "onFail": "download" }
+    ]
+  }
+}

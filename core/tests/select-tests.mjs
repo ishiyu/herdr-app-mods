@@ -11,7 +11,8 @@
 // 名前で参照する bin/ のスクリプトと関数をたどり、たどり着いた test_* を選ぶ。参照は文字列で探すので、関係の無い
 // ものまで拾うことはあっても（その分は余計に流れるだけ）、名前を書かずに使うもの（`$BIN/$name` のような組み立て）は
 // 拾えない。次のときは全件にする:
-// - テストの偽物（tests/stubs/）・この選び方・workflow・Herdr の画面の側（herdr-mod/）・古いパスの symlink（project-threads）が変わった
+// - テストの偽物（tests/stubs/）・この選び方・workflow・Herdr の画面の側（herdr-mod/）・古いパスの symlink（project-threads）・
+//   node・bun・pnpm の版を書いた repo の直下の package.json が変わった
 // - 3 つのファイルの関数の外の、変数の代入でない行（source や run.sh の実行の部分）が変わった、またはそこにたどり着いた
 // - 変わったファイルを参照するものが見つからない（.js・.mjs は node のテストで確かめるものとして除く）
 // 偽物は、受けた引数を記録して決めた値を返すだけで bin/ のスクリプトを動かさないので、参照元に数えない。
@@ -38,9 +39,12 @@ const ALWAYS_ALL = [
   /^herdr-mod\//,
   // repo の外から古いパスで bin/ を呼ぶための symlink（project-threads → core/src）
   /^project-threads$/,
+  // node・bun・pnpm の版（devEngines）。どのテストもこの版で動く
+  /^package\.json$/,
 ];
-// node のテストは、bin/ のテストを流すときはいつも全部流す（tests/run.sh の最後）
-const NODE_TEST = /^core\/tests\/[^/]+\.test\.mjs$/;
+// 単体テスト（*.test.mjs・*.test.ts）。bin/ のテストを流すときはいつも全部流す（tests/run.sh の最後の bun test）。
+// 選んだ結果の mode の名前 node は、この単体テストのこと
+const NODE_TEST = /^core\/tests\/[^/]+\.test\.(mjs|ts)$/;
 
 // 中核のファイルの、参照を探すときのパス（SRC の下は SRC からの相対、TESTS の下は tests/ から）。中核の外なら null
 function coreRelative(path) {
