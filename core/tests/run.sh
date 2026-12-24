@@ -3531,6 +3531,31 @@ test_cleanup_deletes_listed_threads() {
   eq "THREAD_ID=t002" "$(start_thread | head -n 1)" "次の thread の id"
 }
 
+# coordinator の terminal が project.json に無い・空なら、呼び出し元の環境のまま thread を止め、片付けは成功する
+test_cleanup_kills_without_coordinator_terminal() {
+  open_project 2>/dev/null
+  done_thread t900
+  done_thread t901
+  local config out
+  config="$(jq '.coordinator.terminal = ""' "$PROJECT/project.json")"
+  printf '%s\n' "$config" > "$PROJECT/project.json"
+  cleanup >/dev/null
+  : > "$STUB_LOG"
+  # 空の値で HC_TERMINAL_ID を上書きせず、呼び出し元の値のまま渡す
+  out="$(HC_TERMINAL_ID=t0c "$BIN/cleanup" "$PROJECT" t001)" || ng "terminal が空で片付けが失敗: $out"
+  [[ -d "$PROJECT/threads/.deleted/t001" ]] || ng "terminal が空で片付けていない"
+  logged '["hc","kill","t900"]'
+  logged '["kill-from","t0c"]'
+  config="$(jq 'del(.coordinator)' "$PROJECT/project.json")"
+  printf '%s\n' "$config" > "$PROJECT/project.json"
+  cleanup >/dev/null
+  : > "$STUB_LOG"
+  out="$(cleanup t002)" || ng "coordinator が無くて片付けが失敗: $out"
+  [[ -d "$PROJECT/threads/.deleted/t002" ]] || ng "coordinator が無くて片付けていない"
+  logged '["hc","kill","t901"]'
+  logged '["kill-from",""]'
+}
+
 test_cleanup_refuses_ids_not_listed() {
   open_project 2>/dev/null
   done_thread t900
@@ -7611,6 +7636,9 @@ test_cleanup_handoff_deletes_without_listing() {
     [[ -d "$PROJECT/threads/$id" ]] || ng "$id を片付けた"
   done
   logged '["hc","kill","t900"]'
+  # 補助のように HC_TERMINAL_ID の無い環境から呼ばれても、thread の親（coordinator の terminal）が止めた扱いにさせ、exited を知らせさせない
+  logged '["kill-from","t100"]'
+  not_logged '["kill-from",""]'
   not_logged '"kill","t904"'
   not_logged '"kill","t905"'
   # /clear の後の会話は前の一覧を知らないので、その id で消させない
@@ -7655,6 +7683,10 @@ test_handoff_helper_cleans_up_before_first_input() {
   : > "$STUB_LOG"
   after_turn || ng "補助が失敗"
   [[ -d "$PROJECT/threads/.deleted/t001" && -d "$PROJECT/threads/t002" ]] || ng "片付けの範囲が違う"
+  # 補助は HC_TERMINAL_ID を外した環境で片付けを呼ぶが、止めた thread の exited は coordinator に知らせさせない
+  logged '["hc","kill","t900"]'
+  logged '["kill-from","t100"]'
+  not_logged '["kill-from",""]'
   logged '"t100","/clear"]'
   logged '[local-projects handoff] 会話を /clear しました。'
   logged '行ってください 引き継ぎのときに handoff が終わった thread を片付けました（user が引き継ぎを頼んだことを承認とみなす決まり）。user には片付けた件数を 1 行で伝えてください: 引き継ぎで片付けた thread（1 件。report.md などは threads/.deleted/<id> に残っています）: t001 / 消せないので残した thread（1 件）: 最後の報告が needs-you t002"]'
