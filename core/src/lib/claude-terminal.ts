@@ -188,3 +188,25 @@ export function sendKeepingDraft(terminal: string, text: string, wait?: number):
   if (decision === "stash" && !hostKeys(terminal, "ctrl+s").ok) return false;
   return hostSend(terminal, text, wait).ok;
 }
+
+// 人が相手の入力欄で打っていないと分かっているときに、待たずに書きかけを退避して送る。一覧の回答欄（bin/answer.ts）が使う。
+// user は一覧の回答欄で打っているので、sendKeepingDraft のように入力欄が DRAFT_WAIT_SEC 秒変わらなくなるのを待つ理由が無い
+// （待つと、ターンの後に入力欄に出る次の入力の候補を書きかけと見て、60 秒遅れる）。入力欄に何か見えれば（書きかけでも候補でも）
+// Ctrl+S を 1 回押す。候補には何も起きず、書きかけは退避されて、送信の後に claude が入力欄へ戻す。
+// 押さないとき（sendKeepingDraft と同じ理由）: 退避が既にある・入力欄が画面に見えない・入力欄が空。
+// 人が最後に相手の入力欄で打ってから DRAFT_WAIT_SEC 秒たっていなければ、退避した後も hostSend がその秒数まで待つ。
+//   sent     送った
+//   blocked  許可の確認などで止まっているので、キーも本文も送っていない（hc send が断る。ダイアログにキーを送らない）
+//   failed   hc が失敗した
+export function sendNowKeepingDraft(terminal: string, text: string): "sent" | "blocked" | "failed" {
+  const status = hostStatus(terminal);
+  if (!status.ok) return "failed";
+  if (status.status === "blocked") return "blocked";
+  const screen = screenOf(terminal);
+  if (screen === null) return "failed";
+  if (!inputBoxStashed(screen)) {
+    const box = inputBoxOf(screen);
+    if (box !== null && !inputBoxIsEmpty(box) && !hostKeys(terminal, "ctrl+s").ok) return "failed";
+  }
+  return hostSend(terminal, text).ok ? "sent" : "failed";
+}
