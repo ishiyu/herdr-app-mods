@@ -8821,7 +8821,7 @@ test_umbrella_keeps_messages_and_format_of_bash_version() {
   run_umbrella "$PROJECT" ishiyu/demo#5 2> "$T/err" > /dev/null
   eq 1 "$?" "gh repo view が失敗したときの終了コード"
   eq "gh: not logged in
-project を置いた repo（${REPO}）を gh repo view で読めません" "$(cat "$T/err")" "gh repo view が失敗したときの理由"
+project を置いた repo（${REPO}）を gh repo view で読めません: 終了コード 1" "$(cat "$T/err")" "gh repo view が失敗したときの理由"
   rm "$STUB_STATE/gh-fails"
   run_umbrella "$PROJECT" ishiyu/other#5 2> "$T/err" > /dev/null
   eq 1 "$?" "ほかの repo の issue の終了コード"
@@ -8830,7 +8830,7 @@ project を置いた repo（${REPO}）を gh repo view で読めません" "$(ca
   run_umbrella "$PROJECT" ishiyu/demo#999 2> "$T/err" > /dev/null
   eq 1 "$?" "読めない issue の終了コード"
   eq "GraphQL: Could not resolve to an issue or pull request
-ishiyu/demo#999 の issue を読めません（gh issue view が失敗）" "$(cat "$T/err")" "読めない issue の理由"
+ishiyu/demo#999 の issue を読めません（gh issue view が失敗）: 終了コード 1" "$(cat "$T/err")" "読めない issue の理由"
 
   local usage="usage: $BIN/umbrella <project のフォルダ> <owner/repo#番号 | issue の URL>
        $BIN/umbrella <project のフォルダ> --clear"
@@ -8920,7 +8920,7 @@ test_next_actions_fails_when_devflow_is_not_found() {
   [[ "$ERR" == *"devflow@agent-plugins）が入っていません"* ]] || ng "入っていないことを伝えていない: $ERR"
   echo 1 > "$STUB_STATE/claude-plugin-list-exit"
   fails "$BIN/next-actions" "$PROJECT"
-  [[ "$ERR" == *"claude plugin list --json が失敗しました"* ]] || ng "plugin list の失敗を伝えていない: $ERR"
+  [[ "$ERR" == *"claude plugin list --json が失敗しました（plugin devflow の場所を引けません）: 終了コード 1"* ]] || ng "plugin list の失敗を終了コードとともに伝えていない: $ERR"
   rm "$STUB_STATE/claude-plugin-list-exit"
   : > "$STUB_STATE/claude-plugin-list.json"
   fails "$BIN/next-actions" "$PROJECT"
@@ -8947,6 +8947,23 @@ test_next_actions_fails_when_devflow_is_not_found() {
   [[ ! -e "$STUB_STATE/claude-print-args.json" ]] || ng "claude -p を動かした"
   eq "前の結果" "$(cat "$PROJECT/next-actions.md")" "前の全文を残す"
   [[ ! -e "$PROJECT/next-actions.lock" ]] || ng "実行中の印が残っている"
+}
+
+test_next_actions_reads_plugin_list_over_default_buffer() {
+  # scope local の登録は会話を起動するたびに増え、plugin list の出力は spawnSync の既定の上限（1 MiB）を超える。
+  # 打ち切らずに全部読み、末尾の devflow の登録を引いて先へ進む
+  make_next_actions_project
+  printf '%s\n' "$NEXT_ACTIONS_OUTPUT" > "$STUB_STATE/claude-print.json"
+  jq --arg dir "$T/$(printf 'thread-%.0s' {1..40})" '
+    [range(4000) as $i | {"id":"glane@agent-tools","installPath":"/x/glane/0.1.0","scope":"local","projectPath":"\($dir)/t\($i)","enabled":false}]
+    + map(select(.id != "glane@agent-tools"))' \
+    <(devflow_plugin_list "$DEVFLOW_ROOT") > "$T/plugin-list.json"
+  mv "$T/plugin-list.json" "$STUB_STATE/claude-plugin-list.json"
+  local bytes
+  bytes="$(wc -c < "$STUB_STATE/claude-plugin-list.json")"
+  (( bytes > 1048576 )) || ng "plugin list の出力が 1 MiB を超えていない: $bytes バイト"
+  "$BIN/next-actions" "$PROJECT" > /dev/null || ng "1 MiB を超える plugin list で失敗した"
+  eq "true" "$(jq --arg cmd "\`bash $DEVFLOW_ROOT/scripts/scan.sh <番号>\`" '.[index("--append-system-prompt") + 1] | contains($cmd)' "$STUB_STATE/claude-print-args.json")" "末尾の devflow の登録の走査を打たせる"
 }
 
 test_next_actions_picks_registration_loaded_in_repo() {

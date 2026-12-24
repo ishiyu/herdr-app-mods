@@ -8,6 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { resolve } from "node:path";
+import { spawnFailure } from "../lib/child-process.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
@@ -20,11 +21,12 @@ const UMBRELLA_FORMS = [
 
 const USAGE = ["<project のフォルダ> <owner/repo#番号 | issue の URL>", "<project のフォルダ> --clear"];
 
-// gh の stderr はそのまま流し、答えは末尾の改行だけを落とす。失敗したら null
-function gh(args: string[], cwd?: string): string | null {
+// gh の stderr はそのまま流し、答えは末尾の改行だけを落とす。失敗したら、呼び出し元が文に添える理由（終了コードなど）を返す
+function gh(args: string[], cwd?: string): { ok: true; stdout: string } | { ok: false; reason: string } {
   const result = spawnSync("gh", args, { cwd, stdio: ["inherit", "pipe", "inherit"], encoding: "utf8" });
-  if (result.error || result.status !== 0) return null;
-  return result.stdout.replace(/\n+$/, "");
+  const reason = spawnFailure(result);
+  if (reason !== null) return { ok: false, reason };
+  return { ok: true, stdout: result.stdout.replace(/\n+$/, "") };
 }
 
 function main(args: string[]): void {
@@ -57,16 +59,18 @@ function main(args: string[]): void {
 
   // /next-actions の走査（devflow の scan.sh）は作業フォルダの repo を gh repo view で決める。next-actions は project を
   // 置いた checkout で回すので、umbrella の repo が違うと別の repo の同じ番号を見に行く。登録のときに断る
-  const projectRepo = gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], repoRoot);
-  if (projectRepo === null) reject(`project を置いた repo（${repoRoot}）を gh repo view で読めません`);
+  const repoView = gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], repoRoot);
+  if (!repoView.ok) reject(`project を置いた repo（${repoRoot}）を gh repo view で読めません: ${repoView.reason}`);
+  const projectRepo = repoView.stdout;
   if (issueRepo.toLowerCase() !== projectRepo.toLowerCase()) {
     reject(
       `umbrella の repo（${issueRepo}）が、project を置いた repo（${projectRepo}）と違います。/next-actions は project を置いた checkout の repo を走査するので、${projectRepo} の issue を指定してください`,
     );
   }
 
-  const title = gh(["issue", "view", number, "-R", issueRepo, "--json", "title", "-q", ".title"]);
-  if (title === null) reject(`${umbrella} の issue を読めません（gh issue view が失敗）`);
+  const issueView = gh(["issue", "view", number, "-R", issueRepo, "--json", "title", "-q", ".title"]);
+  if (!issueView.ok) reject(`${umbrella} の issue を読めません（gh issue view が失敗）: ${issueView.reason}`);
+  const title = issueView.stdout;
 
   config.umbrella = umbrella;
   config.umbrellaTitle = title;
