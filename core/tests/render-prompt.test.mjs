@@ -250,8 +250,9 @@ test("索引のフォルダの名前は、英数字以外を 1 字ずつ - に�
   assert.equal(memoryDirNameOf("/Users/a.b_c=1/日本語🎉"), "-Users-a-b-c-1-----");
 });
 
-// node は import.meta.url を symlink を解いたパスにする。入口の判定がそれと argv[1] をそのまま比べると、main を呼ばずに
-// 何も書かず 0 で終わる。macOS の /tmp・/var も symlink なので、bin の置き場のどこかに symlink があれば起きる
+// node は import.meta.url を symlink を解いたパスにし、argv[1] は解かない。入口の判定がそれをそのまま比べると、main を呼ばずに
+// 何も書かず 0 で終わる。macOS の /tmp・/var も symlink なので、bin の置き場のどこかに symlink があれば起きる。
+// 本番は bun で動き、bun は argv[1] も解くので起きないが、node で動かしても崩れない判定を保つ
 test("bin のフォルダへの symlink を通したパスで呼んでも、prompt を書く", () => {
   const t = tempDir();
   const link = join(t, "bin-link");

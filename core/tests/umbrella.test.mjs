@@ -199,13 +199,15 @@ test("write は status.json を置き換え、本文を issue ごとに書いて
 });
 
 // node は import.meta.url を symlink を解いたパスにする。入口の判定がそれと argv[1] をそのまま比べると、main を呼ばずに
-// status.json を書かず 0 で終わる。main が動いたことは、GitHub に触れる前の umbrella の未登録の止まり方で見る
+// status.json を書かず 0 で終わる。main が動いたことは、GitHub に触れる前の umbrella の未登録の止まり方で見る。
+// 本番と同じく node で起こす。bun は argv[1] も symlink を解いたパスにするので、bun test の下の process.execPath で起こすと
+// 入口の判定が崩れても通ってしまう
 test("bin のフォルダへの symlink を通したパスで呼んでも、main が動く", () => {
   const t = mkdtempSync(join(tmpdir(), "umbrella-"));
   writeFileSync(join(t, "project.json"), "{}");
   const link = join(t, "bin-link");
   symlinkSync(fileURLToPath(new URL("../src/bin", import.meta.url)), link);
-  const r = spawnSync(process.execPath, [join(link, "umbrella-status.mjs"), t], { encoding: "utf8" });
+  const r = spawnSync("node", [join(link, "umbrella-status.mjs"), t], { encoding: "utf8" });
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stderr, /umbrella が登録されていません/);
 });

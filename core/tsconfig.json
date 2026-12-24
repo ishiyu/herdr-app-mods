@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "module": "nodenext",
+    "target": "esnext",
+    "types": ["node"],
+    // render-prompt.ts が import する state.js などの型を JS から読むため。JS 自体は include に入れず、検査もしない（checkJs は既定の false）
+    "allowJs": true
+  },
+  "include": ["src/bin/*.ts", "src/lib/**/*.ts", "tests/*.test.ts"]
+}

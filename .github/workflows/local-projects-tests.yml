@@ -39,9 +39,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      # node・bun・pnpm を repo の直下の package.json の devEngines の版で入れる。依存は後の step で入れる
+      - uses: pnpm/setup@v3
         with:
-          node-version: 22
+          install: false
       - name: 流すテストを選ぶ
         id: select
         run: |
@@ -66,14 +67,35 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      # node・bun・pnpm を repo の直下の package.json の devEngines の版で入れる。依存は後の step で入れる
+      - uses: pnpm/setup@v3
         with:
-          node-version: 22
+          install: false
       - name: TUI の依存を入れる
         working-directory: tui
-        run: npx --yes pnpm@11.25.0 install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: TUI のテスト
         run: node --test tui/tests/*.test.mjs
+
+  # 中核の bin の TypeScript（core/tsconfig.json の対象）の型の検査。選び方に依らず毎回流す
+  typecheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # node・bun・pnpm を repo の直下の package.json の devEngines の版で入れる。依存は後の step で入れる
+      - uses: pnpm/setup@v3
+        with:
+          install: false
+      - name: 中核の依存を入れる
+        working-directory: core
+        run: pnpm install --frozen-lockfile
+      - name: 型の検査の対象
+        working-directory: core
+        run: pnpm exec tsc --listFilesOnly | grep -v /node_modules/
+      - name: 型の検査
+        working-directory: core
+        run: pnpm exec tsc --noEmit
 
   # main と手での実行の全件。bin/ は手元の Mac（macOS 26・/bin/bash 3.2・BSD のコマンド）で動かすので、手元と同じ環境で確かめる。
   # Linux で build した bash 3.2.57 は macOS の /bin/bash 3.2.57 と set -e の振る舞いが違い（失敗した ( … ) で止まらない）、
@@ -85,9 +107,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      # node・bun・pnpm を repo の直下の package.json の devEngines の版で入れる。依存は後の step で入れる
+      - uses: pnpm/setup@v3
         with:
-          node-version: 22
+          install: false
       # runner は Homebrew の jq（1.8）・git・perl を /usr/bin より先に置いている。手元は macOS に付いてくる
       # /usr/bin の jq（1.7.1）・git・perl と、#!/usr/bin/env bash で /bin/bash（3.2）が動くので、それを使わせる
       - name: 手元の Mac と同じコマンドにそろえる
@@ -98,18 +121,19 @@ jobs:
             ln -s "$tool" "$RUNNER_TEMP/system-tools/"
           done
           echo "$RUNNER_TEMP/system-tools" >> "$GITHUB_PATH"
+      # pnpm/setup が置いた node・bun・pnpm が、上の step の後も PATH で見つかることと、版を確かめる
       - name: 環境
         run: |
-          command -v bash jq git perl node
+          command -v bash jq git perl node bun pnpm
           bash --version | head -n 1
-          jq --version; node --version; git --version; perl -e 'print "perl $^V\n"'
+          jq --version; node --version; bun --version; pnpm --version; git --version; perl -e 'print "perl $^V\n"'
           sw_vers -productVersion
       - name: テスト
         working-directory: core
         env:
           MODE: ${{ needs.select.outputs.mode }}
           TESTS: ${{ needs.select.outputs.tests }}
-        # node は bin/ のテストを動かさず、最後の node のテストだけを流す。TESTS は空白で区切った ^test_<名前>$ の並び
+        # node は bin/ のテストを動かさず、最後の単体テスト（bun test）だけを流す。TESTS は空白で区切った ^test_<名前>$ の並び
         run: |
           # shellcheck disable=SC2086
           case "$MODE" in
@@ -128,9 +152,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      # node・bun・pnpm を repo の直下の package.json の devEngines の版で入れる。依存は後の step で入れる
+      - uses: pnpm/setup@v3
         with:
-          node-version: 22
+          install: false
       - name: build した bash 3.2.57 を cache から戻す
         id: bash32
         uses: actions/cache@v6
@@ -155,14 +180,14 @@ jobs:
       - name: 環境
         run: |
           bash --version | head -n 1
-          jq --version; node --version
+          jq --version; node --version; bun --version; pnpm --version
           locale
       - name: テスト
         working-directory: core
         env:
           MODE: ${{ needs.select.outputs.mode }}
           TESTS: ${{ needs.select.outputs.tests }}
-        # node は bin/ のテストを動かさず、最後の node のテストだけを流す。TESTS は空白で区切った ^test_<名前>$ の並び
+        # node は bin/ のテストを動かさず、最後の単体テスト（bun test）だけを流す。TESTS は空白で区切った ^test_<名前>$ の並び
         run: |
           # shellcheck disable=SC2086
           case "$MODE" in
