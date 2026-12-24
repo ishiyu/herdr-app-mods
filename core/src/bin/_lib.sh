@@ -1,4 +1,4 @@
-# open / start / message / report が source する共通の関数。単体では実行しない。
+# open / message / handoff などが source する共通の関数。単体では実行しない。
 # shellcheck shell=bash
 
 # shellcheck source=SCRIPTDIR/_host.sh
@@ -7,7 +7,8 @@ source "${BASH_SOURCE[0]%/*}/_host.sh"
 # 全 project 共通の決まり（user が手で書く。無くてもよい）のフォルダ。coordinator-rules.md は coordinator だけが従い、
 # thread-rules.md は thread が従う（start が thread の prompt に写す）。repo 固有は <repo の元の checkout> の置き場（data_dir_of）の
 # repo-coordinator-rules.md と repo-thread-rules.md（読む順は state.js の policyPathsOf）。
-# XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
+# XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため。start（bun）は core/src/bin/start.ts で同じ置き場を組み立てるので、
+# 変えるときは両方を直す
 RULES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects"
 
 # 雛形の印を置き換えて prompt を書き出す。claude に渡すコマンドとファイルを絶対パスで示すため。本体と印の意味は render-prompt.ts。
@@ -42,13 +43,6 @@ memory_index_entries() { # <索引のファイル>
   jq -Rn "$MEMORY_INDEX_JQ"'[inputs | entry] | length' "$1"
 }
 
-# <フォルダ> を含む git の repo の元の checkout（worktree なら main の側）のパスを返す。git の repo でなければ失敗する
-repo_checkout_of() { # <フォルダ>
-  local common
-  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
-  printf '%s\n' "${common%/*}"
-}
-
 # project の Claude の設定フォルダ（project.json の claudeConfigDir。bin/open の --config-dir が書く）を REPLY に入れる。
 # 欄が無ければ空で、既定のアカウントを表す。既定のアカウントには CLAUDE_CONFIG_DIR を付けない。~/.claude を明示して付けても、
 # Claude Code は Keychain の認証の項目の名前を変え（変数があるとフォルダのパスから作る）、ログインが見えなくなる。
@@ -78,7 +72,7 @@ is_claude_with() { # <terminal> <prompt ファイル>
   got="$(host_get "$1" 2>/dev/null)" || { if (($? == 3)); then return 1; fi; return 2; }
   claude_with_in "$got" "$2"
 }
-# host_get の JSON が、前面で <prompt ファイル> を渡された claude が動いている terminal か。is_claude_with・concurrent_threads_section・
+# host_get の JSON が、前面で <prompt ファイル> を渡された claude が動いている terminal か。is_claude_with・
 # thread-keepalive が使う。state が live、foreground.argv[0] の最後の名前が claude、かつ argv の要素のうち最後の名前が prompt の
 # ファイル名と同じもの（改行を含む要素は 1 行ずつ読めないので除く。thread の最初のメッセージが最後の要素に入る）の中に、prompt の
 # パスと同じ文字列か、フォルダの実体のパスが prompt のフォルダの実体のパスと同じものがあること。実体で比べるのは、古い置き場
@@ -112,7 +106,7 @@ claude_with_in() { # <host_get の JSON> <prompt ファイル>
 # 報告の印: thread の最後の報告の後に、続きの依頼を受けていないことを表す、thread のフォルダのファイル。中身は
 # 「<status> <報告の時刻（status.json の at）>」の 1 行。report が置き、入力を受けると bin/prompt-submitted が消し、done の後の
 # 入力に返事だけで答えたターンの終わりに bin/turn-stopped が置き直す。status.json は入力を受けても残るので、代わりにならない。
-# 一覧（state.js の groupOf）・cleanup・concurrent_threads_section が読む。名前は state.js の currentReportOf の読み手とそろえる。
+# 一覧（state.js の groupOf）・cleanup・start（core/src/lib/concurrent-threads.ts）が読む。名前は state.js の currentReportOf の読み手とそろえる。
 # ここから INPUT_SIZE_FILE までと、current_report_of から show_report_or_warn までは、report・prompt-submitted・turn-stopped-judge（bun）が
 # core/src/lib/report-mark.ts の写しを使うので、変えるときは両方を直す
 CURRENT_REPORT_FILE=report-current
@@ -190,64 +184,6 @@ show_report_or_warn() { # <terminal> [<status> <時刻>]
   if ! host_show_report "$@"; then
     echo "terminal ${1} の報告のラベルを変えられませんでした（上の hc の出力が理由です）。報告の印（${CURRENT_REPORT_FILE}）は変えてあるので、一覧の見出しと cleanup の判定は正しいままです。sidebar（my-agents）の子の行だけが、次の報告か入力まで、変える前の印（要対応かどうか）のままになります。対応は要りません" >&2
   fi
-}
-
-# 起動の時点で同じ project で動いている thread を、brief の末尾に添える節として書き出す。並行する thread が同じファイルを
-# 触って取り込みで衝突するのと、テストの全件を重ねて流すのを、起動した thread が前もって判断できるようにする。
-# 動いているとみなすのは、引き継いでおらず（supersededBy なし）、terminal の前面で thread の claude が動いていて（is_claude_with と
-# 同じ判定）、done を報告した後に止まっていない（報告の印が done でない。一覧が「報告済み」に入れ、cleanup が「done の後に
-# 追加の依頼」を見るのと同じ印）thread。needs-you・waiting で止まっている thread は、続きで同じ worktree を触るので含める。
-# hc から状態を読めなかった thread は、動いていないと決めつけずにそう添える。<除く id> は自分と引き継ぎ元。無ければ何も書かない
-concurrent_threads_section() { # <project のフォルダ> [<除く id>...]
-  local project="$1" dir id meta terminal title got rc line paths lines=""
-  shift
-  for dir in "$project"/threads/t*; do
-    id="${dir##*/}"
-    [[ -f "$dir/thread.json" && " $* " != *" $id "* ]] || continue
-    # タブは read で続けて並ぶと 1 つにまとまるので、空になりうる欄（terminal）は jq の側で除く
-    meta="$(jq -r 'if .supersededBy or (.terminal // "") == "" then empty else [.terminal, .title // ""] | @tsv end' "$dir/thread.json")"
-    IFS=$'\t' read -r terminal title <<<"$meta"
-    [[ -n "$terminal" ]] || continue
-    rc=0
-    got="$(host_get "$terminal" 2>/dev/null)" || rc=$?
-    if [[ $rc -eq 3 ]]; then continue; fi
-    paths=""
-    if [[ -f "$dir/worktrees.txt" ]]; then
-      while IFS= read -r line || [[ -n "$line" ]]; do
-        if [[ -n "$line" ]]; then paths+="${paths:+、}$line"; fi
-      done < "$dir/worktrees.txt"
-    fi
-    line="- ${id}「${title}」: ${paths:-worktree の記録なし}"
-    if [[ $rc -ne 0 ]]; then
-      lines+="${line}（hc から状態を読めず、動いているかは分からない）"$'\n'
-    elif claude_with_in "$got" "$dir/system-prompt.md"; then
-      current_report_of "$dir"
-      if [[ "$REPLY" != "done "* ]]; then lines+="$line"$'\n'; fi
-    fi
-  done
-  [[ -n "$lines" ]] || return 0
-  printf '\n## 起動の時点で同じ project で動いている thread\n\n%s\n' "$lines"
-  printf '%s\n' "これらと同じファイルを触るなら report.md に書き、後から取り込まれる側として main へ載せ直す前提で進める。テストの全件など重い処理は、これらの thread と重ねて流さない。"
-}
-
-# threads/<id>/ を採番して作り、id を REPLY に入れる。start（thread）と ask（質問だけの行）が同じ番号の列を使う。
-# 採番は mkdir の成否で決める。並行して呼ばれても同じ id を取り合わない。
-# ask（bun）は core/src/lib/new-thread-dir.ts の写しを使うので、変えるときは両方を直す
-new_thread_dir() { # <project のフォルダ>
-  local n candidate
-  REPLY=""
-  mkdir -p "$1/threads"
-  for n in $(seq 1 999); do
-    candidate="$(printf 't%03d' "$n")"
-    # cleanup で片付けた thread の id は使い直さない。coordinator の会話に残る id で、別の thread を指してしまうため
-    if [[ -e "$1/threads/.deleted/$candidate" ]]; then continue; fi
-    if mkdir "$1/threads/$candidate" 2>/dev/null; then
-      REPLY="$candidate"
-      return 0
-    fi
-  done
-  echo "thread の id を採番できません: $1/threads" >&2
-  return 1
 }
 
 # repo の project と repo 固有の決まりを置くフォルダ（置き場）を REPLY に入れる。新しい名前（.local/local-projects）があればそれ、
@@ -621,7 +557,8 @@ keepalive_log() { # <project のフォルダ> <結果> <理由> <分> <context> 
 # claude は API に送る前に取り消されたメッセージを会話から外して入力欄に戻すが、記録の user の行は残す（t044）ので、
 # user の行だけではターンが始まったと言えない。
 # --resume では既存の記録に追記され、メッセージより前にほかの行も書かれるので、大きさの増加では判定しない。
-# 記録には 1 行が数 MB の行（api-request-blob）があるので、見る種類の行だけを grep で拾ってから jq で読む
+# 記録には 1 行が数 MB の行（api-request-blob）があるので、見る種類の行だけを grep で拾ってから jq で読む。
+# TS の写しは core/src/lib/launch-thread.ts の turnProgressAfter。変えるときは両方を直す
 turn_progress_after() { # <会話の id> <バイト数>
   local file
   REPLY=none
@@ -646,7 +583,7 @@ human_input_after() { # <会話の記録> <バイト数>
 }
 
 # 空白（改行・NBSP を含む）を除いた文字列を REPLY に入れる。bash 3.2 の ${s//[[:space:]]/} は数 KB の本文で数秒かかる
-# （9KB の brief で 7 秒）ので、read の単語分割で除く
+# （9KB の brief で 7 秒）ので、read の単語分割で除く。TS の写しは core/src/lib/launch-thread.ts の withoutSpaces。変えるときは両方を直す
 without_spaces() { # <文字列>
   local IFS=$' \t\n\r' words=()
   read -rd '' -a words <<<"${1//$'\xc2\xa0'/ }" || true
@@ -656,7 +593,8 @@ without_spaces() { # <文字列>
 
 # 画面の入力欄に <本文> が入っているか。API に送る前に取り消されたメッセージは入力欄に戻る（t044）ので、送り直す前に確かめる。
 # 長い本文は入力欄に末尾の数十行だけが見え、行は画面の幅で折り返されて、続きの行は字下げされる。
-# だから空白を除いて、入力欄の中身が本文の末尾と一致するかで見る
+# だから空白を除いて、入力欄の中身が本文の末尾と一致するかで見る。TS の写しは core/src/lib/launch-thread.ts の inputBoxHolds。
+# 変えるときは両方を直す
 input_box_holds() { # <画面> <本文>
   local box
   input_box_of "$1" || return 1
@@ -667,7 +605,9 @@ input_box_holds() { # <画面> <本文>
 }
 
 # thread の claude に渡す effort（reasoning effort）。model ごとに決めた組で、start も message の再開も同じ値を使う。
-# claude は --resume で effort を引き継がない（渡さないと既定に戻る）ので、再開のたびに渡す
+# claude は --resume で effort を引き継がない（渡さないと既定に戻る）ので、再開のたびに渡す。
+# ここから LEAN_UNUSED_TOOLS までは、start（bun）が core/src/lib/launch-thread.ts の threadEffort・PINNED_OPUS_MODEL・UNUSED_TOOLS・
+# LEAN_UNUSED_TOOLS の写しを使うので、変えるときは両方を直す
 thread_effort() { # <model>
   case "$1" in
     opus) echo high ;;
@@ -701,7 +641,9 @@ LEAN_UNUSED_TOOLS="Skill,Agent,AskUserQuestion,Artifact"
 # thread の skill の一覧で説明を残す skill を 1 行に 1 つ書いたファイル（user が手で書く）。載せていない skill は説明を外して
 # 名前だけにする。一覧の説明は thread の毎回の入力に載るので、新しく足した skill が何もしなくても入力を増やさないようにする。
 # 名前だけの skill も、名前を指定すれば Skill ツールで呼べる。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
-# （手元では ~/.config と同じ）
+# （手元では ~/.config と同じ）。
+# ここから remember_thread_skill_names までは、start（bun）が core/src/lib/skill-overrides.ts の threadSkillsFile・
+# threadSkillNamesSeenFile・withThreadSkills・withKeptSkills・rememberThreadSkillNames の写しを使うので、変えるときは両方を直す
 THREAD_SKILLS="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/thread-skills.txt"
 # thread の会話の記録の skill の一覧に出た名前（launch_thread が足す）。Claude Code の組み込みの skill はファイルから列挙
 # できないので、記録から覚える。覚える前（Claude Code の更新で増えた組み込みの skill を初めて見る thread）は説明つきで載る。
@@ -775,7 +717,9 @@ remember_thread_skill_names() { # <会話の id> <バイト数>
 }
 
 # 最初のメッセージが会話の記録に入ってから、API への送信が記録に入らないまま、取り消しを疑うまでの秒数。
-# 平常時は 1 秒以内に入る（t044）
+# 平常時は 1 秒以内に入る（t044）。
+# ここから stop_unconfirmed_launch までは、start（bun）が core/src/lib/launch-thread.ts の TURN_START_WAIT_SEC・TURN_RESEND_MAX・
+# UNCONFIRMED_LAUNCH_TRIES・terminalsOfSession・stopUnconfirmedLaunch の写しを使うので、変えるときは両方を直す
 TURN_START_WAIT_SEC=5
 # API に送る前に取り消されて入力欄に戻った最初のメッセージを、Enter で送り直す回数の上限
 TURN_RESEND_MAX=2
@@ -845,7 +789,8 @@ otel_resource_attributes() { # <project のフォルダ> <local_projects.thread=
 # 起動から 60 秒たってもターンが始まらなければ（信頼確認などのダイアログで止まった・送り直しても取り消される）、
 # terminal を終わらせて失敗する。hc はダイアログでの止まり方を blocked として知らせない。
 # hc の状態の通知は、ターンが始まった後の警告にだけ使う。claude は起動時の問い合わせに terminal の返事が間に合わないと、
-# その会話のあいだ通知を出さない（#8）
+# その会話のあいだ通知を出さない（#8）。
+# TS の写しは core/src/lib/launch-thread.ts の launchThread（start が使う）。変えるときは両方を直す
 launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chrome: true|false> <常駐の形: true|false> <表示名> <最初のメッセージ> <会話の id> <claude の追加引数...>
   local dir="$1" bin="$2" model="$3" chrome="$4" lean="$5" display="$6" message="$7" session="$8"
   shift 8

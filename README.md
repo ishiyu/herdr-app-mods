@@ -271,7 +271,7 @@ coordinator と opus の thread は、Opus 5.5（`claude-opus-5-5`）・effort h
 - sonnet の thread にも同じ env を渡すが、この env は opus の指す先だけを変えるので、sonnet の版は変わらない
 - `--settings` の `env` は、coordinator と thread が Bash で起動したプロセスにも引き継がれる。`next-actions`・`cleanup` の `claude -p`（haiku）も受け取るが、haiku の版は変わらない。coordinator・thread が Bash で `claude --model opus` を起動すると、その claude も 5.5 で動く
 - 効くのは、開き直した coordinator と、次に起動・再開する thread から。model が変わったターンは会話の cache を読めず、会話の全体を書き直す分だけ費用が増える（取り込んだ後に開き直した coordinator と、再開した thread の最初のターン）
-- 新しい Opus に戻すときは、`PINNED_OPUS_MODEL` の値を変えるか、`bin/open` と `bin/_lib.sh` の `launch_thread` の `--settings` の `env` から `ANTHROPIC_DEFAULT_OPUS_MODEL` を消す
+- 新しい Opus に戻すときは、`PINNED_OPUS_MODEL`（`bin/_lib.sh` と、`bin/start` が使う TS の側の `core/src/lib/launch-thread.ts`）の値を変えるか、`bin/open` と `bin/_lib.sh` の `launch_thread`・`core/src/lib/launch-thread.ts` の `launchThread` の `--settings` の `env` から `ANTHROPIC_DEFAULT_OPUS_MODEL` を消す
 
 ## local projects の thread の skill の一覧
 
