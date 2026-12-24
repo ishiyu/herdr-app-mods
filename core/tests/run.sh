@@ -4147,6 +4147,55 @@ test_pr_watch_resends_notice_when_coordinator_is_away() {
   [[ ! -e "$PROJECT/pr-notice-pending" ]] || ng "送った後も残っている"
 }
 
+# 手元で取り込んで push した PR（merge commit の committedViaWeb が false）のマージは知らせず、prs.json の状態だけを MERGED にする。
+# GitHub が merge commit を作った PR（true）と、merge commit が取れない PR（null）のマージは、これまでどおり知らせる
+test_pr_watch_skips_merge_pushed_from_local() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local web local_push unknown
+  web="$(make_worktree web)"
+  local_push="$(make_worktree local-push)"
+  unknown="$(make_worktree unknown)"
+  push_branch tmp/web
+  push_branch tmp/local-push
+  push_branch tmp/unknown
+  done_thread t900 "$web" "$local_push" "$unknown"
+  gh_prs "[$(pr_entry 80 tmp/web OPEN false SUCCESS), $(pr_entry 81 tmp/local-push OPEN false SUCCESS), $(pr_entry 82 tmp/unknown OPEN false SUCCESS)]"
+  pr_watch
+  gh_prs "[$(pr_entry 80 tmp/web MERGED false SUCCESS | jq -c '. + {viaWeb: true}'), $(pr_entry 81 tmp/local-push MERGED false SUCCESS | jq -c '. + {viaWeb: false}'), $(pr_entry 82 tmp/unknown MERGED false SUCCESS)]"
+  : > "$STUB_LOG"
+  pr_watch
+  logged '"send","t100","'"$PR_HEAD"'PR #80（o/r）がマージされた（t001「README の修正」は残っている。片付けは user の /pj:merged か引き継ぎのとき） / PR #82（o/r）がマージされた（t001「README の修正」は残っている。片付けは user の /pj:merged か引き継ぎのとき）"'
+  not_logged 'PR #81'
+  # 知らせない PR も状態は MERGED にし、committedViaWeb は prs.json に書かない
+  eq '{"repo":"'"$T/work"'","number":81,"url":"https://github.com/o/r/pull/81","branch":"tmp/local-push","state":"MERGED","queued":false,"checks":"SUCCESS"}' \
+    "$(jq -c '.prs[] | select(.number == 81)' "$PROJECT/threads/t001/prs.json")" "知らせなかった PR の控え"
+  # マージを扱い終えた PR は問い合わせない
+  : > "$STUB_LOG"
+  pr_watch
+  not_logged '"graphql"'
+  not_logged '"send"'
+}
+
+# 変化が手元で取り込んで push した PR のマージだけなら、coordinator に何も送らず、送り直しの知らせも残さない
+test_pr_watch_sends_nothing_when_only_local_merge() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local a
+  a="$(make_worktree a)"
+  push_branch tmp/a
+  done_thread t900 "$a"
+  gh_prs "[$(pr_entry 90 tmp/a OPEN false SUCCESS)]"
+  pr_watch
+  gh_prs "[$(pr_entry 90 tmp/a MERGED false SUCCESS | jq -c '. + {viaWeb: false}')]"
+  : > "$STUB_LOG"
+  pr_watch
+  logged '"-F","v0=90"'
+  not_logged '"send"'
+  [[ ! -e "$PROJECT/pr-notice-pending" ]] || ng "送る知らせが無いのに pr-notice-pending を作った"
+  eq MERGED "$(jq -r '.prs[0].state' "$PROJECT/threads/t001/prs.json")" "控えた PR の状態"
+}
+
 # --merged で merge queue 中だった PR は、マージを確かめたら見張りが --merged と同じ判定で片付ける
 test_pr_watch_cleans_thread_marked_by_merged() {
   open_project 2>/dev/null
@@ -4163,7 +4212,8 @@ test_pr_watch_cleans_thread_marked_by_merged() {
   pr_watch
   not_logged '"send"'
   [[ -d "$PROJECT/threads/t001" ]] || ng "queue 中の thread を消した"
-  gh_prs "[$(pr_entry 40 tmp/queued MERGED false SUCCESS "$sha")]"
+  # 手元で取り込んで push したマージ（committedViaWeb が false）でも、--merged で頼まれた片付けはして結果を知らせる
+  gh_prs "[$(pr_entry 40 tmp/queued MERGED false SUCCESS "$sha" | jq -c '. + {viaWeb: false}')]"
   : > "$STUB_LOG"
   pr_watch
   [[ ! -e "$queued" && -d "$PROJECT/threads/.deleted/t001" ]] || ng "マージの後に片付けていない"
