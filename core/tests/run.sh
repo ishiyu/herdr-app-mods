@@ -6048,7 +6048,29 @@ test_relay_attach_problems_send_nothing() {
   mkdir "$T/many"
   (cd "$T/many" && touch f{1..101})
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/many"
-  [[ "$ERR" == *"多すぎます"* ]] || ng "多すぎるときの理由: $ERR"
+  [[ "$ERR" == *"多すぎます（上限の 100 個を超えたので、数えるのを止めました）"* ]] || ng "多すぎるときの理由: $ERR"
+  # 上限を超えたら、後ろの --attach を見に行かずに断る（見に行けば、読めないフォルダの中を読めずに別の理由で落ちる）
+  mkdir "$T/unlistable"
+  chmod 000 "$T/unlistable"
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/many" --attach "$T/unlistable"
+  chmod 755 "$T/unlistable"
+  [[ "$ERR" == *"多すぎます"* ]] || ng "上限を超えた後ろも見に行った: $ERR"
+  # 個数は --attach をまたいで合わせる（単独のファイル 1 つと 100 個のフォルダで 101 個。並びはどちらでも）
+  mkdir "$T/hundred"
+  (cd "$T/hundred" && touch f{1..100})
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$ok" --attach "$T/hundred"
+  [[ "$ERR" == *"多すぎます"* ]] || ng "ファイルの後ろのフォルダで上限を超えたときの理由: $ERR"
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/hundred" --attach "$ok"
+  [[ "$ERR" == *"多すぎます"* ]] || ng "フォルダの後ろのファイルで上限を超えたときの理由: $ERR"
+  # 止めたフォルダで、止める前に .env を見つけていても個数の理由を出す。名前の並びはファイルシステム任せなので、
+  # 101 個のサブフォルダのどれにも .env を置き、101 個目のファイルより前に必ず .env を見つけるようにする
+  for i in $(seq 101); do
+    mkdir -p "$T/env-many/d$i"
+    : > "$T/env-many/d$i/f"
+    : > "$T/env-many/d$i/.env.local"
+  done
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/env-many"
+  [[ "$ERR" == *"多すぎます"* ]] || ng "止める前に .env を見つけたときの理由: $ERR"
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$ok" --attach "$ok/"
   [[ "$ERR" == *"2 回"* ]] || ng "重なりの理由: $ERR"
   # 送り先の project を含むフォルダ（$T/other の下に peer がある）
@@ -6068,6 +6090,12 @@ test_relay_attach_problems_send_nothing() {
   [[ "$ERR" == *"写せませんでした"* ]] || ng "写せないときの理由: $ERR"
   eq "" "$(ls -A "$PEER/relays")" "写しかけ"
   not_logged '"send"'
+  # フォルダと単独のファイルを合わせてちょうど上限の 100 個なら、送って全部写す
+  mkdir "$T/ninety-nine"
+  (cd "$T/ninety-nine" && touch f{1..99})
+  relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/ninety-nine" --attach "$ok" >/dev/null || ng "上限ちょうどなのに送らない"
+  logged '"send"'
+  eq 100 "$(find "$PEER/relays" -type f | wc -l | tr -d ' ')" "上限ちょうどの写し"
 }
 
 # 送るのに失敗したら、届いたかが分からないので写しは残す（どの brief にも書かれなければ cleanup が消す）
