@@ -16,10 +16,10 @@ on:
       - '.github/workflows/local-projects-tests.yml'
   workflow_dispatch:
 
-# 同じブランチに続けて push したら、作業ブランチ（tmp/**）では古い run を止める。main の run は止めない
+# 同じブランチに続けて push したら、古い run を止めて最後の push の run だけを流す（main も作業ブランチ（tmp/**）も）
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/tmp/') }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
