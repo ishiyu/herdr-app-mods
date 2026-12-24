@@ -5,7 +5,7 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
-import { linesContaining, transcriptOf } from "./transcript.ts";
+import { linesContaining, readTranscriptAfter, transcriptOf } from "./transcript.ts";
 
 type Settings = Record<string, unknown>;
 
@@ -113,7 +113,7 @@ export function rememberThreadSkillNames(session: string, offset: number): boole
     const known = new Set(seen.split("\n"));
     const listed = new Set<string>();
     // 記録には 1 行が数 MB の行があるので、skill の一覧の行だけを取り出してから読む
-    for (const text of linesContaining(readFileSync(transcript).subarray(offset), ['"skill_listing"'])) {
+    for (const text of linesContaining(readTranscriptAfter(transcript, offset), ['"skill_listing"'])) {
       let line: unknown;
       try {
         line = JSON.parse(text);

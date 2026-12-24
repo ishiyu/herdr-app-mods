@@ -155,6 +155,22 @@ test("60 回待ってもターンが始まらなければ、terminal を終わ�
   assert.match(errors, /同じコマンドを繰り返さないでください。$/);
 });
 
+test("起動した後に投げた失敗（sleep を起動できない）でも、terminal を止めて null を返す", () => {
+  writeFileSync(join(state, "run-dialog"), "");
+  // PATH を、偽物の hc と、その kill が使う jq の入口だけにする。待ちの sleep は見つからず、spawn が投げる
+  const jq = spawnSync("bash", ["-c", "command -v jq"], { encoding: "utf8", env: { ...process.env, PATH: saved.PATH } }).stdout.trim();
+  const only = join(t, "only-bin");
+  mkdirSync(only);
+  writeFileSync(join(only, "hc"), `#!/bin/bash\nexec /bin/bash ${join(HERE, "stubs", "hc")} "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(only, "jq"), `#!/bin/bash\nexec ${jq} "$@"\n`, { mode: 0o755 });
+  process.env.PATH = only;
+  const { value, errors } = capturingErrors(() => launchThread(options()));
+  assert.equal(value, null);
+  assert.equal(count(["hc", "kill", "t900"]), 1);
+  assert.match(errors, /sleep/);
+  assert.match(errors, /terminal t900）を起動した後に上の理由で失敗したので終わらせました。.*同じコマンドを繰り返さないでください。$/);
+});
+
 test("hc run が失敗を返しても terminal が作られていれば、会話の id の印で探して止める", () => {
   writeFileSync(join(state, "run-fails-late"), "");
   const { value, errors } = capturingErrors(() => launchThread(options()));

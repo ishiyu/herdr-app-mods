@@ -266,7 +266,7 @@ claude.ai の connector（Datadog・Slack・Claude Docs など）は、使わな
 
 coordinator と opus の thread は、Opus 5.5（`claude-opus-5-5`）・effort high で動く。`--model opus` は Claude Code が決める最新の Opus を指すので、`bin/open`（coordinator）と thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）が `--settings` の `env` に `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5` を渡して、opus の指す先を 5.5 に固定する。
 
-- 値は `bin/_lib.sh` の `PINNED_OPUS_MODEL` の 1 か所にある
+- 値は `PINNED_OPUS_MODEL` に書く。bash の側（`bin/_lib.sh`。`open`・`message` が使う）と TS の側（`core/src/lib/launch-thread.ts`。`start` が使う）の 2 か所にあり、変えるときは両方を直す
 - `--model opus` と `thread.json` の `model`（`opus`）は変えない。`start` の `--model` が受け付ける値、effort の組、一覧と `thread-count` の model の表示はそのまま
 - sonnet の thread にも同じ env を渡すが、この env は opus の指す先だけを変えるので、sonnet の版は変わらない
 - `--settings` の `env` は、coordinator と thread が Bash で起動したプロセスにも引き継がれる。`next-actions`・`cleanup` の `claude -p`（haiku）も受け取るが、haiku の版は変わらない。coordinator・thread が Bash で `claude --model opus` を起動すると、その claude も 5.5 で動く

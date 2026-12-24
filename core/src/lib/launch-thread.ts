@@ -12,7 +12,7 @@ import { otelResourceAttributes } from "./otel.ts";
 import { readProjectConfig } from "./project-config.ts";
 import { clearCurrentReport, INPUT_ID_FILE, INPUT_SIZE_FILE } from "./report-mark.ts";
 import { rememberThreadSkillNames, threadSkillNamesSeenFile, withThreadSkills } from "./skill-overrides.ts";
-import { linesContaining, transcriptOf } from "./transcript.ts";
+import { linesContaining, readTranscriptAfter, transcriptOf } from "./transcript.ts";
 
 // coordinator（open）と thread の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。なぜ env で固定するか・
 // 戻し方は _lib.sh の PINNED_OPUS_MODEL の説明のとおり
@@ -106,7 +106,7 @@ export function turnProgressAfter(session: string, offset: number): TurnProgress
   if (file === null) return "none";
   let buffer: Buffer;
   try {
-    buffer = readFileSync(file);
+    buffer = readTranscriptAfter(file, offset);
   } catch (e) {
     console.error((e as Error).message);
     return null;
@@ -114,7 +114,7 @@ export function turnProgressAfter(session: string, offset: number): TurnProgress
   let progress: TurnProgress = "none";
   // 記録には 1 行が数 MB の行（api-request-blob）があるので、見る種類の行だけを取り出してから読む
   const needles = ['"type":"user"', '"type":"assistant"', '"type":"api-request"', '"type":"api-request-shape"'];
-  for (const text of linesContaining(buffer.subarray(offset), needles)) {
+  for (const text of linesContaining(buffer, needles)) {
     let line: unknown;
     try {
       line = JSON.parse(text);
@@ -171,8 +171,36 @@ export type LaunchOptions = {
   extraArgs: string[];
 };
 
-// thread の claude を host の terminal で起動し、terminal の番号を返す。起動できなければ、理由と coordinator の対応を stderr に出して null
+// thread の claude を host の terminal で起動し、terminal の番号を返す。起動できなければ、理由と coordinator の対応を stderr に出して null。
+// 途中で投げた失敗（hc・sleep を起動できない、thread のフォルダのファイルを消せないなど）も null にする。呼び出し側（start・message）が
+// 起動できなかったときの後始末を 1 つの経路で行えるようにするため。起動した後に投げたら、記録に無い claude を残さないよう止める
+// （mail-notify の t164 と同じ理由）
 export function launchThread(o: LaunchOptions): string | null {
+  const started: { address: string | null } = { address: null };
+  try {
+    return launchThreadSteps(o, started);
+  } catch (e) {
+    console.error((e as Error).message);
+    if (started.address === null) {
+      console.error("thread の claude を起動できていません。上の理由を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。");
+      return null;
+    }
+    let killed = false;
+    try {
+      killed = hostKill(started.address).ok;
+    } catch (killError) {
+      console.error((killError as Error).message);
+    }
+    console.error(
+      killed
+        ? `thread の claude（terminal ${started.address}）を起動した後に上の理由で失敗したので終わらせました。thread の claude を起動できていません。上の理由を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。`
+        : `thread の claude（terminal ${started.address}）を起動した後に上の理由で失敗し、terminal を止められませんでした。thread を起動できていません。止めてよいかを user に聞き、よければ hc kill ${started.address} で止めてから起動し直してください。`,
+    );
+    return null;
+  }
+}
+
+function launchThreadSteps(o: LaunchOptions, started: { address: string | null }): string | null {
   const effort = threadEffort(o.model);
   const project = o.dir.slice(0, o.dir.lastIndexOf("/threads/"));
   const mod = o.bin.slice(0, o.bin.lastIndexOf("/"));
@@ -273,6 +301,7 @@ export function launchThread(o: LaunchOptions): string | null {
     return null;
   }
   const address = launched.address;
+  started.address = address;
   let notified = false;
   let progress: TurnProgress = "none";
   let receivedAt: number | null = null;
@@ -320,7 +349,14 @@ export function launchThread(o: LaunchOptions): string | null {
       );
     }
     // skill の一覧はメッセージの後、API への送信の前に記録に書かれるので、ターンが始まった時点で読める
-    if (!rememberThreadSkillNames(o.session, offset)) {
+    // ターンが始まった thread は止めないので、ここで投げた失敗は launchThread の後始末に回さず、足せなかったことにする
+    let remembered = false;
+    try {
+      remembered = rememberThreadSkillNames(o.session, offset);
+    } catch (e) {
+      console.error((e as Error).message);
+    }
+    if (!remembered) {
       console.error(
         `thread は動いていますが、会話の記録の skill の名前を ${threadSkillNamesSeenFile()} に足せませんでした（足せないままだと、Claude Code の組み込みの skill が次の thread でも説明つきで載ります）。このことを user に 1 行で伝えてください（thread への対応は要りません）。`,
       );
