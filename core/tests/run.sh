@@ -2569,7 +2569,7 @@ test_thread_count_skips_question_only_rows() {
   count_thread me/tools pj threads t2 "{\"kind\":\"question\",\"startedAt\":\"$(jst_started_at 0 10 0 0)\"}"
   count_thread me/tools pj threads/.deleted t3 "{\"kind\":\"question\",\"startedAt\":\"$(jst_started_at 0 11 0 0)\"}"
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj" 1)" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj" 1)" || ng "thread-count が失敗: $out"
   [[ "$out" == *"| $(jst_label 0) | 1 | 1 |"* ]] || ng "質問だけの行を数えた: $out"
   [[ "$out" == *"- model の内数: opus 1
 "* ]] || ng "model の内数: $out"
@@ -6138,7 +6138,7 @@ test_thread_count_counts_by_jst_day_and_project() {
   count_thread acme/app search threads t2 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 20 8 0 0)\"}"
   count_thread acme/infra iac threads/.deleted t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 30 8 0 0)\"}"
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
   [[ "$out" == "thread の起動本数（JST の日ごと。"*"の 14 日。全 4 project のうち、期間に起動のあった 2 project を列に出す）
 
 | 日付 | pj | search | 合計 |
@@ -6169,7 +6169,7 @@ test_thread_count_takes_days_and_keeps_empty_days() {
   count_thread me/tools pj threads t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 1 12 0 0)\"}"
   count_thread me/tools pj threads t2 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 5 12 0 0)\"}"
   local own="$T/ghq/github.com/me/tools/.local/local-projects/pj" out
-  out="$("$BIN/thread-count" "$own" 3)" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$own" 3)" || ng "thread-count が失敗: $out"
   [[ "$out" == *"の 3 日。全 1 project のうち、期間に起動のあった 1 project を列に出す）
 
 | 日付 | pj | 合計 |
@@ -6180,7 +6180,7 @@ test_thread_count_takes_days_and_keeps_empty_days() {
 | 合計 | 1 | 1 |
 "* ]] || ng "3 日の表: $out"
   [[ "$out" == *"今日を含む 0.3 本"*"今日を除く 0.3 本"* ]] || ng "期間の外の日も平均に入れる: $out"
-  out="$("$BIN/thread-count" "$own" 1)" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$own" 1)" || ng "thread-count が失敗: $out"
   [[ "$out" == *"期間に起動のあった 0 project を列に出す）
 
 | 日付 | 合計 |
@@ -6201,10 +6201,10 @@ test_thread_count_reports_unreadable_project() {
   count_thread me/tools pj threads t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 0 1 0 0)\"}"
   count_thread acme/app search threads t1 '{"startedAt":'
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
   [[ "$out" == *"| $(jst_label 0) | 1 | 1 |"* ]] || ng "読める project を数えていない: $out"
   [[ "$out" == *"
-- thread.json を読めないので数えていない project: search（jq: "*"）。数えた分だけを表にしています。このことを user に伝えてください" ]] ||
+- thread.json を読めないので数えていない project: search（t1/thread.json: "*"）。数えた分だけを表にしています。このことを user に伝えてください" ]] ||
     ng "読めない project の理由: $out"
 }
 
