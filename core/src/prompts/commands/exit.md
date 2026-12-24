@@ -1,5 +1,5 @@
 ---
-description: 進行状況を project memory の progress に残してから、coordinator の claude を /exit で終える。open <name> --new で開き直すと、新しい prompt の会話が progress を読んで続ける（project-threads の coordinator 用）
+description: 進行状況を project memory の progress に残してから、coordinator の claude を /exit で終える。open <name> --new で開き直すと、新しい prompt の会話が progress を読んで続ける（local projects の coordinator 用）
 ---
 
 user が引き継ぎの資料を残して claude を終えることを頼みました。次の手順で進めてください。この command を Skill ツールで呼び直す必要はありません。

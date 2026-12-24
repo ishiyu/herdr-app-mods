@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# project-threads の入口。サブコマンドで bin/ のスクリプトを呼び分ける。
+# local projects の入口。サブコマンドで bin/ のスクリプトを呼び分ける。
 # open・start・message・report・answer は、後ろの引数をそのまま bin/<サブコマンド> に渡す（pj open <引数> は bin/open <引数> と同じ）。
 # bin/ のスクリプトもいまのパスのまま使える（project.json の coordinator.bin と、動いている coordinator・thread の prompt が
 # 絶対パスで呼ぶ）。

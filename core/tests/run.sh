@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# project-threads のテスト。bin/ のスクリプトは hc・claude・herdr-app・gh を偽物（stubs/）に差し替えて、
+# local projects のテスト。bin/ のスクリプトは hc・claude・herdr-app・gh を偽物（stubs/）に差し替えて、
 # 渡した引数と書いたファイルを確かめる。cleanup の git は本物を一時フォルダの repo に対して動かす。一覧の状態の判定（state.js）は node のテストで確かめる。
 #
 # usage: tests/run.sh [名前の一部...]   名前の一部（grep の正規表現）を渡すと、bin/ のテストのうち名前がどれかに合うものだけを動かす。
@@ -5811,9 +5811,9 @@ test_describe_writes_and_clears_description() {
   mkdir -p "$PROJECT"
   echo '{"name":"demo","coordinator":{"terminal":"t100"},"umbrella":"me/demo#1"}' > "$PROJECT/project.json"
   local out
-  out="$("$BIN/describe" "$PROJECT" "project-threads の mod を直す")" || ng "describe が失敗"
-  eq "説明: project-threads の mod を直す" "$out" "出力"
-  eq "project-threads の mod を直す" "$(jq -r .description "$PROJECT/project.json")" "description"
+  out="$("$BIN/describe" "$PROJECT" "local projects の mod を直す")" || ng "describe が失敗"
+  eq "説明: local projects の mod を直す" "$out" "出力"
+  eq "local projects の mod を直す" "$(jq -r .description "$PROJECT/project.json")" "description"
   eq "t100 me/demo#1" "$(jq -r '"\(.coordinator.terminal) \(.umbrella)"' "$PROJECT/project.json")" "ほかの欄を残す"
   "$BIN/describe" "$PROJECT" --clear >/dev/null || ng "--clear が失敗"
   eq "null" "$(jq -r .description "$PROJECT/project.json")" "外した後の description"

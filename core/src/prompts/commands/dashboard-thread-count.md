@@ -1,5 +1,5 @@
 ---
-description: thread の起動本数を、全 project について日ごと・project ごとに出す（project-threads の coordinator 用）
+description: thread の起動本数を、全 project について日ごと・project ごとに出す（local projects の coordinator 用）
 argument-hint: "[日数（既定 14）]"
 ---
 

@@ -1,5 +1,5 @@
 ---
-description: 進行状況を project memory の progress に残してから、会話を /clear する（project-threads の coordinator 用）
+description: 進行状況を project memory の progress に残してから、会話を /clear する（local projects の coordinator 用）
 ---
 
 user が会話の引き継ぎ（clear）を頼みました。次の手順で進めてください。この command を Skill ツールで呼び直す必要はありません。user が進行状況を残すことだけを頼んだ（会話の clear を頼んでいない）ときは、1 だけを行い、2・3 は行いません。

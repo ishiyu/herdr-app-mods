@@ -790,7 +790,7 @@ stop_unconfirmed_launch() { # <会話の id> <host_launch の出力>
   fi
 }
 
-# project-threads が起動する claude の --settings の env に渡す OTEL_RESOURCE_ATTRIBUTES の値を返す。user の settings.json の env で
+# local projects が起動する claude の --settings の env に渡す OTEL_RESOURCE_ATTRIBUTES の値を返す。user の settings.json の env で
 # テレメトリを送ると、event に作業フォルダが付かず、thread・coordinator の会話を手元の対話の会話と見分けられない。--settings の
 # env は user の env と鍵ごとに合わさり、同じ鍵は --settings が勝つ。テレメトリを送らない環境では使われない。
 # 値の区切りは , と = なので、どちらも入らない名前だけを渡す（project の名前は open が英小文字・数字・ハイフンに限り、
