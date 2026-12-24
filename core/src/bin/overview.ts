@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isFile } from "../lib/file.ts";
+import { isFile } from "../lib/project-config.ts";
 import { refetchUmbrellaStatus } from "../lib/umbrella-fetch.ts";
 
 const args = process.argv.slice(2);

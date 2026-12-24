@@ -4,7 +4,7 @@
 //
 // usage: umbrella-status <project のフォルダ>
 import { resolve } from "node:path";
-import { isFile } from "../lib/file.ts";
+import { isFile } from "../lib/project-config.ts";
 import { refetchUmbrellaStatus } from "../lib/umbrella-fetch.ts";
 
 const args = process.argv.slice(2);
