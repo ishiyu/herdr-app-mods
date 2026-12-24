@@ -10,7 +10,7 @@
 #                -F number=<番号> の問い合わせにはその PR の状態を返す。
 #                bin/pr-watch の問い合わせ（-f v<k>=<ブランチ>・-F v<k>=<番号>）には、別名 v<k> ごとに、headRefName が
 #                ブランチの PR（表の後ろほど新しい。最も新しい 1 件を nodes に）か、番号の PR を返す。PR には "headRefName"・"url"・
-#                "checks"（statusCheckRollup の state）を足せる
+#                "checks"（statusCheckRollup の state）・"viaWeb"（merge commit の committedViaWeb。キーが無ければ mergeCommit を null にする）を足せる
 #                -F u=<umbrella の番号> があれば（thread の外の PR を探す問い合わせ）、viewer・umbrella の sub-issue（gh-umbrella.json）・
 #                表の OPEN の PR（u・o の別名）も返す。PR には "author"（無ければ me）・"closes"（closes する issue の番号の配列）・
 #                "draft" を足せる
@@ -72,6 +72,7 @@ gh() (
         if [[ -f "$STUB_STATE/gh-viewer" ]]; then viewer="$(stub_cat "$STUB_STATE/gh-viewer")"; fi
         jq -c --arg vars "$vars" --arg umbrella "$umbrella" --argjson family "$family" --arg viewer "$viewer" '. as $prs
           | def shape: {number, url, state, isInMergeQueue, headRefName,
+              mergeCommit: (if has("viaWeb") then {committedViaWeb: .viaWeb} else null end),
               commits: {nodes: [{commit: {statusCheckRollup: (if .checks then {state: .checks} else null end)}}]}};
           def page: {pageInfo: {hasNextPage: false}};
           ($vars | split("\n") | map(select(. != "")

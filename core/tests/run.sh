@@ -212,17 +212,18 @@ test_open_creates_project_and_starts_coordinator() {
   eq "true" "$(jq -r '.[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$args")" "coordinator で claude.ai の connector を切る"
   # --model opus のまま、opus の指す版を env で 5.5 に固定する（#20）
   eq '{"OTEL_RESOURCE_ATTRIBUTES":"local_projects.project=demo,local_projects.role=coordinator","ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-5-5"}' "$(jq -c '.[index("--settings") + 1] | fromjson | .env' "$args")" "coordinator のテレメトリの属性と Opus の版"
-  eq "[\"Bash($BIN/start *)\",\"Bash($BIN/message *)\",\"Bash($BIN/relay *)\",\"Bash($BIN/relay-received *)\",\"Bash($BIN/projects *)\",\"Bash($BIN/describe *)\",\"Bash($BIN/cleanup *)\",\"Bash($BIN/handoff *)\",\"Bash($BIN/umbrella *)\",\"Bash($BIN/next-actions *)\",\"Bash($BIN/close-question *)\",\"Bash($BIN/ask *)\",\"Bash($BIN/connectors *)\",\"Bash($BIN/thread-count *)\",\"Bash($BIN/memory *)\",\"Bash($BIN/overview *)\"]" "$(jq -r '.[index("--settings") + 1] | fromjson | .permissions.allow | tojson' "$args")" "許可リスト"
+  eq "[\"Bash($BIN/start *)\",\"Bash($BIN/message *)\",\"Bash($BIN/relay *)\",\"Bash($BIN/relay-received *)\",\"Bash($BIN/projects *)\",\"Bash($BIN/describe *)\",\"Bash($BIN/cleanup *)\",\"Bash($BIN/handoff *)\",\"Bash($BIN/umbrella *)\",\"Bash($BIN/next-actions *)\",\"Bash($BIN/close-question *)\",\"Bash($BIN/ask *)\",\"Bash($BIN/connectors *)\",\"Bash($BIN/thread-count *)\",\"Bash($BIN/memory *)\",\"Bash($BIN/overview *)\",\"Bash($BIN/status *)\"]" "$(jq -r '.[index("--settings") + 1] | fromjson | .permissions.allow | tojson' "$args")" "許可リスト"
   eq "null" "$(jq -r 'index("--continue")' "$args")" "初回は --continue を付けない"
   eq "$PROJECT/coordinator-plugin
 $(cd "$BIN/.." && pwd)/defer-artifact" "$(plugin_dirs "$(cat "$args")")" "/pj:clear などの plugin と Artifact を遅延ロードにする plugin"
   # command の本文のパスは許可（Bash(<bin>/handoff *) など）に前方一致する絶対パスでないと、実行のたびに確認が出る
   local plugin="$PROJECT/coordinator-plugin"
   eq "pj" "$(jq -r .name "$plugin/.claude-plugin/plugin.json")" "展開した plugin の名前（command の名前空間）"
-  eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md umbrella.md" "$(ls "$plugin/commands" | tr '\n' ' ' | xargs)" "展開した command"
+  eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md status.md umbrella.md" "$(ls "$plugin/commands" | tr '\n' ' ' | xargs)" "展開した command"
   grep -qF "$BIN/thread-count $PROJECT [日数]" "$plugin/commands/dashboard-thread-count.md" ||
     ng "dashboard-thread-count の command の {bin} と {project} が置き換わっていない"
   grep -qF '$ARGUMENTS' "$plugin/commands/dashboard-thread-count.md" || ng "dashboard-thread-count の command の引数が展開で消えた"
+  grep -qF "$BIN/status $PROJECT" "$plugin/commands/status.md" || ng "status の command の {bin} と {project} が置き換わっていない"
   grep -qF "$BIN/handoff $PROJECT" "$plugin/commands/clear.md" || ng "clear の command の {bin} と {project} が置き換わっていない"
   grep -qF "$PROJECT/memory/progress.md" "$plugin/commands/clear.md" || ng "clear の command に progress の場所が無い"
   grep -qF "$BIN/handoff --exit $PROJECT" "$plugin/commands/exit.md" || ng "exit の command の {bin} と {project} が置き換わっていない"
@@ -4078,6 +4079,7 @@ test_pr_watch_records_pr_and_tells_queue_and_merge() {
   gh_prs "[$(pr_entry 50 tmp/pushed OPEN false SUCCESS)]"
   : > "$STUB_LOG"
   pr_watch || ng "pr-watch が失敗"
+  [[ ! -e "$PROJECT/notices.jsonl" ]] || ng "知らせを送っていないのに notices.jsonl に記録した"
   eq 1 "$(grep -c '"api","graphql"' "$STUB_LOG")" "gh を呼んだ回数"
   logged '"v0=tmp/pushed"'
   not_logged 'tmp/local'
@@ -4096,6 +4098,9 @@ test_pr_watch_records_pr_and_tells_queue_and_merge() {
   pr_watch
   logged '"send","t100","'"$PR_HEAD"'PR #50（o/r）が merge queue に入った（t001「README の修正」）"'
   logged '["send-from",""]'
+  # 送った知らせは status が後から見せるので、1 件 1 行で記録する
+  eq 'pr PR #50（o/r）が merge queue に入った（t001「README の修正」）' "$(jq -r '"\(.kind) \(.text)"' "$PROJECT/notices.jsonl")" "記録した知らせ"
+  [[ "$(jq -r .at "$PROJECT/notices.jsonl")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || ng "記録の時刻の形: $(cat "$PROJECT/notices.jsonl")"
   gh_prs "[$(pr_entry 50 tmp/pushed MERGED false SUCCESS)]"
   : > "$STUB_LOG"
   pr_watch
@@ -4159,11 +4164,83 @@ test_pr_watch_resends_notice_when_coordinator_is_away() {
   pr_watch 2>/dev/null
   not_logged '"send"'
   [[ -s "$PROJECT/pr-notice-pending" ]] || ng "送れなかった知らせを残していない"
+  [[ ! -e "$PROJECT/notices.jsonl" ]] || ng "送れなかった知らせを notices.jsonl に記録した"
   coordinator_alive
   gh_prs "[$(pr_entry 70 tmp/a MERGED false SUCCESS)]"
   pr_watch
   logged '"send","t100","'"$PR_HEAD"'PR #70（o/r）が merge queue に入った（t001「README の修正」） / PR #70（o/r）がマージされた'
   [[ ! -e "$PROJECT/pr-notice-pending" ]] || ng "送った後も残っている"
+  # 送れずに残していた前の知らせも、送った 1 件として記録する
+  eq "pr PR #70（o/r）が merge queue に入った（t001「README の修正」）
+pr PR #70（o/r）がマージされた（t001「README の修正」は残っている。片付けは user の /pj:merged か引き継ぎのとき）" \
+    "$(jq -r '"\(.kind) \(.text)"' "$PROJECT/notices.jsonl")" "記録した知らせ"
+}
+
+# 送った知らせを notices.jsonl に記録できなくても、送ったことに変わりはないので、終了コードと pr-notice-pending の扱いは変えない。
+# 記録できないのは notices.jsonl がフォルダのとき
+test_pr_watch_sends_even_when_notices_cannot_be_recorded() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local a
+  a="$(make_worktree a)"
+  push_branch tmp/a
+  done_thread t900 "$a"
+  gh_prs "[$(pr_entry 71 tmp/a OPEN true SUCCESS)]"
+  mkdir "$PROJECT/notices.jsonl"
+  : > "$STUB_LOG"
+  pr_watch 2> "$T/err" || ng "記録できないと pr-watch が失敗した"
+  logged '"send","t100","'"$PR_HEAD"'PR #71（o/r）が merge queue に入った（t001「README の修正」）"'
+  [[ ! -e "$PROJECT/pr-notice-pending" ]] || ng "送ったのに pr-notice-pending に残した"
+  [[ "$(cat "$T/err")" == *"notices.jsonl に記録できませんでした"* ]] || ng "理由が出ていない: $(cat "$T/err")"
+}
+
+# 手元で取り込んで push した PR（merge commit の committedViaWeb が false）のマージは知らせず、prs.json の状態だけを MERGED にする。
+# GitHub が merge commit を作った PR（true）と、merge commit が取れない PR（null）のマージは、これまでどおり知らせる
+test_pr_watch_skips_merge_pushed_from_local() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local web local_push unknown
+  web="$(make_worktree web)"
+  local_push="$(make_worktree local-push)"
+  unknown="$(make_worktree unknown)"
+  push_branch tmp/web
+  push_branch tmp/local-push
+  push_branch tmp/unknown
+  done_thread t900 "$web" "$local_push" "$unknown"
+  gh_prs "[$(pr_entry 80 tmp/web OPEN false SUCCESS), $(pr_entry 81 tmp/local-push OPEN false SUCCESS), $(pr_entry 82 tmp/unknown OPEN false SUCCESS)]"
+  pr_watch
+  gh_prs "[$(pr_entry 80 tmp/web MERGED false SUCCESS | jq -c '. + {viaWeb: true}'), $(pr_entry 81 tmp/local-push MERGED false SUCCESS | jq -c '. + {viaWeb: false}'), $(pr_entry 82 tmp/unknown MERGED false SUCCESS)]"
+  : > "$STUB_LOG"
+  pr_watch
+  logged '"send","t100","'"$PR_HEAD"'PR #80（o/r）がマージされた（t001「README の修正」は残っている。片付けは user の /pj:merged か引き継ぎのとき） / PR #82（o/r）がマージされた（t001「README の修正」は残っている。片付けは user の /pj:merged か引き継ぎのとき）"'
+  not_logged 'PR #81'
+  # 知らせない PR も状態は MERGED にし、committedViaWeb は prs.json に書かない
+  eq '{"repo":"'"$T/work"'","number":81,"url":"https://github.com/o/r/pull/81","branch":"tmp/local-push","state":"MERGED","queued":false,"checks":"SUCCESS"}' \
+    "$(jq -c '.prs[] | select(.number == 81)' "$PROJECT/threads/t001/prs.json")" "知らせなかった PR の控え"
+  # マージを扱い終えた PR は問い合わせない
+  : > "$STUB_LOG"
+  pr_watch
+  not_logged '"graphql"'
+  not_logged '"send"'
+}
+
+# 変化が手元で取り込んで push した PR のマージだけなら、coordinator に何も送らず、送り直しの知らせも残さない
+test_pr_watch_sends_nothing_when_only_local_merge() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local a
+  a="$(make_worktree a)"
+  push_branch tmp/a
+  done_thread t900 "$a"
+  gh_prs "[$(pr_entry 90 tmp/a OPEN false SUCCESS)]"
+  pr_watch
+  gh_prs "[$(pr_entry 90 tmp/a MERGED false SUCCESS | jq -c '. + {viaWeb: false}')]"
+  : > "$STUB_LOG"
+  pr_watch
+  logged '"-F","v0=90"'
+  not_logged '"send"'
+  [[ ! -e "$PROJECT/pr-notice-pending" ]] || ng "送る知らせが無いのに pr-notice-pending を作った"
+  eq MERGED "$(jq -r '.prs[0].state' "$PROJECT/threads/t001/prs.json")" "控えた PR の状態"
 }
 
 # --merged で merge queue 中だった PR は、マージを確かめたら見張りが --merged と同じ判定で片付ける
@@ -4182,7 +4259,8 @@ test_pr_watch_cleans_thread_marked_by_merged() {
   pr_watch
   not_logged '"send"'
   [[ -d "$PROJECT/threads/t001" ]] || ng "queue 中の thread を消した"
-  gh_prs "[$(pr_entry 40 tmp/queued MERGED false SUCCESS "$sha")]"
+  # 手元で取り込んで push したマージ（committedViaWeb が false）でも、--merged で頼まれた片付けはして結果を知らせる
+  gh_prs "[$(pr_entry 40 tmp/queued MERGED false SUCCESS "$sha" | jq -c '. + {viaWeb: false}')]"
   : > "$STUB_LOG"
   pr_watch
   [[ ! -e "$queued" && -d "$PROJECT/threads/.deleted/t001" ]] || ng "マージの後に片付けていない"
@@ -5208,12 +5286,16 @@ test_cloud_notice_keeps_pending_until_sent() {
   fails "$BIN/cloud-notice" "$PROJECT" "実装 #2（o/r）の draft PR #5 ができて終わった"
   eq "実装 #1（o/r）のセッションが着手した
 実装 #2（o/r）の draft PR #5 ができて終わった" "$(cat "$PROJECT/cloud-notice-pending")" "送れなかった後の知らせ"
+  [[ ! -e "$PROJECT/notices.jsonl" ]] || ng "送れなかった知らせを notices.jsonl に記録した"
   rm "$STUB_STATE/send-fails"
   : > "$STUB_LOG"
   HC_TERMINAL_ID=t555 "$BIN/cloud-notice" "$PROJECT" || ng "送り直しが失敗"
   logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した / 実装 #2（o/r）の draft PR #5 ができて終わった"'
   logged '["send-from",""]'
   [[ ! -e "$PROJECT/cloud-notice-pending" ]] || ng "送った後も残っている"
+  # 送った知らせは status が後から見せるので、残していた分も含めて 1 件 1 行で記録する
+  eq "cloud 実装 #1（o/r）のセッションが着手した
+cloud 実装 #2（o/r）の draft PR #5 ができて終わった" "$(jq -r '"\(.kind) \(.text)"' "$PROJECT/notices.jsonl")" "記録した知らせ"
   : > "$STUB_LOG"
   "$BIN/cloud-notice" "$PROJECT" || ng "送るものが無いのに失敗"
   not_logged '"send"'
@@ -5240,6 +5322,21 @@ test_cloud_notice_exits_2_when_it_cannot_keep_notice() {
   eq 2 "$?" "残せなかったときの終了コード"
   [[ "$(cat "$T/err")" == "cloud-notice: "* ]] || ng "理由が出ていない: $(cat "$T/err")"
   not_logged '"send"'
+}
+
+# 送った知らせを notices.jsonl に記録できなくても、送ったことに数えて 0 で終え、cloud-notice-pending を消す。
+# 記録できないのは notices.jsonl がフォルダのとき
+test_cloud_notice_counts_as_sent_when_notices_cannot_be_recorded() {
+  open_project 2>/dev/null
+  coordinator_alive
+  echo "実装 #1（o/r）のセッションが着手した" > "$PROJECT/cloud-notice-pending"
+  mkdir "$PROJECT/notices.jsonl"
+  : > "$STUB_LOG"
+  "$BIN/cloud-notice" "$PROJECT" "実装 #2（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  eq 0 "$?" "記録できなかったときの終了コード"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した / 実装 #2（o/r）のセッションが着手した"'
+  [[ ! -e "$PROJECT/cloud-notice-pending" ]] || ng "送ったのに cloud-notice-pending に残した"
+  [[ "$(cat "$T/err")" == *"notices.jsonl に記録できませんでした"* ]] || ng "理由が出ていない: $(cat "$T/err")"
 }
 
 # 送れた後に cloud-notice-pending を消せなくても、送ったことに数えて 0 で終える。2 で終えると常駐が知らせを作り直し、
@@ -8103,12 +8200,13 @@ test_plugin_commands_are_named_pj() {
   # issue #60 の完了条件の git grep にこのテスト自身が掛からないようにするため
   ! grep -rqE 'pj-t[h]reads' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../templates" "$BIN/../../../README.md" \
     "$BIN/../../../herdr-mod/src" || ng "前の plugin の名前が残っている"
-  eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md umbrella.md" "$(ls "$BIN/../prompts/commands" | tr '\n' ' ' | xargs)" "command の雛形"
+  eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md status.md umbrella.md" "$(ls "$BIN/../prompts/commands" | tr '\n' ' ' | xargs)" "command の雛形"
   ! grep -rqE 'pj-(handoff|umb)' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../../../README.md" || ng "古い command の名前が残っている"
   # 引き継ぎの command は clear と exit に分けた。前の名前は別名としても残さない
   ! grep -rqF 'pj:handoff' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../templates" "$BIN/../../../README.md" || ng "/pj:handoff が残っている"
   grep -qF '/pj:clear' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj:clear が無い"
   grep -qF '/pj:exit' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj:exit が無い"
+  grep -qF '`/pj:status` が打たれたとき' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj:status が無い"
 }
 
 # 開く入口は pj open に移したので、前の alias（hc の後ろに -pj）を案内に残さない。
@@ -9655,6 +9753,7 @@ test_pj_shows_usage_for_missing_or_unknown_subcommand() {
   [[ "$ERR" == *"pj ls <project のフォルダ> [--json]"* && "$ERR" == *"pj attach <project のフォルダ> <id>"* ]] || ng "usage が出ていない: $ERR"
   [[ "$ERR" == *"pj ls <project のフォルダ> --json --watch"* && "$ERR" == *"pj answer <project のフォルダ> <id> <1 行>"* ]] ||
     ng "usage に --watch・answer が出ていない: $ERR"
+  [[ "$ERR" == *"pj status <project のフォルダ> [--peek]"* ]] || ng "usage に status が出ていない: $ERR"
   fails "$BIN/pj" bogus
   [[ "$ERR" == *"pj open <name>"* ]] || ng "知らないサブコマンドで usage が出ていない: $ERR"
   fails pj_ls "$T/nowhere"
@@ -9663,6 +9762,12 @@ test_pj_shows_usage_for_missing_or_unknown_subcommand() {
   fails pj_ls "$PROJECT" --watch
   fails pj_ls "$PROJECT" --watch --json
   fails "$BIN/pj" attach "$PROJECT" .deleted
+  # status は project のフォルダと、あれば --peek だけを受ける
+  fails "$BIN/pj" status
+  fails "$BIN/pj" status "$T/nowhere"
+  fails "$BIN/pj" status "$PROJECT" --json
+  [[ "$ERR" == *"pj status <project のフォルダ> [--peek]"* ]] || ng "status の引数の誤りで usage が出ていない: $ERR"
+  fails "$BIN/pj" status "$PROJECT" --peek extra
 }
 
 # open・start・report・message は bin/ の同じ名前のスクリプトに引数をそのまま渡す。別の場所に置いた symlink から呼んでも
@@ -9685,6 +9790,12 @@ DIR=$PROJECT/threads/t001" "$out" "pj start の出力"
   out="$(STUB_LOG_FD9='' "$pj" ls "$PROJECT" --json)" || ng "pj ls が失敗"
   eq '{"要対応":1,"作業中":0,"待ち":0,"対応完了":0}' "$(jq -c .tabs <<<"$out")" "report の後のタブの件数"
   eq "t001 あなた待ち t900 案を選んでほしい" "$(jq -r '.threads[] | "\(.id) \(.group) \(.terminal) \(.summary)"' <<<"$out")" "report の後の行"
+  # pj status は project のフォルダと --peek を bin/status.ts に渡す。--peek なので見せた時刻を書かない
+  out="$(STUB_LOG_FD9='' "$pj" status "$PROJECT" --peek)" || ng "pj status が失敗"
+  [[ "$out" == *"## あなた待ち（1）
+- t001 あなた待ち README の修正
+  要約: 案を選んでほしい"* ]] || ng "pj status の出力: $out"
+  [[ ! -e "$PROJECT/status-shown-at" ]] || ng "pj status --peek が見せた時刻を書いた"
   : > "$STUB_LOG"
   "$pj" message "$PROJECT" t001 "案 1 で進めて" >/dev/null || ng "pj message が失敗"
   logged '["hc","send","t900","<hc from=\"t100\">案 1 で進めて</hc>"]'
@@ -10021,7 +10132,7 @@ test_pj_attach_fails_without_thread_or_live_terminal() {
 # hc の行の読み替え（lib/host.ts）は host の hc の実装の一部なので除く
 test_pj_does_not_call_hc_directly() {
   local found
-  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/thread-files.ts" || true)"
+  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/thread-files.ts" "$BIN/thread-listing.ts" "$BIN/status.ts" || true)"
   eq "" "$found" "pj の hc の直接の呼び出し"
 }
 

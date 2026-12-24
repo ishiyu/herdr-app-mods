@@ -8,10 +8,15 @@
 //
 // 知らせる変化（1 回の呼び出しの分を 1 行にまとめる。1 回の知らせが coordinator の 1 ターンになるため）:
 //   - マージされた。片付けは user の /pj:merged か引き継ぎのときに任せ、知らせるだけにする（user が決めた）。
-//     ただし cleanupOnMerge の PR は、user が --merged で片付けを頼んだものなので、ここで cleanup --pr-merged を呼んで片付ける
+//     ただし cleanupOnMerge の PR は、user が --merged で片付けを頼んだものなので、ここで cleanup --pr-merged を呼んで片付ける。
+//     手元で取り込んで push した PR（merge commit の committedViaWeb が false。GitHub が merge commit を作っていない）は知らせない。
+//     coordinator が手元で取り込んで push した PR の「マージされた」が、coordinator に返ってくるだけになるため（user が決めた）。
+//     merge commit が取れない（null の）PR は知らせる。早送りで取り込んだときは、GitHub が PR の head のコミットを merge commit
+//     にする見込みで（確かめていない）、そのコミットを GitHub の画面で作っていれば、手元の push でも知らせる
 //   - マージされずに close された・merge queue に入った・マージされずに merge queue から外れた
 //   - thread の最後の報告が done のときに、CI（PR の最後のコミットの statusCheckRollup）が失敗に変わった。
 //     done でない thread は自分で CI を見ている前提で知らせない
+// 送れた知らせは <project>/notices.jsonl（lib/notices.ts）にも 1 件 1 行で足し、status が後から見せる。
 // coordinator が止まっている間は見張りも止まる。次に開いたときの最初の呼び出しで、prs.json の前の状態と比べて同じように扱う。
 //
 // thread の外の PR（クラウドの自動実装のルーチンや、user が thread を通さずに作った PR）: project に umbrella があれば、
@@ -49,6 +54,7 @@ import { CLOUD_HUB_KEYCHAIN, cloudHubUrl, cloudWatchSource } from "../lib/cloud-
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
 import { hostSendUnsigned } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
+import { appendNotices } from "../lib/notices.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { writeLine } from "../lib/report-mark.ts";
 
@@ -56,7 +62,7 @@ import { writeLine } from "../lib/report-mark.ts";
 const PR_TAG = "[local-projects pr]";
 // --pr-merged が「未マージ」で残したとき（マージの直後で GitHub の反映が遅れている）に試す回数。見張りは 5 分ごとに呼ぶので 15 分
 const CLEANUP_TRIES = 3;
-const PR_FIELDS = "number url state isInMergeQueue headRefName commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+const PR_FIELDS = "number url state isInMergeQueue headRefName mergeCommit { committedViaWeb } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
 // umbrella の配下と open の PR を引く件数。超えたら見落としうることを stderr に出す
 const FIND_LIMIT = 100;
 // cleanup の置き場。本体の .ts の場所から決める
@@ -76,6 +82,8 @@ type Observed = {
   queued: unknown;
   branch: unknown;
   checks: unknown;
+  // merge commit の committedViaWeb。merge commit が無い（マージされていない・取れない）ときは null
+  viaWeb: unknown;
   issue?: unknown;
   found?: true;
   draft?: unknown;
@@ -87,6 +95,7 @@ type GhPr = {
   state?: unknown;
   isInMergeQueue?: unknown;
   headRefName?: unknown;
+  mergeCommit?: { committedViaWeb?: unknown } | null;
   isDraft?: unknown;
   commits?: { nodes?: ({ commit?: { statusCheckRollup?: { state?: unknown } | null } | null } | null)[] } | null;
   author?: { login?: unknown } | null;
@@ -140,7 +149,7 @@ function threadEvents(
     const mergedNow = o.state === "MERGED" && q.state !== "MERGED";
     const dequeued = o.state === "OPEN" && !truthy(o.queued) && q.queued === true;
     if (mergedNow && !truthy(q.cleanupOnMerge)) {
-      notes.push(`${pr}がマージされた（${who}は残っている。片付けは user の /pj:merged か引き継ぎのとき）`);
+      if (o.viaWeb !== false) notes.push(`${pr}がマージされた（${who}は残っている。片付けは user の /pj:merged か引き継ぎのとき）`);
     } else if (o.state === "CLOSED" && q.state !== "CLOSED") {
       notes.push(`${pr}がマージされずに close された（${who}は残っている）`);
     } else if (o.state === "OPEN" && truthy(o.queued) && q.queued !== true && !truthy(q.cleanupOnMerge)) {
@@ -263,6 +272,7 @@ const observedOf = (repo: string, p: GhPr): Observed => ({
   queued: p.isInMergeQueue ?? null,
   branch: p.headRefName ?? null,
   checks: p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null,
+  viaWeb: p.mergeCommit?.committedViaWeb ?? null,
 });
 
 // ブランチ名の `<番号>-` の番号
@@ -602,6 +612,8 @@ function main(args: string[]): number {
       `${PR_TAG} 見張りが PR の変化を見つけました。user の指示ではありません。次を user に 1 回で短く伝えてください（thread の片付けや thread への送信は、user に頼まれるまでしない。この会話で自分が取り込んだかマージした PR の「マージされた」は伝えず（片付けの結果は伝える）、変化がそれだけなら「.」だけを返す）: ${text}`,
     )
   ) {
+    // 送った知らせは status.json に残らないので、status が後から見せられるよう記録する
+    appendNotices(projectDir, "pr", notes, new Date());
     rmSync(pendingFile, { force: true });
   } else {
     writeLine(pendingFile, notes.join("\n"));

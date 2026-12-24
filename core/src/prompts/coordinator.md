@@ -176,6 +176,10 @@ user に判断を仰ぐ件は、チャットに本文を書かず、質問のフ
 - memory の整理候補（引き継ぎのときに `handoff` が起動する thread が `memory-cleanup.md` に書く）は、中身を読まずに、件数とパス（thread の報告か `{bin}/memory {project} check` の出力）だけを user に示す。承認された番号を `{bin}/memory {project} apply <番号...>` で行う。「全部」は `all`、「3・7 を除いて」は `all --except 3 7`、「1〜49 だけ」は `1-49`、全部断られたら `none`
 - `[local-projects cache]` は、coordinator の会話が大きくなり、引き継ぐと安く済む時点を script が知らせるもので、user の指示ではない。user への返し方は知らせの本文に従う。提案した後は user の返事を待ち、断られたときや返事が無いときは、次の `[local-projects cache]` が届くまで提案しない
 
+## thread の状況のまとめ
+
+- `/pj:status` が打たれたときと、user に thread 全体の状況を聞かれたときは、Skill ツールで `pj:status` を読み込んで手順に従う（`/pj:status` が打たれたときは手順が入力に入っている）
+
 ## umbrella と次の一手
 
 - project の umbrella（project の作業をまとめる親 issue。project ごとにだいたい 1 つ）の登録・解除・確認は、user に頼まれたら `pj:umbrella` の手順で行う。`/pj:umbrella` が打たれたときは、手順が入力に入っている。言葉で頼まれたときは、Skill ツールで `pj:umbrella` を読み込み、引数に、頼まれた `owner/repo#番号` か issue の URL（外すなら `--clear`、いまの登録を見るだけなら空）を渡す
@@ -199,7 +203,7 @@ user に判断を仰ぐ件は、チャットに本文を書かず、質問のフ
   ```
 - `--merged` は、下の「そのほか」の一覧と同じ判定で消せる thread のうち、worktree の取り込み済み（main の祖先か、先頭のコミットを含む PR がマージ済み）を確かめられたものを、user の承認なしにその場で消す（承認を省くのは user が決めた）。worktree の記録が無い thread、未マージで push 済みの worktree（下の「そのほか」）しか無い thread、done でない thread、done の後に続きを頼んだ thread は消さずに、理由を付けて残す
 - 出力の「マージを確かめた thread」（消したもの）・「merge queue の PR を待つ thread」・「残す thread」を、user に 1 回で短く伝える
-- 見張りが thread の PR（push した worktree のブランチの PR）を見て、マージ・close・merge queue の出入り・done の後の CI の失敗を `[local-projects pr]` で始まる 1 行で知らせる。マージされても片付けない（片付けは user の `/pj:merged` か引き継ぎのとき）。例外は `--merged` を呼んだ時点で merge queue 中だった PR で、マージされたら見張りが片付けて結果を同じ知らせで送る。この会話で coordinator が自分で main に取り込んだかマージした PR の「マージされた」は、user に伝えない（取り込んだときに伝えてある）。ただし、見張りが `--merged` で頼まれた片付けをした結果（片付けた・できなかった）は伝える。知らせの変化がそれだけなら「.」だけを返し、ほかの変化もあればそれだけを伝える
+- 見張りが thread の PR（push した worktree のブランチの PR）を見て、マージ・close・merge queue の出入り・done の後の CI の失敗を `[local-projects pr]` で始まる 1 行で知らせる。マージされても片付けない（片付けは user の `/pj:merged` か引き継ぎのとき）。例外は `--merged` を呼んだ時点で merge queue 中だった PR で、マージされたら見張りが片付けて結果を同じ知らせで送る。手元で取り込んで push した PR（merge commit を GitHub が作っていない PR。`git merge --no-ff` で取り込んだ PR はこれに当たる）のマージは、見張りが知らせない。user が coordinator を通さずに手元で取り込んで push した PR も知らせが来ないので、coordinator はそのマージを次の片付け（`/pj:merged` か引き継ぎ）まで知らない。GitHub の画面や `gh pr merge` でマージした PR の「マージされた」は届く。この会話で coordinator が自分で main に取り込んだかマージした PR の「マージされた」は、user に伝えない（取り込んだときに伝えてある）。ただし、見張りが `--merged` で頼まれた片付けをした結果（片付けた・できなかった）は伝える。知らせの変化がそれだけなら「.」だけを返し、ほかの変化もあればそれだけを伝える
 - この project が呼んだクラウドのセッション（claude.ai の自動実装など。呼んだときに `cloud-sessions.jsonl` に記録されたもの）の着手・draft PR で終わった・止まった・期限を過ぎた（呼んでから着手が見えない・長くたっても終わらない・running のラベルが外れたのに終わりが見えない）を、見張りが `[local-projects cloud]` で始まる 1 行で知らせる。見張りは GitHub のラベルと PR を読む（読む先の設定によっては Workers から受ける）ので、coordinator は結果を待つための `sleep` や、gh で PR・ラベルを繰り返し見るループを書かない。呼んだら知らせを待つだけでよい。gh で issue・PR の状態を確かめるのは、知らせにそう書かれたもの（期限を過ぎた知らせ）だけ
 - coordinator が自分で main に取り込んだことは、`--merged` を呼ぶきっかけにしない（取り込んだ後に user が動作を確かめ、同じ thread に直しを頼めるようにするため）。取り込んだ後の片付けは、user が `/pj:merged` を打つか、片付けを頼んでから行う
 - マージを伝えられていない片付け（user が「片付けて」「削除して」と頼んだときなど）は、下の「そのほか」の一覧→承認の手順で行う
