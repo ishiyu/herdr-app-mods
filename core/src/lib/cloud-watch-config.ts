@@ -1,6 +1,7 @@
 // クラウドのセッションの知らせの手元の設定（読む先と判定の時間の cloud-watch.conf、Workers の URL の config）と、Workers の手元用の
 // トークンを入れた Keychain のサービス名。_lib.sh の CLOUD_WATCH_CONFIG・CLOUD_HUB_CONFIG・cloud_watch_source・cloud_hub_url の写しで、
-// bash の open が使うので bash の側も残る。変えるときは両方を直す。知らせの常駐（bin/cloud-watch.ts）と pr-watch が使う
+// bash の open が使うので bash の側も残る。変えるときは両方を直す。知らせの常駐（bin/cloud-watch.ts）と pr-watch が使う。
+// Workers の URL の読み方だけは cloud_hub_url と細部が違う（こちらは行頭と値の前後の空白を除き、# の行を飛ばす）
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";

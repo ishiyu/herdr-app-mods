@@ -407,7 +407,9 @@ reopen_command() { # <project の名前>
 CLOUD_HUB_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cloud-session-hub/config"
 
 # Workers の URL（末尾の / を除く）を REPLY に入れる。設定が無い・URL= の行が空なら失敗する。読む先（下の cloud_watch_source）が
-# workers でも URL が無ければ、open は知らせの常駐を起動しない（pr-watch も lib/cloud-watch-config.ts の同じ読み方で、Workers に書かない）
+# workers でも URL が無ければ、open は知らせの常駐を起動しない（pr-watch は lib/cloud-watch-config.ts の readCloudHubUrl で同じ
+# ファイルを読み、URL が無ければ Workers に書かない）。読み方の細部は違う: こちらは行頭の空白を許さず値の空白も除かないが、
+# readCloudHubUrl は行頭と値の前後の空白を除き、# の行を飛ばす
 cloud_hub_url() {
   local line
   REPLY=""

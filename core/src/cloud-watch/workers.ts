@@ -18,9 +18,10 @@
 //
 // URL は ~/.config/cloud-session-hub/config の URL= の行、トークンは Keychain のサービス名 cloud-session-hub（読み方は
 // lib/cloud-watch-config.ts）。npm の依存は持たない（組み込みの WebSocket と fetch だけ）。
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { CLOUD_HUB_KEYCHAIN, HUB_CONFIG, readCloudHubUrl } from "../lib/cloud-watch-config.ts";
 import { capNotes, log, readSessions, runCloudNotice, writeAtomic } from "./common.ts";
 
@@ -91,17 +92,17 @@ export function prepareWorkers({ bin, projectDir }: { bin: string; projectDir: s
     console.error(`Workers の設定（${HUB_CONFIG()} の URL= の行）が無いので、クラウドのセッションの知らせの常駐を起動しません`);
     return null;
   }
-  let TOKEN = "";
-  try {
-    TOKEN = execFileSync("security", ["find-generic-password", "-s", CLOUD_HUB_KEYCHAIN, "-w"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch {
-    // 下で知らせる
-  }
+  const security = spawnSync("security", ["find-generic-password", "-s", CLOUD_HUB_KEYCHAIN, "-w"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    maxBuffer: CHILD_MAX_BUFFER,
+  });
+  const failure = spawnFailure(security);
+  const TOKEN = failure === null ? (security.stdout ?? "").trim() : "";
   if (!TOKEN) {
-    console.error(`Keychain から Workers の手元用のトークン（サービス名 ${CLOUD_HUB_KEYCHAIN}）を読めないので、クラウドのセッションの知らせの常駐を起動しません`);
+    console.error(
+      `Keychain から Workers の手元用のトークン（サービス名 ${CLOUD_HUB_KEYCHAIN}）を読めないので、クラウドのセッションの知らせの常駐を起動しません${failure === null ? "" : `: ${failure}`}`,
+    );
     return null;
   }
   const AUTH = { Authorization: `Bearer ${TOKEN}` };

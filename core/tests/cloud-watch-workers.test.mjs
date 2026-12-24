@@ -13,12 +13,13 @@ const ENTRY = fileURLToPath(new URL("../src/bin/cloud-watch.mjs", import.meta.ur
 const TOKEN = "local-token";
 const LAST_SEQ = 5;
 
+// what は文か、待ちきれなかったときに文を作る関数（常駐の stderr のように、待つ間に増えるものを載せるため）
 async function waitFor(what, check, timeoutMs = 15000) {
   const until = Date.now() + timeoutMs;
   for (;;) {
     const value = check();
     if (value) return value;
-    if (Date.now() > until) throw new Error(`${what} を待ちきれませんでした`);
+    if (Date.now() > until) throw new Error(`${typeof what === "function" ? what() : what} を待ちきれませんでした`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
@@ -85,8 +86,9 @@ test(
     const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
     const cursor = join(project, "cloud-cursor");
     const pending = join(project, "cloud-notice-pending");
+    let failed = false;
     try {
-      await waitFor(`WebSocket の接続（常駐の stderr: ${stderr}）`, () => sockets.length > 0);
+      await waitFor(() => `WebSocket の接続（常駐の stderr: ${stderr}）`, () => sockets.length > 0);
       // (a) どの要求にもトークンが届く
       assert.ok(auths.includes(`/v1/stream Bearer ${TOKEN}`), `WebSocket の接続の Authorization: ${auths.join(" / ")}`);
       // (b) 初めての起動は last_seq から始める
@@ -97,15 +99,22 @@ test(
       const send = (event) => sockets[0].send(JSON.stringify({ type: "event", event }));
       send({ seq: LAST_SEQ + 1, session: "session_other", kind: "impl", repo: "o/r", issue: 13, stage: "started" });
       send({ seq: LAST_SEQ + 2, session: "session_own", kind: "impl", repo: "o/r", issue: 12, stage: "started" });
-      await waitFor(`知らせを残して cloud-cursor を進める（常駐の stderr: ${stderr}）`, () => readOrEmpty(cursor) === `${LAST_SEQ + 2}\n`);
+      await waitFor(
+        () => `知らせを残して cloud-cursor を進める（常駐の stderr: ${stderr}）`,
+        () => readOrEmpty(cursor) === `${LAST_SEQ + 2}\n`,
+      );
       assert.equal(readOrEmpty(pending), "実装 #12（o/r）のセッションが着手した\n");
+    } catch (e) {
+      // 上で落ちたときは、下の終わり方の確かめで元の失敗を隠さない
+      failed = true;
+      throw e;
     } finally {
       // cloud-watch.pid が自分の PID でなくなった常駐は、5 秒ごとの確かめで終わる
       writeFileSync(join(project, "cloud-watch.pid"), "999999999\n");
       const code = await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve("timeout"), 10000))]);
       if (code === "timeout") child.kill("SIGKILL");
       server.stop(true);
-      assert.equal(code, 0, `常駐が終わらない（stderr: ${stderr}）`);
+      if (!failed) assert.equal(code, 0, `常駐が終わらない（stderr: ${stderr}）`);
     }
   },
   30000,

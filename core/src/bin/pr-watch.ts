@@ -616,23 +616,30 @@ function main(args: string[]): number {
 }
 
 // cleanup --pr-merged を起動し、終了コードと、stdout と stderr を出た順にまとめた文（末尾の改行を除く）を返す。
-// 片付けた結果も失敗の理由も coordinator への知らせに入れるので、2 つを 1 つのファイルに向けて受ける
+// 片付けた結果も失敗の理由も coordinator への知らせに入れるので、2 つを 1 つのファイルに向けて受ける。
+// 起動できない（消えた・実行できない・受けるファイルを作れない）ときも投げずに 1 と理由を返し、「片付けはできなかった」の
+// 知らせにする。投げると、前の thread の prs.json は書いた後なので、この呼び出しの知らせを失い、以後の呼び出しも同じ所で止まる
 function runCleanup(projectDir: string, id: string): { code: number; out: string } {
-  const dir = mkdtempSync(join(tmpdir(), "pr-watch-cleanup-"));
+  let dir: string | null = null;
   try {
+    dir = mkdtempSync(join(tmpdir(), "pr-watch-cleanup-"));
     const file = join(dir, "out");
     const fd = openSync(file, "w");
+    let failure: string | null;
     let status: number | null;
     try {
       const result = spawnSync(`${BIN}/cleanup`, [projectDir, "--pr-merged", id], { stdio: ["inherit", fd, fd] });
-      if (result.error) throw result.error;
+      failure = result.error ? spawnFailure(result) : null;
       status = result.status;
     } finally {
       closeSync(fd);
     }
+    if (failure !== null) return { code: 1, out: `cleanup を起動できませんでした: ${failure}` };
     return { code: status ?? 1, out: readFileSync(file, "utf8").replace(/\n+$/, "") };
+  } catch (e) {
+    return { code: 1, out: `cleanup を起動できませんでした: ${(e as Error).message}` };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    if (dir !== null) rmSync(dir, { recursive: true, force: true });
   }
 }
 

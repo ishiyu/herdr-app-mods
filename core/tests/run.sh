@@ -4289,6 +4289,32 @@ test_pr_watch_outside_skips_thread_prs_and_hands_over() {
   logged '"send","t100","'"$PR_HEAD"'PR #92（o/r）がマージされた（t002「README の修正」は残っている。'
 }
 
+# 読めない控え（中核が書かない形）は上書きせずに飛ばし、ほかの PR は見続ける: thread の外の PR の控えが読めなければ thread の外の
+# PR を探さず、thread の prs.json が読めなければその thread だけを飛ばす。どちらも 0 で終える
+test_pr_watch_skips_unreadable_prs_without_overwriting() {
+  open_project 2>/dev/null
+  coordinator_alive
+  set_umbrella 10
+  echo '[{"number":11,"subIssues":[12]}]' > "$STUB_STATE/gh-umbrella.json"
+  local a b
+  a="$(make_worktree a)"
+  b="$(make_worktree b)"
+  push_branch tmp/a
+  push_branch tmp/b
+  done_thread t900 "$a"
+  done_thread t901 "$b"
+  echo '{"prs":' > "$PROJECT/prs.json"
+  echo '{"prs":' > "$PROJECT/threads/t002/prs.json"
+  gh_prs "[$(pr_entry 60 tmp/a OPEN true SUCCESS), $(pr_entry 61 tmp/b OPEN true SUCCESS), $(pr_entry 80 feature/12-auto-impl OPEN false SUCCESS)]"
+  : > "$STUB_LOG"
+  pr_watch 2>"$T/err" || ng "読めない控えで pr-watch が失敗"
+  not_logged '"u=10"'
+  logged '"send","t100","'"$PR_HEAD"'PR #60（o/r）が merge queue に入った（t001「README の修正」）"'
+  eq '{"prs":' "$(cat "$PROJECT/prs.json")" "読めない thread の外の PR の控え"
+  eq '{"prs":' "$(cat "$PROJECT/threads/t002/prs.json")" "読めない thread の prs.json"
+  grep -q "thread の外の PR の控え（prs.json）を読めない" "$T/err" || ng "読めない理由を出していない: $(cat "$T/err")"
+}
+
 # 消す呼び出しは project に 1 本ずつ。持ち主が終わった lock は取り直す
 test_cleanup_lock_is_taken_over_when_owner_is_gone() {
   open_project 2>/dev/null
