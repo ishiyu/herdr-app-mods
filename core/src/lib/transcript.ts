@@ -258,16 +258,16 @@ export function humanInput(line: Line): boolean {
 }
 
 // 会話の記録の、先頭から <バイト数> より後ろ（tail -c +<バイト数 + 1> と同じくバイトで数える）に、本体の会話の人の入力が
-// あるか。記録を読めない・形が違って判定できなければ unreadable
+// あるか。<バイト数> が記録の大きさ以上なら absent。記録を読めない・形が違って判定できなければ unreadable
 export function humanInputAfter(transcript: string, size: number): "found" | "absent" | "unreadable" {
   let buffer: Buffer;
   try {
-    buffer = readFileSync(transcript);
+    buffer = readTranscriptAfter(transcript, size);
   } catch {
     return "unreadable";
   }
   try {
-    for (const text of linesContaining(buffer.subarray(size), ['"type":"user"', '"queued_command"'])) {
+    for (const text of linesContaining(buffer, ['"type":"user"', '"queued_command"'])) {
       const line = objectLine(text);
       if (line === null || line.isSidechain === true) continue;
       if (humanInput(line)) return "found";

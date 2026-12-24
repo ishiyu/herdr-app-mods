@@ -70,6 +70,8 @@ test("humanInputAfter はバイト数より後ろの人の入力（user の行�
   // 1 バイト手前からは前の入力の行の終わり（改行）だけが見えるので、前の入力は数えない
   assert.equal(humanInputAfter(file, size - 1), "absent");
   assert.equal(humanInputAfter(file, 0), "found");
+  // 記録の大きさより後ろからは何も読めない
+  assert.equal(humanInputAfter(file, size + 100), "absent");
   // 人の入力でない行: 知らせ・subagent の結果の受け渡し・見張りの延ばす入力・isMeta・subagent
   appendFileSync(
     file,
