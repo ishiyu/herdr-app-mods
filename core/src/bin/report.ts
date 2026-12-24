@@ -20,16 +20,8 @@ import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposal
 import { hostGet, hostSelf } from "../lib/host.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
-import {
-  appendKeptLine,
-  clearCurrentReport,
-  firstLineOf,
-  INPUT_SIZE_FILE,
-  markUnlessInput,
-  setCurrentReport,
-  showReportOrWarn,
-  writeLine,
-} from "../lib/report-mark.ts";
+import { firstLineOf, INPUT_SIZE_FILE, showReportOrWarn, writeLine } from "../lib/report-mark.ts";
+import { markReportUnlessInput } from "../lib/report-mark-steps.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { contextTokensOf, humanInputAfter, transcriptOf } from "../lib/transcript.ts";
 
@@ -45,11 +37,6 @@ const DONE_SECTIONS = ["確認した根拠", "前提との食い違い"];
 // 1 つ目の欄の、名前を改める前の見出し。改める前の指示で起動した thread（system prompt は起動時のまま。再開しても変わらない）は
 // この名前で書くので、移行の間は 1 つ目の欄として受け付ける。断る文の雛形は新しい名前だけを出す
 const OLD_EVIDENCE_SECTION = "確かめた根拠";
-
-// 印を置かなかった報告を残すファイル。前提（入力の hook は、その入力が会話の記録に書かれる前に動く）が Claude Code の版で崩れると、
-// すべての報告で印が付かなくなるので、気づけるよう thread のフォルダに残す。thread には出さない（出すと thread が報告を打ち直す）
-const UNMARKED_LOG = "report-unmarked.log";
-const UNMARKED_KEPT = 50;
 
 type Status = "done" | "blocked" | "needs-you" | "waiting";
 type Args = { status: Status; summary: string; detailFile: string; within: string };
@@ -217,30 +204,18 @@ function main(argv: string[]): number {
     return false;
   };
   let unmarked = false;
-  const skipMark = (status: string, when: string): void => {
-    unmarked = true;
-    try {
-      appendKeptLine(
-        `${dir}/${UNMARKED_LOG}`,
-        UNMARKED_KEPT,
-        1,
-        `${status} の報告の印を${when}に見て置かなかった: 最後の入力の時点の大きさより後ろに人の入力が無い（${pendingSeen}）`,
-      );
-    } catch {
-      // 残せなくても報告は coordinator に届ける。残せなかったことを出すと、thread が報告を打ち直す
-    }
-  };
   // 報告の印と terminal の写しのラベルを置く。最後の入力がまだ会話の記録に渡っていなければ置かない
   const markReport = (status: string, at: string): void => {
-    const outcome = markUnlessInput({
-      inputArrived: inputPending,
-      place: () => setCurrentReport(dir, status, at),
-      unplace: () => clearCurrentReport(dir),
-      label: () => showReportOrWarn(ownTerminal, status, at),
-      unlabel: () => showReportOrWarn(ownTerminal),
-    });
-    if (outcome === "input-before") skipMark(status, "置く前");
-    else if (outcome === "removed") skipMark(status, "置いた後");
+    unmarked =
+      markReportUnlessInput({
+        dir,
+        status,
+        at,
+        inputArrived: inputPending,
+        seen: () => pendingSeen,
+        label: () => showReportOrWarn(ownTerminal, status, at),
+        unlabel: () => showReportOrWarn(ownTerminal),
+      }) || unmarked;
   };
 
   // 記録したが coordinator に送れなかった報告。resend-reports が送り直す（形はそちらの冒頭）
