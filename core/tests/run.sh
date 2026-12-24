@@ -6296,6 +6296,31 @@ test_watch_tells_coordinator_once_when_overdue() {
   not_logged '"send"'
 }
 
+# coordinator の prompt は、見張りの知らせが「目印で始まる入力」として届くと書いている。HC_TERMINAL_ID のある所から
+# 見張りを起動しても、hc に <hc from> で囲ませない
+test_watch_notice_is_not_wrapped_in_hc_from() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  waiting_report "2000-01-01T00:00:00Z"
+  : > "$STUB_LOG"
+  HC_TERMINAL_ID=t555 "$BIN/watch" "$PROJECT" "$$" --once || ng "watch が失敗"
+  logged '"send","t100","[thread t001 overdue]'
+  logged '["send-from",""]'
+  not_logged '["send-from","t555"]'
+}
+
+# 見張り・補助の知らせは <hc> で囲まれずに届く（watch・pr-watch・thread-keepalive が host_send_unsigned を呼ぶ）。
+# <hc from> で囲まれて届くのは別の project からの回送とその受け取りの知らせだけ
+test_coordinator_prompt_says_notices_arrive_unwrapped() {
+  local prompt="$BIN/../prompts/coordinator.md"
+  grep -qF '`[project-threads …]` で始まる入力。`<hc>` で囲まれずに届く）も user の指示ではない' "$prompt" ||
+    ng "prompt に見張りの知らせの届き方が無い"
+  local wrapped
+  wrapped="$(grep -F 'で始まる `<hc>`' "$prompt" | grep -vF 'relay')" || true
+  [[ -z "$wrapped" ]] || ng "回送のほかに <hc> で囲まれて届くと書いた知らせがある: $wrapped"
+}
+
 test_watch_tells_again_for_new_waiting_report() {
   open_project 2>/dev/null
   start_thread >/dev/null
