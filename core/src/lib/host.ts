@@ -11,6 +11,9 @@ import { jqRawOrEmpty } from "./jq.ts";
 
 // 起動した thread の terminal に付ける、会話の id の印の名前。hostLaunch が付け、hostFind が探す
 export const HOST_SESSION_LABEL = "thread.session";
+// host の実装の名前。host に問い合わせられなかったことを記録に残すときの理由に使う（thread-keepalive の keepalive-state の
+// waiting-hc と keepalive.log の理由の列。古いコードの見張りと共有する形なので、host を替えても値は変えない）
+export const HOST_NAME = "hc";
 
 // host のコマンドが失敗したときの終了コード。hostGet の 3 は terminal が無いこと
 export type HostFailure = { ok: false; code: number };

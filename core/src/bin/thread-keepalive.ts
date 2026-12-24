@@ -34,7 +34,7 @@ import { claudeWithIn, inputBoxIsEmpty, inputBoxOf, inputBoxStashed, screenOf } 
 import { useClaudeConfigOf } from "../lib/claude-config.ts";
 import { usage } from "../lib/cli.ts";
 import { parseUtcStamp } from "../lib/clock.ts";
-import { hostGet, hostSend, hostSendUnsigned } from "../lib/host.ts";
+import { HOST_NAME, hostGet, hostSend, hostSendUnsigned } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import {
   IDLE_MIN,
@@ -148,7 +148,7 @@ function keepThreadWarm(projectDir: string, dir: string, hours: KeepaliveHours, 
   const got = hostGet(terminal, "ignore");
   if (!got.ok) {
     if (got.code === 3) return decided("skipped", "not-running");
-    return waiting("hc");
+    return waiting(HOST_NAME);
   }
   let parsed: unknown;
   try {
