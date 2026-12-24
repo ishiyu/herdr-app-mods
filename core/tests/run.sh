@@ -2584,7 +2584,7 @@ test_projects_recent_threads_skip_question_only_rows() {
   count_thread me/tools pj threads t4 '{"title":"自動実装の順序","kind":"question"}'
   count_thread me/tools pj threads/.deleted t5 '{"title":"回送の範囲","kind":"question"}'
   local out
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
   [[ "$out" == *"最近の thread: 通知を足す / README を直す / 最初の調査"* ]] || ng "最近の題名: $out"
 }
 
@@ -5914,7 +5914,7 @@ test_projects_lists_projects_across_repos() {
   # notify の terminal には、coordinator が終わった後のシェルが残っている
   echo '{"address":"t300","state":"live","foreground":{"argv":["/bin/zsh","-l"]}}' > "$STUB_STATE/get-t300.json"
   local out own="$T/ghq/github.com/me/tools/.local/local-projects/pj"
-  out="$("$BIN/projects" "$own")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$own")" || ng "projects が失敗"
   # 自分の project を先頭に置き、印を付ける
   [[ "$out" == "- pj（自分）
   フォルダ: $own
@@ -5943,7 +5943,7 @@ test_projects_falls_back_to_umbrella_and_recent_threads() {
   ghq_thread acme/app notify threads t11 "購読の表を作る"
   ghq_thread acme/app notify threads t2 "最初の調査"
   local out
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
   [[ "$out" == *"- notify"*"  説明: （未設定。umbrella と最近の thread の題名で代える）
   umbrella: acme/app#12 通知を届ける
   最近の thread: 購読の表を作る / メールの文面を決める / 古い調査"* ]] || ng "代わりの説明が違う: $out"
@@ -5962,7 +5962,7 @@ test_projects_skips_symlinked_worktree_and_keeps_own_outside_ghq() {
   mkdir -p "$PROJECT"
   echo '{"name":"demo","coordinator":{}}' > "$PROJECT/project.json"
   local out
-  out="$("$BIN/projects" "$PROJECT")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$PROJECT")" || ng "projects が失敗"
   [[ "$out" == "- demo（自分）
   フォルダ: $PROJECT
   repo: repo
@@ -5984,7 +5984,7 @@ test_projects_lists_projects_under_both_place_names() {
   echo '{"name":"shop","coordinator":{}}' > "$T/ghq/github.com/acme/web/.local/local-projects/shop/project.json"
   ln -s local-projects "$T/ghq/github.com/acme/web/.local/hc-projects"
   local out rest
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "projects が失敗"
   [[ "$out" == *"- search
   フォルダ: $T/ghq/github.com/acme/app/.local/local-projects/search
   repo: acme/app
@@ -6033,7 +6033,7 @@ test_migrate_data_dir_moves_old_place_and_links_it() {
     eq "user が書いた決まり" "$(cat "$path/repo-thread-rules.md")" "$path の下の決まり"
   done
   ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
   eq 1 "$(grep -c '^- search$' <<<"$out")" "一覧に出た search の数"
   out="$("$BIN/migrate-data-dir")" || ng "2 回目の migrate-data-dir が失敗"
   eq "" "$out" "2 回目に移したもの"
