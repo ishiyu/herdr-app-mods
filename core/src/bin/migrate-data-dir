@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# repo の置き場を古い名前（.local/hc-projects）から新しい名前（.local/local-projects）へ移し、古い名前を新しい名前への相対の
+# symlink（hc-projects -> local-projects）にする。名前の変更の段 2 を取り込んだ後に 1 回だけ流す（段 3 の #38 で消す）。
+# 古いパスを覚えている会話の記録・memory・prompt（~/.claude*/projects/ の下や system-prompt.md）は書き換えず、symlink で読ませる。
+#
+# usage: migrate-data-dir [--dry-run] [<repo>...]
+#   <repo> を省くと、ghq の root（ghq root --all）の下の <root>/<host>/<owner>/<repo> をすべて見る（_lib.sh の find_projects と同じ）
+#   --dry-run  何をするかだけを出し、何も変えない
+# stdout: 移した（--dry-run なら移す）repo の置き場を 1 行ずつ
+# 終了コード: 古い名前と新しい名前の両方が実体の repo があれば 1（その repo には触らず、理由は stderr。ほかの repo は移してある）
+set -euo pipefail
+
+usage() {
+  echo "usage: $0 [--dry-run] [<repo>...]" >&2
+  exit 1
+}
+DRY_RUN=false
+if [[ "${1:-}" == --dry-run ]]; then
+  DRY_RUN=true
+  shift
+fi
+REPOS=()
+for repo in "$@"; do
+  [[ "$repo" != -* && -d "$repo" ]] || usage
+  REPOS+=("$repo")
+done
+if [[ ${#REPOS[@]} -eq 0 ]]; then
+  roots="$(ghq root --all)"
+  while IFS= read -r root; do
+    [[ -n "$root" ]] || continue
+    for repo in "$root"/*/*/*; do
+      if [[ -d "$repo/.local" ]]; then REPOS+=("$repo"); fi
+    done
+  done <<<"$roots"
+fi
+
+conflicts=0
+# worktree の .local は元の checkout の .local への symlink のことがあるので、実パスで重ねて 1 回だけ扱う
+seen=" "
+for repo in "${REPOS[@]+"${REPOS[@]}"}"; do
+  [[ -d "$repo/.local" ]] || continue
+  local_dir="$(cd "$repo/.local" && pwd -P)"
+  [[ "$seen" != *" $local_dir "* ]] || continue
+  seen+="$local_dir "
+  old="$local_dir/hc-projects"
+  new="$local_dir/local-projects"
+  # 古い名前が無い・既に symlink（移し済み）なら、移すものが無い
+  if [[ -L "$old" || ! -d "$old" ]]; then continue; fi
+  if [[ -e "$new" || -L "$new" ]]; then
+    echo "${local_dir}: hc-projects と local-projects の両方があるので触っていません。中身を 1 つにまとめて hc-projects を消してから、もう一度流してください" >&2
+    conflicts=$((conflicts + 1))
+    continue
+  fi
+  echo "$old -> $new"
+  if [[ "$DRY_RUN" == false ]]; then
+    mv "$old" "$new"
+    ln -s local-projects "$old"
+  fi
+done
+((conflicts == 0))

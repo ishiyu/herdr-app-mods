@@ -6005,6 +6005,81 @@ test_projects_rejects_bad_input() {
   fails "$BIN/projects" "$T/nowhere"
 }
 
+# --- migrate-data-dir
+
+# ghq の root の下に、置き場を移す前の repo（acme/app）と、その worktree（.local が元の checkout の .local への symlink）を作る
+migrate_fixture() {
+  echo "$T/ghq" > "$STUB_STATE/ghq-roots"
+  MIGRATE_APP="$T/ghq/github.com/acme/app"
+  mkdir -p "$MIGRATE_APP/.local/hc-projects/search/threads/t001" "$MIGRATE_APP=feature-1"
+  echo '{"name":"search","coordinator":{}}' > "$MIGRATE_APP/.local/hc-projects/search/project.json"
+  echo "user が書いた決まり" > "$MIGRATE_APP/.local/hc-projects/repo-thread-rules.md"
+  ln -s "$MIGRATE_APP/.local" "$MIGRATE_APP=feature-1/.local"
+}
+
+# 移した後は古い名前が新しい名前への相対の symlink になり、元の checkout と worktree のどちらから、古いパスでも新しいパスでも
+# 同じ project が読め、一覧は 1 つに数える。もう一度流しても何も変えない
+test_migrate_data_dir_moves_old_place_and_links_it() {
+  migrate_fixture
+  local app="$MIGRATE_APP" out path
+  out="$("$BIN/migrate-data-dir")" || ng "migrate-data-dir が失敗"
+  eq "$app/.local/hc-projects -> $app/.local/local-projects" "$out" "移した置き場"
+  [[ -L "$app/.local/hc-projects" ]] || ng "古い名前が symlink になっていない"
+  eq "local-projects" "$(readlink "$app/.local/hc-projects")" "symlink の先（相対）"
+  [[ -d "$app/.local/local-projects" && ! -L "$app/.local/local-projects" ]] || ng "新しい名前が実体のフォルダでない"
+  for path in "$app/.local/local-projects" "$app/.local/hc-projects" "$app=feature-1/.local/local-projects" "$app=feature-1/.local/hc-projects"; do
+    eq "search" "$(jq -r .name "$path/search/project.json")" "$path の下の project"
+    eq "user が書いた決まり" "$(cat "$path/repo-thread-rules.md")" "$path の下の決まり"
+  done
+  ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
+  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
+  eq 1 "$(grep -c '^- search$' <<<"$out")" "一覧に出た search の数"
+  out="$("$BIN/migrate-data-dir")" || ng "2 回目の migrate-data-dir が失敗"
+  eq "" "$out" "2 回目に移したもの"
+  eq "local-projects" "$(readlink "$app/.local/hc-projects")" "2 回目の後の symlink の先"
+  [[ ! -e "$app/.local/local-projects/local-projects" ]] || ng "2 回目に新しい名前の下に作った"
+}
+
+# --dry-run は何をするかだけを出す。worktree の .local は元の checkout と同じフォルダなので 1 回だけ出す
+test_migrate_data_dir_dry_run_changes_nothing() {
+  migrate_fixture
+  local app="$MIGRATE_APP" out
+  out="$("$BIN/migrate-data-dir" --dry-run)" || ng "migrate-data-dir --dry-run が失敗"
+  eq "$app/.local/hc-projects -> $app/.local/local-projects" "$out" "移すもの"
+  [[ -d "$app/.local/hc-projects" && ! -L "$app/.local/hc-projects" ]] || ng "--dry-run で古い名前を動かした"
+  [[ ! -e "$app/.local/local-projects" ]] || ng "--dry-run で新しい名前を作った"
+}
+
+# 両方の名前が実体のフォルダの repo は触らずに理由を出し、ほかの repo は移してから非 0 で終える
+test_migrate_data_dir_skips_repo_with_both_places() {
+  migrate_fixture
+  # acme/api は acme/app より先に見る
+  local api="$T/ghq/github.com/acme/api"
+  mkdir -p "$api/.local/hc-projects/old" "$api/.local/local-projects/new"
+  fails "$BIN/migrate-data-dir"
+  [[ "$ERR" == *"$api/.local: hc-projects と local-projects の両方があるので触っていません"* ]] || ng "理由を出していない: $ERR"
+  [[ -d "$api/.local/hc-projects/old" && ! -L "$api/.local/hc-projects" ]] || ng "両方がある repo の古い名前を触った"
+  [[ -d "$api/.local/local-projects/new" && ! -e "$api/.local/local-projects/old" ]] || ng "両方がある repo の新しい名前を触った"
+  [[ -L "$MIGRATE_APP/.local/hc-projects" ]] || ng "ほかの repo を移していない"
+}
+
+# repo を渡したら、その repo だけを見る（ghq の root を探さない）
+test_migrate_data_dir_only_given_repo() {
+  migrate_fixture
+  local web="$T/ghq/github.com/acme/web" out
+  mkdir -p "$web/.local/hc-projects/shop"
+  out="$("$BIN/migrate-data-dir" "$web")" || ng "migrate-data-dir <repo> が失敗"
+  eq "$web/.local/hc-projects -> $web/.local/local-projects" "$out" "移した置き場"
+  [[ -L "$web/.local/hc-projects" ]] || ng "渡した repo を移していない"
+  [[ -d "$MIGRATE_APP/.local/hc-projects" && ! -L "$MIGRATE_APP/.local/hc-projects" ]] || ng "渡していない repo を移した"
+  not_logged '["ghq"'
+}
+
+test_migrate_data_dir_rejects_bad_input() {
+  fails "$BIN/migrate-data-dir" --force
+  fails "$BIN/migrate-data-dir" "$T/nowhere"
+}
+
 # --- thread-count
 
 # thread.json を置く。<場所> は threads か threads/.deleted
