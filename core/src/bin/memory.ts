@@ -22,6 +22,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { reject, usage } from "../lib/cli.ts";
+import { compareCodePoints } from "../lib/jq.ts";
 import {
   countChars,
   indexEntry,
@@ -51,17 +52,6 @@ const USAGE = [
 // 要約は前後の空白を除いて使う
 function trimmed(text: string): string {
   return text.replace(LEADING_SPACE, "").replace(TRAILING_SPACE, "");
-}
-
-// jq の group_by と同じ順（UTF-8 のバイト順 = コードポイントの順）で名前を比べる。string の < は UTF-16 の単位で比べる
-function compareCodePoints(a: string, b: string): number {
-  const x = [...a];
-  const y = [...b];
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const d = x[i].codePointAt(0)! - y[i].codePointAt(0)!;
-    if (d !== 0) return d;
-  }
-  return x.length - y.length;
 }
 
 function addOp(ops: Op[], problems: string[], kind: Kind, given: string, text: string, label: string): void {

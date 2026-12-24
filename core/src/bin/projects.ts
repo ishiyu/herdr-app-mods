@@ -11,7 +11,9 @@ import { readFileSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { isClaudeWith } from "../lib/claude-terminal.ts";
 import { usage } from "../lib/cli.ts";
-import { compareCodePoints, findProjects, ghqRoots, isReachableFile, visibleNames } from "../lib/find-projects.ts";
+import { findProjects, ghqRoots } from "../lib/find-projects.ts";
+import { isReachableFile, visibleNames } from "../lib/fs-glob.ts";
+import { compareCodePoints } from "../lib/jq.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
 
 // 説明が空のときに代わりに出す、最近の thread の題名の数

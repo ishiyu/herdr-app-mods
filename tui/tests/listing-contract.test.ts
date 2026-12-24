@@ -15,7 +15,7 @@ import { Screen, type Listing } from "../src/lib/screen.ts";
 const QUESTION = "# t002 の質問: どちらにするか\n\n## 選択肢\n\n### A: 右に置く\n\n### B: 浮かべる\n\n## 推奨\n\nB。理由。\n";
 const NOW = Date.parse("2026-12-05T01:00:00Z");
 
-// host_terminals が呼ぶ hc ls --json・hc get <terminal> --json だけに答える偽の hc。terminal が無ければ hc と同じく 3 で終わる
+// host.ts の hostTerminals が呼ぶ hc ls --json・hc get <terminal> --json だけに答える偽の hc。terminal が無ければ hc と同じく 3 で終わる
 const FAKE_HC = `#!/usr/bin/env bash
 case "$1" in
   ls) cat "$FAKE_HC_DIR/ls.json" ;;

@@ -46,9 +46,9 @@ import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
 import { usage } from "../lib/cli.ts";
 import { CLOUD_HUB_KEYCHAIN, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
-import { compareCodePoints, isDirectory, visibleNames } from "../lib/find-projects.ts";
+import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
 import { hostSendUnsigned } from "../lib/host.ts";
-import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
+import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { writeLine } from "../lib/report-mark.ts";
 

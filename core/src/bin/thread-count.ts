@@ -10,14 +10,9 @@
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { usage } from "../lib/cli.ts";
-import {
-  compareCodePoints,
-  findProjects,
-  ghqRoots,
-  isDirectory,
-  isReachableFile,
-  visibleNames,
-} from "../lib/find-projects.ts";
+import { findProjects, ghqRoots } from "../lib/find-projects.ts";
+import { isDirectory, isReachableFile, visibleNames } from "../lib/fs-glob.ts";
+import { compareCodePoints } from "../lib/jq.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
 
 const DAY = 86400;

@@ -1,7 +1,6 @@
 // クラウドのセッション（claude.ai の自動実装など）の知らせの常駐（bin/cloud-watch.mjs）が読む先と、Workers（cloud-session-hub）の URL の
 // 手元の設定と、Workers の手元用のトークンを入れた Keychain のサービス名。open（常駐を起動するか）・pr-watch（マージ・close を
-// Workers に書くか）・常駐（読む先と Workers の URL）の 3 つが同じ読み方で決めるよう、ここの関数だけを使う。読み方は、bash の
-// open・pr-watch が使っていた _lib.sh の cloud_watch_source・cloud_hub_url（使い手が無くなって消した）と同じにしてある。
+// Workers に書くか）・常駐（読む先と Workers の URL）の 3 つが同じ読み方で決めるよう、ここの関数だけを使う。
 // XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため。bash の ${X:-…} と同じく空なら既定に戻す。
 // 呼ぶたびに環境から決める（単体テストが 1 つのプロセスで置き場を替えるため）
 import { readFileSync } from "node:fs";

@@ -4,37 +4,19 @@
 # shellcheck source=SCRIPTDIR/_host.sh
 source "${BASH_SOURCE[0]%/*}/_host.sh"
 
-# project の Claude の設定フォルダ（project.json の claudeConfigDir。bin/open の --config-dir が書く）を REPLY に入れる。
-# 欄が無ければ空で、既定のアカウントを表す。既定のアカウントには CLAUDE_CONFIG_DIR を付けない。~/.claude を明示して付けても、
-# Claude Code は Keychain の認証の項目の名前を変え（変数があるとフォルダのパスから作る）、ログインが見えなくなる。
-# project.json を読めなければ失敗する。
-# ここから use_claude_config_of までは、report（bun）が core/src/lib/claude-config.ts の写しを使うので、変えるときは両方を直す
-claude_config_dir_of() { # <project のフォルダ>
-  REPLY="$(jq -r '.claudeConfigDir // empty' "$1/project.json")"
-}
-
-# project が設定フォルダを持つなら、このスクリプトと子の環境の CLAUDE_CONFIG_DIR にする。会話の記録（transcript_of）・
-# auto-memory の索引・skill の一覧を、project の claude が書くフォルダで引き、子の claude -p を同じ
-# アカウントで動かすため。hc run で起動されたもの（見張りなど）は、呼び出し元の環境変数を受け取らない。
-# 持たない project では環境に触れない（coordinator の環境は open が外し、hc run の子にはもともと無い）
-use_claude_config_of() { # <project のフォルダ>
-  claude_config_dir_of "$1" || return 1
-  if [[ -n "$REPLY" ]]; then export CLAUDE_CONFIG_DIR="$REPLY"; fi
-}
-
 # terminal の前面で、この prompt ファイルを渡された claude が動いているか。
 # host_send は相手がシェルだと本文をコマンドとして実行させてしまうので、送る前に必ず確かめる。
 # terminal が無い（再起動で消えた）のは普通に起きる状態なので、「動いていない」に数える
 # 終了コードは、動いている 0・動いていない 1（terminal がもう無い not_found を含む）・hc から読めなかった 2。
-# 2 を「動いていない」と同じに扱うと、message が動いている claude の横に同じ会話をもう 1 本起こす（external-data の t083）。
+# 2 を「動いていない」と同じに扱うと、動いている claude の横に同じ会話をもう 1 本起こす（external-data の t083）。
 # TS の写しは core/src/lib/claude-terminal.ts の isClaudeWith。変えるときは両方を直す
 is_claude_with() { # <terminal> <prompt ファイル>
   local got
   got="$(host_get "$1" 2>/dev/null)" || { if (($? == 3)); then return 1; fi; return 2; }
   claude_with_in "$got" "$2"
 }
-# host_get の JSON が、前面で <prompt ファイル> を渡された claude が動いている terminal か。is_claude_with・
-# thread-keepalive が使う。state が live、foreground.argv[0] の最後の名前が claude、かつ argv の要素のうち最後の名前が prompt の
+# host_get の JSON が、前面で <prompt ファイル> を渡された claude が動いている terminal か。is_claude_with が使う。
+# state が live、foreground.argv[0] の最後の名前が claude、かつ argv の要素のうち最後の名前が prompt の
 # ファイル名と同じもの（改行を含む要素は 1 行ずつ読めないので除く。thread の最初のメッセージが最後の要素に入る）の中に、prompt の
 # パスと同じ文字列か、フォルダの実体のパスが prompt のフォルダの実体のパスと同じものがあること。実体で比べるのは、古い置き場
 # （.local/hc-projects。新しい置き場への symlink）を通したパスで起動した claude も動いているとみなすため。prompt のファイル自体は
@@ -64,99 +46,15 @@ claude_with_in() { # <host_get の JSON> <prompt ファイル>
   return 1
 }
 
-# 報告の印: thread の最後の報告の後に、続きの依頼を受けていないことを表す、thread のフォルダのファイル。中身は
-# 「<status> <報告の時刻（status.json の at）>」の 1 行。report が置き、入力を受けると bin/prompt-submitted が消し、done の後の
-# 入力に返事だけで答えたターンの終わりに bin/turn-stopped が置き直す。status.json は入力を受けても残るので、代わりにならない。
-# 一覧（state.js の groupOf）・cleanup・start（core/src/lib/concurrent-threads.ts）が読む。名前は state.js の currentReportOf の読み手とそろえる。
-# ここから INPUT_SIZE_FILE までと、current_report_of から show_report_or_warn までは、report・prompt-submitted・turn-stopped-judge（bun）が
-# core/src/lib/report-mark.ts の写しを使うので、変えるときは両方を直す
-CURRENT_REPORT_FILE=report-current
-# thread が最後に受けた入力の id を書くファイル（bin/prompt-submitted が書く）。bin/turn-stopped が、判定の間に次の入力が来たかを見る。
-# cleanup は、これがあれば入力で印が消える版の hook が動いた thread とみて、terminal が無くても印で続きの依頼を見分ける
-INPUT_ID_FILE=input-id
-# thread が最後に受けた入力の時点の会話の記録の大きさ（バイト数）を書くファイル（bin/prompt-submitted が書く）。report が、
-# その入力が会話の記録に渡ったかを見る（human_input_after）。作業中に送った入力は、hook が送った時点で動き、記録には実行中の
-# ツールの結果の後ろに queued_command の attachment として渡る（Claude Code 2.1.355 で実測）。渡る前に報告すると、印が
-# 続きの入力より後に付く。入力は届いた順に渡るので、最後の入力の分だけを持てば足りる
-INPUT_SIZE_FILE=input-transcript-size
-
-# 会話の記録の 1 行が人の入力か（jq の定義。行を入力に取る）。user の行（isMeta でなく、本文が文字列か text の塊）と、作業中に
-# 送られて順番待ちから渡った入力（queued_command の attachment。本文は .attachment.prompt）。バックグラウンドの作業の終わりの
-# 知らせ（<task-notification>）と、バックグラウンドの subagent の結果の受け渡し（<agent-message）と、見張りが cache を延ばす
-# 入力（[project-threads keepalive] か [local-projects keepalive]。bin/thread-keepalive）は、bin/prompt-submitted が印を消さない
-# 入力なので数えない。bin/turn-stopped は user の行だけを数える（queued_command を数えると、作業中に送った質問に同じターンで
-# 返事だけで答えたときに done を付け直すが、そのターンの前に使ったツールで続きの作業と見分けられない）。
-# report・turn-stopped-judge（bun）は core/src/lib/transcript.ts の写し（inputText・fromHuman・humanUserLine・humanInput）を使うので、
-# 変えるときは両方を直す
-# shellcheck disable=SC2016  # jq の式
-HUMAN_INPUT_JQ_DEFS='
-  def input_text:
-    if type == "string" then . else [.[]? | select(.type == "text") | .text] | first end;
-  def from_human:
-    . != null and (startswith("<task-notification>") or startswith("<agent-message") or startswith("[project-threads keepalive]") or startswith("[local-projects keepalive]") | not);
-  def human_user_line:
-    .type == "user" and .isMeta != true and (.message.content | input_text | from_human);
-  def human_input:
-    human_user_line
-    or (.type == "attachment" and .attachment.type == "queued_command" and (.attachment.prompt | input_text | from_human));
-'
-
-# 報告の印の中身を REPLY に入れる。無ければ空
-current_report_of() { # <thread のフォルダ>
-  REPLY=""
-  if [[ -f "$1/$CURRENT_REPORT_FILE" ]]; then
-    # 読む前に消された（入力を受けた）ら、無いのと同じ
-    { read -r REPLY < "$1/$CURRENT_REPORT_FILE"; } 2>/dev/null || true
-  fi
-}
-
-# 中身（1 行か、thread.json・project.json の JSON）をファイルに書く。読み手（一覧の mod・report など）が空や書きかけを
-# 読まないよう、書き終えてから置き換える。同時に書く相手と一時ファイルを分ける。
-# && でつなぐのは、呼び出し側が条件の中（|| など）で呼ぶと set -e が効かず、書き終えられなかった中身で置き換えるため。
-# 失敗したら元のファイルはそのままにし、書きかけの一時ファイルを残さず失敗を返す
-write_line() { # <ファイル> <中身>
-  { printf '%s\n' "$2" > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"; } || {
-    rm -f "$1.tmp.$$"
-    return 1
-  }
-}
-
 # thread のフォルダに、claude にも thread にも見せない出来事を 1 件 1 行（時刻・終了コード・理由のタブ区切り）で足す
-# （turn-stopped.log・report-unmarked.log）。直近の <残す件数> 件だけを持つ。理由の改行とタブは 1 行に収めるため空白にする
+# （turn-stopped.log・report-unmarked.log）。直近の <残す件数> 件だけを持つ。理由の改行とタブは 1 行に収めるため空白にする。
+# TS の写しは core/src/lib/report-mark.ts の appendKeptLine。変えるときは両方を直す
 append_kept_line() { # <ファイル> <残す件数> <終了コード> <理由>
   {
     if [[ -f "$1" ]]; then tail -n "$(($2 - 1))" "$1"; fi
     printf '%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$3" "$(printf '%s' "$4" | tr '\n\t' '  ')"
   } > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"
 }
-
-set_current_report() { # <thread のフォルダ> <status> <報告の時刻>
-  write_line "$1/$CURRENT_REPORT_FILE" "$2 $3"
-}
-
-clear_current_report() { # <thread のフォルダ>
-  rm -f "$1/$CURRENT_REPORT_FILE"
-}
-
-# 印を変えた後に、terminal の写しのラベルをそろえる（status と時刻を省くと消す）。写しなので、変えられなくても、何が変わるかを
-# stderr に出して先へ進む（失敗の理由は hc が先に stderr に出す）。ここで止めると、report は記録だけして coordinator に送らずに、
-# message は送った後に質問を未回答のまま残して終わる
-show_report_or_warn() { # <terminal> [<status> <時刻>]
-  if ! host_show_report "$@"; then
-    echo "terminal ${1} の報告のラベルを変えられませんでした（上の hc の出力が理由です）。報告の印（${CURRENT_REPORT_FILE}）は変えてあるので、一覧の見出しと cleanup の判定は正しいままです。sidebar（my-agents）の子の行だけが、次の報告か入力まで、変える前の印（要対応かどうか）のままになります。対応は要りません" >&2
-  fi
-}
-
-# hc の draft_wait の既定値（秒）。hc send は、人の書きかけがあると、人がそれを送るか消すまで、最後の打鍵からこの秒数まで待つ。
-# user が ~/.config/herdr-core/config.toml の draft_wait を延ばしたら、ここも合わせる。短いままだと、退避した後も hc send が
-# 待ち続け、その間に人が新しく打って送ると、claude が戻した書きかけに本文がつながる。
-# ここから send_keeping_draft までは、report・resend-reports（bun）が core/src/lib/claude-terminal.ts の写しを使うので、変えるときは両方を直す
-DRAFT_WAIT_SEC=60
-# 入力欄を見直す間隔（秒）
-DRAFT_POLL_SEC=2
-# 入力欄が変わり続けるときに待つ上限（秒）。画面を読み違えて入力欄が変わり続けて見えても、本文が届かないままにしない。
-# 超えたら退避せずに hc send に任せる（人が打っている間は hc send も待つ）
-DRAFT_GIVE_UP_SEC=600
 
 # 画面から claude の入力欄を REPLY に入れる。入力欄は、画面の最後の「❯」で始まる行から、その下の罫線（「─」で始まる行）の
 # 手前まで。会話の中の user の入力も「❯」で始まるが、入力欄は画面のいちばん下にある。見つからなければ失敗する
@@ -180,7 +78,8 @@ input_box_of() { # <画面>
 
 # 入力欄に書きかけが無いか。claude は「❯」の後ろに NBSP を置く。
 # 入力がキューにある間は、空の入力欄に「Press up to edit queued messages」などのヒントが出る（v2.1.322 で 4 通り、
-# どれも「Press up to 」で始まる）。書きかけと見なすと、応答中に続けて届く報告がそのたびに DRAFT_WAIT_SEC 秒遅れる
+# どれも「Press up to 」で始まる）。書きかけと見なすと、応答中に続けて届く報告がそのたびに core/src/lib/claude-terminal.ts の
+# DRAFT_WAIT_SEC 秒遅れる
 input_box_is_empty() { # <入力欄>
   local text="${1#❯}"
   text="${text//$'\xc2\xa0'/}"
@@ -201,65 +100,14 @@ input_box_stashed() { # <画面>
   [[ "$marker" == *"draft stashed" || "$marker" == *"› stashed" ]]
 }
 
-# 送る前に Ctrl+S で書きかけを退避するかを決める。押すなら 0、押さないなら 1、hc が失敗したら 2 を返す。
-# 入力欄が DRAFT_WAIT_SEC 秒変わらなければ、人が書きかけを置いたまま離れたとみて押す。人の最後の打鍵の時刻は hc から
-# 取れないので、入力欄の変化で代える。空になれば（人が送ったか消した）押さない
-draft_to_stash() { # <terminal>
-  local terminal="$1" status screen last="" still=0 waited=0
-  status="$(host_status "$terminal")" || return 2
-  [[ "$status" != "blocked" ]] || return 1
-  while :; do
-    screen="$(host_screen "$terminal")" || return 2
-    ! input_box_stashed "$screen" || return 1
-    input_box_of "$screen" || return 1
-    ! input_box_is_empty "$REPLY" || return 1
-    if [[ "$REPLY" == "$last" ]]; then
-      still=$((still + DRAFT_POLL_SEC))
-    else
-      last="$REPLY"
-      still=0
-    fi
-    ((still < DRAFT_WAIT_SEC)) || break
-    ((waited < DRAFT_GIVE_UP_SEC)) || return 1
-    sleep "$DRAFT_POLL_SEC"
-    waited=$((waited + DRAFT_POLL_SEC))
-  done
-  # 待っている間に許可の確認などが出ていたら押さない
-  status="$(host_status "$terminal")" || return 2
-  [[ "$status" != "blocked" ]]
-}
-
-# claude の terminal に本文を送る。相手の入力欄に user の書きかけがあっても、書きかけと混ぜずに本文だけを送り、
-# user が打っている途中の入力欄には触らない。相手が claude であることは呼び出し側が is_claude_with で確かめておく。
-# hc send は、人の書きかけがあると、人がそれを送るか消すまで（最後の打鍵から DRAFT_WAIT_SEC 秒まで）待ち、その後は入力欄の
-# 今の中身の後ろに貼り付けて Enter を押す（入力欄が空かは見ない）。だから書きかけを置いたまま人が離れると、書きかけと本文が
-# 1 つの入力として送られる（応答中でも 1 つのキューの入力になる）。
-# claude の Ctrl+S（chat:stash）は入力欄の中身を退避して空にし、次の送信の後に入力欄へ戻すので、この場合は送る前に押す。
-# hc keys は人が 3 秒ほど打たなければ押し、書きかけを待たないので、押す時機は draft_to_stash が決める。3 秒で押すと、
-# 考えながら打っている途中で入力欄が消え、hc send は人が送るまで待ったうえで、claude が戻した書きかけに本文をつなげる。
-# 押さないとき:
-#   - 退避が既にある（input_box_stashed）: 入力欄が空だと退避を取り出して本文に混ぜ、書きかけがあると前の退避を上書きして
-#     失う。書きかけと混ざりうるが、hc send の待ちに任せる
-#   - blocked（許可の確認など）: hc send が断るので送らずに失敗する。ダイアログにキーを送らない
-#   - 入力欄が画面に見えない、または DRAFT_GIVE_UP_SEC 秒たっても変わり続ける: hc send の待ちに任せる
-# 押した後に hc send が失敗しても、書きかけは退避に残り、user の次の送信の後に入力欄へ戻る（画面には退避の印が出る）
-send_keeping_draft() { # [--wait <秒>] <terminal> <本文>
-  local terminal="${*: -2:1}" decision=0
-  draft_to_stash "$terminal" || decision=$?
-  case "$decision" in
-    0) host_keys "$terminal" ctrl+s || return 1 ;;
-    2) return 1 ;;
-  esac
-  host_send "$@"
-}
-
 # 人が相手の入力欄で打っていないと分かっているときに、待たずに書きかけを退避して送る。一覧の回答欄（bin/answer）が使う。
-# user は一覧の回答欄で打っているので、send_keeping_draft のように入力欄が DRAFT_WAIT_SEC 秒変わらなくなるのを待つ理由が無い
-# （待つと、ターンの後に入力欄に出る次の入力の候補を書きかけと見て、60 秒遅れる）。入力欄に何か見えれば（書きかけでも候補でも）
-# Ctrl+S を 1 回押す。候補には何も起きず、書きかけは退避されて、送信の後に claude が入力欄へ戻す。
-# 押さないとき（send_keeping_draft と同じ理由）: 退避が既にある・入力欄が画面に見えない・入力欄が空。
+# user は一覧の回答欄で打っているので、core/src/lib/claude-terminal.ts の sendKeepingDraft のように入力欄が DRAFT_WAIT_SEC 秒
+# 変わらなくなるのを待つ理由が無い（待つと、ターンの後に入力欄に出る次の入力の候補を書きかけと見て、60 秒遅れる）。入力欄に何か
+# 見えれば（書きかけでも候補でも）Ctrl+S を 1 回押す。候補には何も起きず、書きかけは退避されて、送信の後に claude が入力欄へ戻す。
+# 押さないとき（sendKeepingDraft と同じ理由）: 退避が既にある・入力欄が画面に見えない・入力欄が空。
 # blocked（許可の確認など）なら送らずに 3 を返す（hc send が断る。ダイアログにキーを送らない）。hc が失敗したら 1 を返す。
-# 人が最後に相手の入力欄で打ってから DRAFT_WAIT_SEC 秒たっていなければ、退避した後も hc send がその秒数まで待つ
+# 人が最後に相手の入力欄で打ってから hc の draft_wait の秒数（claude-terminal.ts の DRAFT_WAIT_SEC）たっていなければ、退避した後も
+# hc send がその秒数まで待つ
 send_now_keeping_draft() { # <terminal> <本文>
   local status screen
   status="$(host_status "$1")" || return 1
@@ -269,85 +117,4 @@ send_now_keeping_draft() { # <terminal> <本文>
     host_keys "$1" ctrl+s || return 1
   fi
   host_send "$1" "$2"
-}
-
-# 会話の記録ファイルのパスを返す。無ければ失敗する。
-# 場所は作業フォルダから作る名前の規則に依存させず、会話の id で探す。
-# 設定フォルダは、ここと render-prompt.ts の auto-memory の索引・skill-overrides.ts の withKeptSkills のどれも CLAUDE_CONFIG_DIR から引く。
-# project が設定フォルダを持つときは、呼び出すスクリプトが先に use_claude_config_of で入れておく。
-# TS の写しは core/src/lib/transcript.ts の transcriptOf。変えるときは両方を直す
-transcript_of() { # <会話の id>
-  local file
-  for file in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do
-    if [[ -f "$file" ]]; then
-      printf '%s\n' "$file"
-      return 0
-    fi
-  done
-  return 1
-}
-
-# 会話の記録で、本体の会話の最後のターンが終わっているか。claude はターンの終わりに system の turn_duration の行を書き、
-# 次の入力（人の入力・バックグラウンドの作業の終わりの知らせ）は user の行になる。記録が無い・行が無ければ失敗する。
-# claude は、そのターンで run_in_background で起動したコマンドやバックグラウンドの subagent が動いている間、ターンを終えても
-# hc に working と出す（status.msg は「N shells still running」。前のターンで起動したものだけが動いていれば done と出る）。
-# working がターンの途中かこの状態かは、これで見分ける。
-# TS の写しは core/src/lib/transcript.ts の turnEnded。変えるときは両方を直す
-turn_ended() { # <会話の id>
-  local file
-  file="$(transcript_of "$1")" || return 1
-  [[ "$(grep -E '"type":"(user|assistant)"|"subtype":"turn_duration"' "$file" | tail -n 50 | jq -Rnr '
-    [inputs | fromjson? | select(type == "object" and (.isSidechain | not))] | last | .subtype // empty')" == turn_duration ]]
-}
-
-# 会話の context の大きさ（トークン数）。本体の会話の最後の assistant の行の usage の入力側の和で、
-# claude の statusline の total_input_tokens・/context と同じ値になる。上限（context の窓）は記録に無いので返さない。
-# 記録には 1 行が数 MB の行（api-request-blob・user）があるので、末尾の固定バイト数では読まず、assistant の行だけを拾う。
-# 和が 0 の行は context の大きさを表さないので数えない。取れなければ失敗する。
-# TS の写しは core/src/lib/transcript.ts の contextTokensOf。変えるときは両方を直す
-context_tokens_of() { # <会話の id>
-  local file
-  file="$(transcript_of "$1")" || return 1
-  grep -F '"type":"assistant"' "$file" | tail -n 50 | jq -Rnre '
-    [inputs | fromjson? | select(type == "object" and .type == "assistant" and (.isSidechain | not))
-      | try (.message.usage | .input_tokens + .cache_creation_input_tokens + .cache_read_input_tokens) catch null
-      | numbers | select(. > 0)]
-    | last | numbers'
-}
-
-# 会話の prompt cache を最後に使った時刻（epoch 秒）。cache の寿命は要求のたびに延びるので、本体の会話の最後の要求の時刻を、
-# assistant の行（応答）と system の away_summary の行（席を外して約 3 分後に作られる要約。本体と同じ前置きを読むので寿命が延びる）の
-# 新しいほうの timestamp で取る。subagent（isSidechain）の要求は本体の cache を延ばさず、エラーの行（isApiErrorMessage）と
-# 合成の行（model が <synthetic>。中断・利用枠の上限など）は API の応答でないので数えない。
-# assistant の行の timestamp は応答を書いた時刻で、cache の寿命の起点（要求の開始）より遅い。差は直近の記録で p99.9 が 151 秒・
-# 最大 275 秒（t052）なので、呼び出し側は数分の余裕を持たせる。api-request の行は断られた要求（429 など）にも書かれるので使わない。
-# 記録には 1 行が数 MB の行があるので、見る種類の行だけを grep で拾ってから jq で読む。取れなければ失敗する。
-# TS の写しは core/src/lib/transcript.ts の lastApiCallEpoch。変えるときは両方を直す
-last_api_call_epoch() { # <会話の id>
-  local file
-  file="$(transcript_of "$1")" || return 1
-  grep -E '"type":"assistant"|"subtype":"away_summary"' "$file" | tail -n 50 | jq -Rnre '
-    [inputs | fromjson? | select(type == "object" and (.isSidechain | not) and (.timestamp | type) == "string")
-      | select((.type == "assistant" and (.isApiErrorMessage | not) and .message.model != "<synthetic>")
-          or (.type == "system" and .subtype == "away_summary"))
-      | .timestamp | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch empty]
-    | max | numbers | floor'
-}
-
-# トークン数を claude の statusline と同じ丸めで書く（150k、94.4k、901）。state.js の contextLabel と揃える。
-# TS の写しは core/src/lib/handoff-proposal.ts の formatTokens。変えるときは両方を直す
-format_tokens() { # <トークン数>
-  jq -nr --argjson t "$1" 'if $t >= 100000 then "\($t / 1000 | round)k" elif $t >= 1000 then "\($t / 100 | round / 10)k" else "\($t)" end'
-}
-
-# 会話の記録の、そのバイト数より後ろに、本体の会話の人の入力（HUMAN_INPUT_JQ_DEFS の human_input）があれば成功、無ければ 1、
-# 読めなければ 2 で返す。記録には 1 行が数 MB の行（api-request-blob）があるので、見る種類の行だけを grep で拾ってから jq で読む。
-# 書きかけの行は JSON として読めないので飛ばす。
-# TS の写しは core/src/lib/transcript.ts の humanInputAfter。変えるときは両方を直す
-human_input_after() { # <会話の記録> <バイト数>
-  local found
-  found="$(tail -c "+$(($2 + 1))" "$1" | { grep -E '"type":"user"|"queued_command"' || true; } |
-    jq -Rn "$HUMAN_INPUT_JQ_DEFS"'
-      any(inputs | fromjson? | select(type == "object" and .isSidechain != true); human_input)')" || return 2
-  [[ "$found" == true ]]
 }
