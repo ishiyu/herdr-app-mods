@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # waiting を報告した thread が、完了見込みの時刻を過ぎても次の報告をしていなければ、coordinator に知らせる。
-# 一度も報告していない thread の会話の記録が STALL_MIN 分更新されていなければ、止まっているとみて同じく知らせる。
+# 一度も報告していない thread の会話の記録に STALL_MIN 分行が足されていなければ、止まっているとみて同じく知らせる。
 # thread の報告のうち、記録したが coordinator に送れなかったもの（許可の確認などで止まっていた）を送り直す（check_pending_reports）。
 # coordinator の会話が止まっていれば、prompt cache が切れる前に、延ばす時間帯（既定は平日 9〜21 時）なら短い入力を送って cache を
 # 延ばし、時間帯の外で会話が大きければ知らせて、user に引き継ぎを提案させる（check_cache）。
@@ -15,7 +15,8 @@
 #
 # 常駐するので、1 周期の負担を小さく保つ。知らせる相手が無い周期で起動するのは、全 thread の status.json を
 # まとめて読む jq 1 回（thread が無ければ 0 回）と sleep だけ。まだ報告していない thread があれば、その thread.json を
-# まとめて読む jq 1 回と、会話の記録の古さを見る find 1 回が足される。coordinator の会話の記録は、最後の応答から 50 分たつ
+# まとめて読む jq 1 回と、会話の記録の古さを見る find 1 回が足される。そのうち記録の更新時刻が新しい thread の記録は、
+# 最後の行から STALL_MIN 分たつ時刻（STALL_DUE）を過ぎたときだけ読む。coordinator の会話の記録は、最後の応答から 50 分たつ
 # 時刻にだけ読む（check_cache）。thread の会話の記録は、補助が書いた次に見る時刻を過ぎた thread があるときだけ、補助が読む
 # （check_thread_cache）。coordinator と watch.pid の確かめはシェルの組み込みで済ませる。
 # coordinator の terminal の確かめ（host_get）や thread の terminal の確かめは、知らせる候補があるときだけ行う。
@@ -40,12 +41,17 @@ INTERVAL=60
 MARK=overdue-notified
 # 動いている見張りの PID
 PID_FILE="$PROJECT_DIR/watch.pid"
-# 一度も報告していない thread を止まっているとみなす、会話の記録が更新されていない分数。thread は 5 分を超える待ちの前に
+# 一度も報告していない thread を止まっているとみなす、会話の記録に行が足されていない分数。thread は 5 分を超える待ちの前に
 # waiting を報告する決まりなので、報告の無いまま記録が 10 分止まるのは、起動直後の取り消しで brief が入力欄に戻った（t044）か、
 # 報告せずに止まったとき
 STALL_MIN=10
 # 止まっていると知らせ済みの印。thread ごとに 1 回だけ知らせる
 STALL_MARK=stall-notified
+# 次にその thread の会話の記録を読む時刻（epoch 秒。最後の行の時刻 + STALL_MIN 分）を書く、thread のフォルダのファイルの名前。
+# それまでに行が足されても、止まったとみなせるのはその行から STALL_MIN 分たつもっと後なので、読まなくても見逃さない。
+# 毎周期読まないのは、thread は最初の報告まで長く作業し、その間は記録の更新時刻が新しいので、毎周期すべての記録を読むことになるため。
+# ファイルに置くのは、見張りが入れ替わっても消えないようにするため（bin/thread-keepalive の keepalive-due と同じ形）
+STALL_DUE=stall-due
 # coordinator の最後の応答からこの分数がたったら、延ばす時間帯（_lib.sh の keepalive_hours）なら cache を延ばす入力を送り、
 # 時間帯の外で context が CACHE_NOTICE_MIN_TOKENS 以上なら、引き継ぎを提案させる知らせを送る。
 # cache の寿命は最後の要求の開始から 1 時間で、応答の行の時刻は要求の開始より最大 4 分半ほど遅い（_lib.sh の last_api_call_epoch）ので、
@@ -208,11 +214,14 @@ check_overdue() {
   done
 }
 
-# 一度も報告が無く（status.json が無い）、会話の記録が STALL_MIN 分より前から更新されていない thread を、
-# 「thread のフォルダ<TAB>会話の記録」の行で STALLED に入れる。知らせ済みの印がある thread と、会話の記録が
-# 見つからない thread（会話の id が無い・記録が消えた）は除く
+# 一度も報告が無く（status.json が無い）、会話の記録に STALL_MIN 分より前から行が足されていない thread を、
+# 「thread のフォルダ<TAB>会話の記録<TAB>最後の行の時刻（epoch 秒。記録を読まなかったときは空）」の行で STALLED に入れる。
+# 知らせ済みの印がある thread と、会話の記録が見つからない thread（会話の id が無い・記録が消えた）は除く。
+# 記録の更新時刻が STALL_MIN 分より古ければ、読まずに止まっているとみなす（Claude Code の記録の書き直しは更新時刻を進めるだけで、
+# 更新時刻が古ければ行も足されていない）。新しければ、更新時刻は書き直しで進んだだけかもしれないので、STALL_DUE の時刻を
+# 過ぎていれば記録から最後の行の時刻を読んで決め、まだ STALL_MIN 分たっていなければ、たつ時刻を STALL_DUE に書く
 stalled_threads() {
-  local dir files=() session transcript dirs=() transcripts=() stale="" i
+  local dir files=() session transcript dirs=() transcripts=() stale="" i due last now=$((EPOCH_AT_ZERO + SECONDS))
   STALLED=""
   for dir in "$PROJECT_DIR"/threads/t*; do
     if [[ -f "$dir/thread.json" && ! -e "$dir/status.json" && ! -e "$dir/$STALL_MARK" ]]; then files+=("$dir/thread.json"); fi
@@ -229,15 +238,37 @@ stalled_threads() {
   # 調べる間に記録が消えると find は失敗するが、ほかの記録の結果は出す
   stale="$(find "${transcripts[@]}" -mmin "+$STALL_MIN")" || true
   for ((i = 0; i < ${#transcripts[@]}; i++)); do
-    if [[ $'\n'"$stale"$'\n' == *$'\n'"${transcripts[i]}"$'\n'* ]]; then
-      STALLED+="${dirs[i]}"$'\t'"${transcripts[i]}"$'\n'
+    dir="${dirs[i]}"
+    transcript="${transcripts[i]}"
+    if [[ $'\n'"$stale"$'\n' == *$'\n'"$transcript"$'\n'* ]]; then
+      STALLED+="$dir"$'\t'"$transcript"$'\t'$'\n'
+      continue
+    fi
+    due=0
+    if [[ -f "$dir/$STALL_DUE" ]]; then read -r due < "$dir/$STALL_DUE" || due=0; fi
+    [[ "$due" =~ ^[0-9]+$ ]] || due=0
+    ((now >= due)) || continue
+    # 読めないときは STALL_DUE を書かず、次の周期で読み直す
+    if ! last="$(last_line_epoch "$transcript")"; then
+      echo "${dir##*/} の会話の記録から最後の行の時刻を読めません（時刻を持つ行が無いか、記録を読めない）。止まっているかを決めず、次の周期で読み直します: $transcript" >&2
+      continue
+    fi
+    if ((now - last >= STALL_MIN * 60)); then
+      STALLED+="$dir"$'\t'"$transcript"$'\t'"$last"$'\n'
+    else
+      printf '%s\n' $((last + STALL_MIN * 60)) > "$dir/$STALL_DUE"
     fi
   done
 }
 
-stalled_notice() { # <thread のフォルダ> <会話の記録> <thread の terminal の様子>
+# 最後の更新の時刻は、記録を読んだなら最後の行の時刻、読まなかったなら記録の更新時刻
+stalled_notice() { # <thread のフォルダ> <会話の記録> <thread の terminal の様子> <最後の行の epoch 秒か空>
   local updated
-  updated="$(date -r "$2" +%H:%M)"
+  if [[ -n "$4" ]]; then
+    updated="$(jq -nr --argjson t "$4" '$t | strflocaltime("%H:%M")')"
+  else
+    updated="$(date -r "$2" +%H:%M)"
+  fi
   printf '%s' "[thread ${1##*/} stalled] 起動してから一度も報告が無く、会話の記録が ${STALL_MIN} 分以上更新されていません（最後の更新 ${updated}）。thread の terminal: ${3}。message で進み具合を聞いてください（brief が届かないまま止まっていた thread は、それを受けて作業フォルダの brief.md から着手します）。聞いても報告が無い、または thread の terminal が live でないなら user に伝えてください。"
 }
 
@@ -246,21 +277,22 @@ stalled_notice() { # <thread のフォルダ> <会話の記録> <thread の term
 # blocked）thread は、sidebar の「Needs you」と macOS の通知で user に見えているので知らせない（許可が済んだ後も
 # 止まっていれば、次の見張りで知らせる）
 check_stalled() {
-  local dir transcript state entry pending=()
+  local dir transcript last state entry pending=()
   stalled_threads
-  while IFS=$'\t' read -r dir transcript; do
+  # 最後の行の時刻は空のことがある。タブは IFS の空白として続けて並ぶと 1 つにまとまるので、空になりうる列は行の最後に置く
+  while IFS=$'\t' read -r dir transcript last; do
     [[ -n "$dir" ]] || continue
     terminal_state_of "$dir"
     [[ "$TERMINAL_STATUS" != blocked ]] || continue
-    pending+=("$dir"$'\t'"$transcript"$'\t'"$TERMINAL_STATE")
+    pending+=("$dir"$'\t'"$transcript"$'\t'"$TERMINAL_STATE"$'\t'"$last")
   done <<<"$STALLED"
   [[ ${#pending[@]} -gt 0 ]] || return 0
 
   coordinator_ready || return 0
   for entry in "${pending[@]}"; do
     in_charge || return 0
-    IFS=$'\t' read -r dir transcript state <<<"$entry"
-    if ! send_keeping_draft "$COORDINATOR" "$(stalled_notice "$dir" "$transcript" "$state")" >/dev/null; then
+    IFS=$'\t' read -r dir transcript state last <<<"$entry"
+    if ! send_keeping_draft "$COORDINATOR" "$(stalled_notice "$dir" "$transcript" "$state" "$last")" >/dev/null; then
       echo "${dir##*/} が止まっていることを coordinator に送れませんでした。次の見張りで送り直します" >&2
       continue
     fi
