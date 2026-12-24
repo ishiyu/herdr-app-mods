@@ -1,0 +1,39 @@
+name: setup check (throwaway, #63)
+
+on:
+  push:
+    branches: ['tmp/issue-63-setup-check']
+
+permissions:
+  contents: read
+
+jobs:
+  one-step:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - id: setup
+        uses: pnpm/setup@v3
+        with:
+          install: false
+      - name: outputs
+        run: |
+          echo 'runtimes=${{ steps.setup.outputs.runtimes }}'
+          echo 'runtime-name=${{ steps.setup.outputs.runtime-name }}'
+      - name: versions
+        run: |
+          command -v node bun pnpm
+          node --version
+          bun --version
+          pnpm --version
+          bun -e 'console.log(process.execPath)'
+      - name: tui install with the installed pnpm
+        working-directory: tui
+        run: pnpm install --frozen-lockfile
+      - name: tui tests
+        run: node --test tui/tests/*.test.mjs
