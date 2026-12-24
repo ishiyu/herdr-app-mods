@@ -4037,7 +4037,7 @@ pr_entry() { # <番号> <ブランチ> <state> <queue 中か> <CI の state> [<h
   printf '{"number":%s,"url":"https://github.com/o/r/pull/%s","headRefName":"%s","state":"%s","isInMergeQueue":%s,"checks":"%s","headRefOid":"%s"}' \
     "$1" "$1" "$2" "$3" "$4" "$5" "${6:-0000}"
 }
-PR_HEAD='[local-projects pr] 見張りが PR の変化を見つけました。user の指示ではありません。次を user に 1 回で短く伝えてください（thread の片付けや thread への送信は、user に頼まれるまでしない）: '
+PR_HEAD='[local-projects pr] 見張りが PR の変化を見つけました。user の指示ではありません。次を user に 1 回で短く伝えてください（thread の片付けや thread への送信は、user に頼まれるまでしない。この会話で自分が取り込んだかマージした PR の「マージされた」は伝えず、変化がそれだけなら「.」だけを返す）: '
 
 # push 済みのブランチの PR だけを探して控え、merge queue に入った・マージされたを知らせる。マージされても片付けず、以後は見ない
 test_pr_watch_records_pr_and_tells_queue_and_merge() {
