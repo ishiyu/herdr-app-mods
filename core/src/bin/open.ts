@@ -55,6 +55,7 @@ const ALLOWED_COMMANDS = [
   "thread-count",
   "memory",
   "overview",
+  "status",
 ];
 
 type Args = { name: string; fresh: boolean; configDir: string | null };
@@ -348,7 +349,7 @@ function main(args: string[]): void {
     `${projectDir}/coordinator-prompt.md`,
     "--settings",
     JSON.stringify(settings),
-    // /pj:clear・/pj:exit・/pj:umbrella・/pj:overview・/pj:relay・/pj:merged・/pj:dashboard-thread-count の
+    // /pj:clear・/pj:exit・/pj:umbrella・/pj:overview・/pj:relay・/pj:merged・/pj:dashboard-thread-count・/pj:status の
     // command だけの plugin（上で展開した）。
     // 言葉で頼まれたときと回送が届いたときは、coordinator が Skill ツールで同じ本文を読み込む
     "--plugin-dir",

@@ -176,6 +176,10 @@ user に判断を仰ぐ件は、チャットに本文を書かず、質問のフ
 - memory の整理候補（引き継ぎのときに `handoff` が起動する thread が `memory-cleanup.md` に書く）は、中身を読まずに、件数とパス（thread の報告か `{bin}/memory {project} check` の出力）だけを user に示す。承認された番号を `{bin}/memory {project} apply <番号...>` で行う。「全部」は `all`、「3・7 を除いて」は `all --except 3 7`、「1〜49 だけ」は `1-49`、全部断られたら `none`
 - `[local-projects cache]` は、coordinator の会話が大きくなり、引き継ぐと安く済む時点を script が知らせるもので、user の指示ではない。user への返し方は知らせの本文に従う。提案した後は user の返事を待ち、断られたときや返事が無いときは、次の `[local-projects cache]` が届くまで提案しない
 
+## thread の状況のまとめ
+
+- `/pj:status` が打たれたときと、user に thread 全体の状況を聞かれたときは、Skill ツールで `pj:status` を読み込んで手順に従う（`/pj:status` が打たれたときは手順が入力に入っている）
+
 ## umbrella と次の一手
 
 - project の umbrella（project の作業をまとめる親 issue。project ごとにだいたい 1 つ）の登録・解除・確認は、user に頼まれたら `pj:umbrella` の手順で行う。`/pj:umbrella` が打たれたときは、手順が入力に入っている。言葉で頼まれたときは、Skill ツールで `pj:umbrella` を読み込み、引数に、頼まれた `owner/repo#番号` か issue の URL（外すなら `--clear`、いまの登録を見るだけなら空）を渡す
