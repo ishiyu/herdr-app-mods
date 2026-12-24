@@ -234,7 +234,8 @@ test("偽物・選び方・workflow・herdr-mod/・古いパスの symlink を�
     // node・bun・pnpm の版
     "package.json",
   ]) {
-    assert.equal(run([path]).mode, "all", path);
+    // 参照が見つからないときも全件になるので、mode だけでなく ALWAYS_ALL に当たった理由まで見る
+    assert.deepEqual(run([path]), { mode: "all", tests: [], reasons: [`${path} が変わった（どのテストも使う）`] }, path);
   }
 });
 
