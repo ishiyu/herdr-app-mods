@@ -77,7 +77,7 @@ export function stopUnconfirmedLaunch(session: string, runOut: string): void {
   }
   const stopped: string[] = [];
   const unstopped: string[] = [];
-  for (const address of found) (hostKill(address).ok ? stopped : unstopped).push(address);
+  for (const address of found) (hostKill(address, "ignore").ok ? stopped : unstopped).push(address);
   console.error(`hc が thread の claude の起動に失敗したと返しました（${runOut || "出力なし"}）。`);
   if (unstopped.length > 0) {
     console.error(
@@ -187,7 +187,7 @@ export function launchThread(o: LaunchOptions): string | null {
     }
     let killed = false;
     try {
-      killed = hostKill(started.address).ok;
+      killed = hostKill(started.address, "ignore").ok;
     } catch (killError) {
       console.error((killError as Error).message);
     }
@@ -369,7 +369,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
     reason = "thread の claude が起動後 60 秒たっても、最初のメッセージが会話の記録に入っていないので終わらせました（信頼確認などのダイアログで止まっていた可能性があります）。";
   }
   const screen = screenOf(address) ?? "";
-  hostKill(address);
+  hostKill(address, "ignore");
   console.error(`${reason} 最後の画面:`);
   console.error(screen);
   console.error("thread の claude を起動できていません。上の理由と画面を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。");

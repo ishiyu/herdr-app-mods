@@ -177,9 +177,10 @@ export function hostAttach(terminal: string): HostDone {
   return done(hc(["attach", terminal], "inherit").code);
 }
 
-// 中のプログラムを終わらせる
-export function hostKill(terminal: string): HostDone {
-  return done(hc(["kill", terminal], "inherit").code);
+// 中のプログラムを終わらせる。hc は止めた terminal の様子（JSON）を stdout に書くので、KEY=VALUE の行などを stdout に出す
+// 呼び出し側は "ignore" を渡して捨てる（_host.sh の host_kill を呼ぶ側の >/dev/null と同じ）
+export function hostKill(terminal: string, stdout: "inherit" | "ignore" = "inherit"): HostDone {
+  return done(hc(["kill", terminal], stdout).code);
 }
 
 // 終わった terminal を消す
