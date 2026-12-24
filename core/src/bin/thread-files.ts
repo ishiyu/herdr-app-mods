@@ -3,10 +3,18 @@
 // stat は待たされないので、変わったかどうかは stat の mtime・size・inode で見て、変わったファイルだけを開く。
 // どの id を読むか、ファイルの中身から thread の値をどう組むかは、一覧の mod と同じ state.js の threadIdsOf・threadOf に任せる。
 // 読み直すきっかけは pj ls --watch が渡す: threads/ の監視（fs.watch。macOS では FSEvents で、ファイルを開いて見張るわけではない）、
-// 動いている thread の terminal のうち thread.json をまだ読めていないもの（refresh）、取りこぼしに備えた周期的な stat の見比べ（sweep）
+// 動いている thread の terminal のうち thread.json をまだ読めていないもの（refresh）、取りこぼしに備えた周期的な stat の見比べ（sweep）。
+// 加えて、知らせを受けるたびに RECHECK_MS 後にもう一度見比べる（handleWatch）
 
 import * as fsPromises from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { threadIdsOf, threadOf } from "../state.js";
+
+// 知らせを受けてから、同じ thread をもう一度見比べるまでの待ち。Bun 1.4.4 の fs.watch は、同じパス・同じ種類の知らせを前の知らせから
+// 1 ms 以内なら JS に渡さない（oven-sh/bun の src/runtime/node/path_watcher.rs の ChangeEvent::should_emit）。空にしてから書かれると
+// （シェルの > とその後の書き込みが、Linux の inotify ではどちらも change になる）書いた知らせが来ず、空か書きかけを読んだまま次の sweep まで残る。
+// Bun の版を上げたら、この捨て方が残っているかを見直す
+export const RECHECK_MS = 20;
 
 // 順に読む間に bin/report が書くと、新しい印と前の status.json の組になることがある。印は status.json を書き終えてから置かれるので、
 // 印の変化の知らせで全部を見比べ直せば（handleWatch）そろう
@@ -79,11 +87,16 @@ export class ThreadFiles {
   entries: Map<string, Entry>;
   queue: Map<string, Promise<void>>;
   opened: number;
+  recheckMs: number;
 
-  constructor(project: string, { fs = fsPromises, onChange = () => {} }: { fs?: ThreadFs; onChange?: () => void } = {}) {
+  constructor(
+    project: string,
+    { fs = fsPromises, onChange = () => {}, recheckMs = RECHECK_MS }: { fs?: ThreadFs; onChange?: () => void; recheckMs?: number } = {},
+  ) {
     this.dir = `${project}/threads`;
     this.fs = fs;
     this.onChange = onChange;
+    this.recheckMs = recheckMs;
     this.entries = new Map();
     // 同じ thread の読み直しを重ねない（id → 実行中の Promise）
     this.queue = new Map();
@@ -198,14 +211,16 @@ export class ThreadFiles {
     for (const id of ids) await this.refresh(id);
   }
 
-  // fs.watch の 1 件
+  // fs.watch の 1 件。知らせが続いても間引かず、どの知らせにもその RECHECK_MS 以上後の見比べを 1 回付ける
   async handleWatch(relPath: string | null): Promise<void> {
     const change = changeOf(relPath);
     if (change === null) return;
     if ("sweep" in change) return this.sweep();
-    if (change.file === "dir") return this.refresh(change.id);
     // フォルダごと新しい thread なら全部読む。報告の印は status.json の at と合わせて使うので、印の変化でも全部を見比べる
-    return this.refresh(change.id, this.entries.has(change.id) && change.file !== "current" ? [change.file] : undefined);
+    const files = change.file !== "dir" && this.entries.has(change.id) && change.file !== "current" ? [change.file] : undefined;
+    await this.refresh(change.id, files);
+    await delay(this.recheckMs);
+    await this.refresh(change.id, files);
   }
 
   // 一覧の mod の読み込みと同じ形（threadOf の結果）。thread.json がまだ無い thread は出さない
