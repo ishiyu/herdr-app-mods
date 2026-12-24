@@ -54,7 +54,7 @@ jobs:
             exit 0
           fi
           echo "runner=linux" >> "$GITHUB_OUTPUT"
-          node core/tests/select-tests.mjs origin/main > "$RUNNER_TEMP/selected.json"
+          node core/tests/select-tests.ts origin/main > "$RUNNER_TEMP/selected.json"
           jq -r '"mode=\(.mode)", "tests=\(.tests | map("^\(.)$") | join(" "))"' "$RUNNER_TEMP/selected.json" >> "$GITHUB_OUTPUT"
           jq -r '"## 流すテスト: \(.mode)（bin のテスト \(.tests | length) 件）", "", "main との分岐点: \(.base)", "",
             "### 変わったファイル", (.paths[] | "- \(.)"), "", "### 選んだ理由", (.reasons[] | "- \(.)")' \

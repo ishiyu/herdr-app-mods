@@ -10,8 +10,9 @@
 //
 // usage: relay <送り元の project のフォルダ> <送り先の project のフォルダ> <本文> [--attach <絶対パス>]...
 //        relay <送り元の project のフォルダ> <送り先の project のフォルダ> --file <本文のファイル> [--attach <絶対パス>]...
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, type Stats } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, type Stats } from "node:fs";
 import { resolve } from "node:path";
+import { isEnvName, scanDir } from "../lib/attach-scan.ts";
 import { isClaudeWith, sendKeepingDraft, sleepSeconds } from "../lib/claude-terminal.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
@@ -69,7 +70,10 @@ function attachFail(message: string): never {
   reject(`${message}。何も写さず、何も送っていません。`);
 }
 
-const isEnvName = (name: string): boolean => name === ".env" || name.startsWith(".env.");
+// 個数の上限を超えたら、残りの --attach もフォルダの残りも見ずに断る。最後まで数えていないので、数えた個数は出さない
+function tooManyFiles(): never {
+  attachFail(`添えるファイルが多すぎます（上限の ${ATTACH_MAX_FILES} 個を超えたので、数えるのを止めました）。要るファイルだけを添えてください`);
+}
 
 // 無い（途中がフォルダでないものを含む）ときは null。ほかの失敗は投げる
 function lstatOrNull(path: string): Stats | null {
@@ -80,29 +84,6 @@ function lstatOrNull(path: string): Stats | null {
     if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw e;
   }
-}
-
-// フォルダの中を、シンボリックリンクをたどらずに見て回る（find と同じ）。.env の名前のもの・通常のファイルとフォルダのほかのものの
-// 最初の 1 つと、中の通常のファイルの大きさと数
-function scanDir(root: string): { env: string | null; other: string | null; bytes: number; files: number } {
-  const found = { env: null as string | null, other: null as string | null, bytes: 0, files: 0 };
-  const walk = (dir: string): void => {
-    for (const name of readdirSync(dir)) {
-      const path = `${dir}/${name}`;
-      const stat = lstatSync(path);
-      if (isEnvName(name)) found.env ??= path;
-      if (stat.isFile()) {
-        found.bytes += stat.size;
-        found.files += 1;
-      } else if (stat.isDirectory()) {
-        walk(path);
-      } else {
-        found.other ??= path;
-      }
-    }
-  };
-  walk(root);
-  return found;
 }
 
 // 添えるものを、送る前にすべて確かめる。1 つでも写せないものがあれば何も写さず、何も送らない
@@ -131,13 +112,16 @@ function checkAttaches(paths: string[], targetDir: string): Attach[] {
       kind = "file";
       totalBytes += stat.size;
       totalFiles += 1;
+      if (totalFiles > ATTACH_MAX_FILES) tooManyFiles();
     } else if (stat.isDirectory()) {
       kind = "dir";
       // 送り先の relays/ の中へ自分を写し続けないように
       // / を添えたときに頭が // になって確かめを通り抜けないよう、/ だけはそのまま頭にする
       const real = realpathSync(path);
       if (`${targetReal}/`.startsWith(real === "/" ? "/" : `${real}/`)) attachFail(`送り先の project を含むフォルダは添えられません: ${path}`);
-      const scanned = scanDir(path);
+      // 止めた時点で断るので、それまでに見つけた .env などより個数の理由を出す
+      const scanned = scanDir(path, ATTACH_MAX_FILES - totalFiles);
+      if (scanned.over) tooManyFiles();
       if (scanned.env !== null) {
         attachFail(`フォルダに .env があるので添えられません: ${scanned.env}（.env のほかのファイルを 1 つずつ添えてください）`);
       }
@@ -151,13 +135,12 @@ function checkAttaches(paths: string[], targetDir: string): Attach[] {
     }
     attaches.push({ path, kind, name: copyName(name, kind, attaches.map((a) => a.name)) });
   }
+  // 大きさでは途中で止めない。ここに届くのは個数が上限の内のときだけで見て回ったのは高々上限の個数なので、止めても待ちは縮まず、
+  // 止めないので文の合計は最後まで数えた値になる
   if (totalBytes > ATTACH_MAX_BYTES) {
     attachFail(
       `添えるものが大きすぎます（合計 ${Math.floor(totalBytes / 1024)} KB、上限 ${ATTACH_MAX_BYTES / 1024} KB）。大きなデータは、片付けで消えない場所（送り元の project の drafts/ や repo）に置き、本文にそのパスを書いてください`,
     );
-  }
-  if (totalFiles > ATTACH_MAX_FILES) {
-    attachFail(`添えるファイルが多すぎます（${totalFiles} 個、上限 ${ATTACH_MAX_FILES} 個）。要るファイルだけを添えてください`);
   }
   return attaches;
 }

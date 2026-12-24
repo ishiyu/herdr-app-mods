@@ -3,14 +3,14 @@
 # 渡した引数と書いたファイルを確かめる。cleanup の git は本物を一時フォルダの repo に対して動かす。一覧の状態の判定（state.js）などは最後に bun test で流す単体テストで確かめる。
 #
 # usage: tests/run.sh [名前の一部...]   名前の一部（grep の正規表現）を渡すと、bin/ のテストのうち名前がどれかに合うものだけを動かす。
-#        CI は tests/select-tests.mjs が選んだテストを ^test_<名前>$ の形で並べて渡す。'^$' なら bin/ のテストは動かさない
+#        CI は tests/select-tests.ts が選んだテストを ^test_<名前>$ の形で並べて渡す。'^$' なら bin/ のテストは動かさない
 # shellcheck disable=SC1010  # done は report に渡す status で、シェルの done ではない
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$(cd "$HERE/../src/bin" && pwd)"
 HERDR_DIR="$(cd "$HERE/../../herdr-mod/src/bin" && pwd)"
-# herdr-mod/install.sh は repo からのパスを含む形で書く。テストの選び方（select-tests.mjs）は repo の直下からのパスで
+# herdr-mod/install.sh は repo からのパスを含む形で書く。テストの選び方（select-tests.ts）は repo の直下からのパスで
 # 参照を探すので、こう書くと、install.sh が写す中核のファイル（core/src/state.js など）の変更から install.sh のテストに届く
 HERDR_INSTALL="$HERE/../../herdr-mod/install.sh"
 
@@ -981,6 +981,22 @@ test_start_clears_report_mark_on_each_prompt() {
   # 知らせの名前を文の途中に含むだけの人の入力では消す
   prompt_input "さっきの <task-notification> は何？" | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" bash -c "$command" || ng "hook のコマンドが失敗"
   [[ ! -e "$dir/report-current" ]] || ng "知らせの名前を含むだけの入力で、報告の印が残っている"
+  # バックグラウンドの subagent の結果の受け渡しでも、印を消さず、入力の id と大きさも書かない（書くと report が、受け渡しの後ろに
+  # 人の入力が無いとみて印を置かない。mods の t109・t116）。本文は Claude Code 2.1.358 で hook に届いた形
+  : > "$STUB_LOG"
+  printf '%s\n' "$mark" > "$dir/report-current"
+  printf '%s\n' "id-前の入力" > "$dir/input-id"
+  printf '%s\n' "1" > "$dir/input-transcript-size"
+  out="$(jq -nc --arg t "$(session_transcript)" '{hook_event_name: "UserPromptSubmit", prompt: "<agent-message from=\"a1\">\n[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n  調べた結果\n</agent-message>", prompt_id: "id:handback", transcript_path: $t}' \
+    | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" bash -c "$command")" || ng "受け渡しのときに hook のコマンドが失敗"
+  eq "$mark" "$(cat "$dir/report-current")" "受け渡しの後の報告の印"
+  eq "id-前の入力" "$(cat "$dir/input-id")" "受け渡しの後の入力の id"
+  eq "1" "$(cat "$dir/input-transcript-size")" "受け渡しの後の入力を受けた時点の会話の記録の大きさ"
+  not_logged '"label"'
+  eq "" "$out" "受け渡しのときの hook の stdout"
+  # 受け渡しの目印を文の途中に含むだけの人の入力では消す
+  prompt_input "さっきの <agent-message> は何？" | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" bash -c "$command" || ng "hook のコマンドが失敗"
+  [[ ! -e "$dir/report-current" ]] || ng "受け渡しの目印を含むだけの入力で、報告の印が残っている"
 }
 
 # done の後の人の入力に、thread が報告せずにツールも使わずに返事だけしてターンを終えたら、done の報告のラベルを付け直す
@@ -1384,6 +1400,32 @@ test_report_marks_after_last_input_reaches_transcript() {
   report_as t900 needs-you "どちらにしますか" >/dev/null || ng "report が失敗"
   eq "$(jq -r .at "$dir/status.json")" "$(report_mark_at)" "塊の配列の入力の後の報告の印"
   eq 1 "$(wc -l < "$dir/report-unmarked.log" | tr -d ' ')" "印を置いた報告の後の行の数"
+}
+
+# バックグラウンドの subagent の結果の受け渡しがターンの合間に届いた後の報告にも、印を置く。受け渡しは記録に isMeta の user の
+# 行として書かれ、人の入力に数えないので、hook が受け渡しの時点の大きさを書くと、次の人の入力まで印が置かれない（mods の t109・t116）
+test_report_marks_after_subagent_handback_between_turns() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  local dir="$PROJECT/threads/t001" transcript
+  transcript="$(session_transcript)"
+  submit_prompt "C をして"
+  transcript_lines tool text >> "$transcript"
+  # 受け渡しは hook を通ってから、記録に書かれる。hook の prompt には、記録の本文の前に付く「Another Claude session sent a message:」が付かない
+  handback() {
+    jq -nc --arg t "$transcript" '{hook_event_name: "UserPromptSubmit", prompt: "<agent-message from=\"a1\">\n[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n  調べた結果\n</agent-message>", prompt_id: "id:handback", transcript_path: $t}' \
+      | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" "$BIN/prompt-submitted" || ng "受け渡しのときに hook が失敗"
+    # 記録の行は 2.1.358 の形
+    jq -nc '{type: "user", isMeta: true, promptSource: "system", turnOrigin: "peer", origin: {kind: "peer", handback: true, name: "general-purpose"}, promptId: "id:handback", message: {role: "user", content: "Another Claude session sent a message:\n<agent-message from=\"a1\">\n[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n  調べた結果\n</agent-message>"}}' >> "$transcript"
+  }
+  handback
+  transcript_lines tool >> "$transcript"
+  report_as t900 done "C が済んだ" >/dev/null || ng "report が失敗"
+  eq "$(jq -r .at "$dir/status.json")" "$(report_mark_at)" "受け渡しの後の報告の印"
+  [[ ! -e "$dir/report-unmarked.log" ]] || ng "受け渡しの後の報告で印を置かなかった: $(cat "$dir/report-unmarked.log")"
+  # done を報告した後に、まだ動いていた subagent の受け渡しが届いても、印は残る
+  handback
+  eq "$(jq -r .at "$dir/status.json")" "$(report_mark_at)" "done の後に受け渡しが届いた後の報告の印"
 }
 
 # 大きさのファイルが無い（この判定より前の版の hook が動いた）・会話の記録が読めないときは、前の版と同じく印を置く
@@ -6006,7 +6048,29 @@ test_relay_attach_problems_send_nothing() {
   mkdir "$T/many"
   (cd "$T/many" && touch f{1..101})
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/many"
-  [[ "$ERR" == *"多すぎます"* ]] || ng "多すぎるときの理由: $ERR"
+  [[ "$ERR" == *"多すぎます（上限の 100 個を超えたので、数えるのを止めました）"* ]] || ng "多すぎるときの理由: $ERR"
+  # 上限を超えたら、後ろの --attach を見に行かずに断る（見に行けば、読めないフォルダの中を読めずに別の理由で落ちる）
+  mkdir "$T/unlistable"
+  chmod 000 "$T/unlistable"
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/many" --attach "$T/unlistable"
+  chmod 755 "$T/unlistable"
+  [[ "$ERR" == *"多すぎます"* ]] || ng "上限を超えた後ろも見に行った: $ERR"
+  # 個数は --attach をまたいで合わせる（単独のファイル 1 つと 100 個のフォルダで 101 個。並びはどちらでも）
+  mkdir "$T/hundred"
+  (cd "$T/hundred" && touch f{1..100})
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$ok" --attach "$T/hundred"
+  [[ "$ERR" == *"多すぎます"* ]] || ng "ファイルの後ろのフォルダで上限を超えたときの理由: $ERR"
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/hundred" --attach "$ok"
+  [[ "$ERR" == *"多すぎます"* ]] || ng "フォルダの後ろのファイルで上限を超えたときの理由: $ERR"
+  # 止めたフォルダで、止める前に .env を見つけていても個数の理由を出す。名前の並びはファイルシステム任せなので、
+  # 101 個のサブフォルダのどれにも .env を置き、101 個目のファイルより前に必ず .env を見つけるようにする
+  for i in $(seq 101); do
+    mkdir -p "$T/env-many/d$i"
+    : > "$T/env-many/d$i/f"
+    : > "$T/env-many/d$i/.env.local"
+  done
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/env-many"
+  [[ "$ERR" == *"多すぎます"* ]] || ng "止める前に .env を見つけたときの理由: $ERR"
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$ok" --attach "$ok/"
   [[ "$ERR" == *"2 回"* ]] || ng "重なりの理由: $ERR"
   # 送り先の project を含むフォルダ（$T/other の下に peer がある）
@@ -6026,6 +6090,12 @@ test_relay_attach_problems_send_nothing() {
   [[ "$ERR" == *"写せませんでした"* ]] || ng "写せないときの理由: $ERR"
   eq "" "$(ls -A "$PEER/relays")" "写しかけ"
   not_logged '"send"'
+  # フォルダと単独のファイルを合わせてちょうど上限の 100 個なら、送って全部写す
+  mkdir "$T/ninety-nine"
+  (cd "$T/ninety-nine" && touch f{1..99})
+  relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/ninety-nine" --attach "$ok" >/dev/null || ng "上限ちょうどなのに送らない"
+  logged '"send"'
+  eq 100 "$(find "$PEER/relays" -type f | wc -l | tr -d ' ')" "上限ちょうどの写し"
 }
 
 # 送るのに失敗したら、届いたかが分からないので写しは残す（どの brief にも書かれなければ cleanup が消す）
