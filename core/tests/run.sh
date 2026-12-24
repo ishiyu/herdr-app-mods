@@ -5629,6 +5629,33 @@ test_projects_skips_symlinked_worktree_and_keeps_own_outside_ghq() {
   [[ "$out" != *"app=feature-1"* ]] || ng "worktree のパスで出した: $out"
 }
 
+# project は置き場の新しい名前（.local/local-projects）の下にも、古い名前（.local/hc-projects）の下にもある。古い名前が新しい名前
+# への symlink（置き場を移した repo）でも、同じ project を 2 回出さない
+test_projects_lists_projects_under_both_place_names() {
+  echo "$T/ghq" > "$STUB_STATE/ghq-roots"
+  ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
+  mkdir -p "$T/ghq/github.com/acme/app/.local/local-projects/search" "$T/ghq/github.com/acme/web/.local/local-projects/shop"
+  echo '{"name":"search","coordinator":{}}' > "$T/ghq/github.com/acme/app/.local/local-projects/search/project.json"
+  echo '{"name":"shop","coordinator":{}}' > "$T/ghq/github.com/acme/web/.local/local-projects/shop/project.json"
+  ln -s local-projects "$T/ghq/github.com/acme/web/.local/hc-projects"
+  local out rest
+  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "projects が失敗"
+  [[ "$out" == *"- search
+  フォルダ: $T/ghq/github.com/acme/app/.local/local-projects/search
+  repo: acme/app
+"* ]] || ng "新しい名前の下の project が無い: $out"
+  [[ "$out" == *"- shop
+  フォルダ: $T/ghq/github.com/acme/web/.local/local-projects/shop
+  repo: acme/web
+"* ]] || ng "symlink の先の project が無い: $out"
+  rest="${out#*- shop}"
+  [[ "$rest" != *"- shop"* ]] || ng "同じ project を 2 回出した: $out"
+  [[ "$out" == "- pj（自分）
+  フォルダ: $T/ghq/github.com/me/tools/.local/hc-projects/pj
+  repo: me/tools
+"* ]] || ng "古い名前の下の自分の project: $out"
+}
+
 test_projects_rejects_bad_input() {
   fails "$BIN/projects"
   fails "$BIN/projects" "$T/nowhere"
@@ -7788,6 +7815,27 @@ test_adopt_report_labels_marks_threads_reported_before_the_switch() {
   [[ "$("$BIN/adopt-report-labels")" == *"0 件" && ! -e "$dir/report-current" ]] || ng "古い報告のラベルから印を作った"
 }
 
+# project の置き場を新しい名前（.local/local-projects）に移した形にする。thread の terminal の作業フォルダも新しい名前の下
+move_project_to_new_place_name() {
+  mv "$REPO/.local/hc-projects" "$REPO/.local/local-projects"
+  PROJECT="$REPO/.local/local-projects/demo"
+  jq --arg cwd "$PROJECT/threads/t001" '.cwd = $cwd' "$STUB_STATE/get-t900.json" > "$STUB_STATE/moved.json"
+  mv "$STUB_STATE/moved.json" "$STUB_STATE/get-t900.json"
+}
+
+# 置き場の名前が新旧のどちらでも、thread の terminal と見分ける
+test_adopt_report_labels_marks_thread_under_new_place_name() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 done "終わった" >/dev/null
+  local at
+  at="$(jq -r .at "$PROJECT/threads/t001/status.json")"
+  clear_report
+  move_project_to_new_place_name
+  [[ "$("$BIN/adopt-report-labels")" == "demo/t001 done $at"$'\n'*"1 件" ]] || ng "新しい名前の下の thread に印を作っていない"
+  eq "done $at" "$(cat "$PROJECT/threads/t001/report-current")" "作った報告の印"
+}
+
 # t001 が needs-you を報告し、印のファイルはまだ無い（入れ替える前に報告した）形
 reported_before_the_switch() {
   open_project 2>/dev/null
@@ -7905,6 +7953,18 @@ test_check_report_labels_lists_mismatches() {
   rc=0
   "$BIN/check-report-labels" >/dev/null 2>&1 || rc=$?
   eq 2 "$rc" "hc ls が失敗したときの終了コード"
+}
+
+# 置き場の名前が新旧のどちらでも、thread の terminal と見分ける
+test_check_report_labels_lists_thread_under_new_place_name() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 done "終わった" >/dev/null
+  move_project_to_new_place_name
+  hc label t900 report= report.at= >/dev/null
+  local out
+  out="$("$BIN/check-report-labels")" && ng "新しい名前の下の thread の食い違いを見落とした"
+  [[ "$out" == *"印だけがある: demo/t001"* ]] || ng "新しい名前の下の thread が出ていない: $out"
 }
 
 # 読むファイルや hc の出力が壊れた thread・書けない thread があっても、ほかの thread の印は作り、最後に失敗で終わる。

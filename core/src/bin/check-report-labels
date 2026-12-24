@@ -35,7 +35,7 @@ found_one() { # <種類> <補足>
 }
 while IFS=$'\t' read -r terminal dir; do
   # 報告の無い thread には、比べるものが無い
-  [[ "$dir" =~ /\.local/hc-projects/[^/]+/threads/t[0-9]+$ && -f "$dir/status.json" ]] || continue
+  [[ "$dir" =~ $THREAD_DIR_PATTERN && -f "$dir/status.json" ]] || continue
   rc=0
   got="$(host_get "$terminal" 2>/dev/null)" || rc=$?
   # 3 は一覧を取った後に消えた terminal

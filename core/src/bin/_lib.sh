@@ -218,9 +218,11 @@ new_thread_dir() { # <project のフォルダ>
 }
 
 # いまある project のフォルダ（実パス）を PROJECT_DIRS に、ghq の root を GHQ_ROOTS に入れる。projects（一覧）と
-# thread-count（起動本数）が同じ探し方をする。project は open が <repo>/.local/hc-projects/<名前> に作る。repo はすべて
-# ghq の下にある前提で、ghq の root から探す（ghq の外の repo の project は、自分の project のほかは載らない）。
-# 自分の project を先頭に置く。worktree の .local は元の checkout への symlink のことがあるので、実パスで重ねない
+# thread-count（起動本数）が同じ探し方をする。project は <repo>/.local/local-projects/<名前> か、古い名前の
+# <repo>/.local/hc-projects/<名前> にある（open はまだ古い名前の下に作る）。repo はすべて ghq の下にある前提で、ghq の root
+# から探す（ghq の外の repo の project は、自分の project のほかは載らない）。
+# 自分の project を先頭に置く。worktree の .local は元の checkout への symlink のことがあり、古い名前のフォルダは新しい名前の
+# フォルダへの symlink のことがあるので、実パスで重ねない
 find_projects() { # <自分の project のフォルダ（実パス）>
   local root config dir seen=" $1 "
   GHQ_ROOTS=()
@@ -229,8 +231,8 @@ find_projects() { # <自分の project のフォルダ（実パス）>
     [[ -z "$root" ]] || GHQ_ROOTS+=("$root")
   done < <(ghq root --all)
   for root in "${GHQ_ROOTS[@]+"${GHQ_ROOTS[@]}"}"; do
-    # <root>/<host>/<owner>/<repo>/.local/hc-projects/<名前>/project.json
-    for config in "$root"/*/*/*/.local/hc-projects/*/project.json; do
+    # <root>/<host>/<owner>/<repo>/.local/<local-projects か hc-projects>/<名前>/project.json
+    for config in "$root"/*/*/*/.local/local-projects/*/project.json "$root"/*/*/*/.local/hc-projects/*/project.json; do
       [[ -f "$config" ]] || continue
       dir="$(cd "${config%/project.json}" && pwd -P)"
       [[ "$seen" != *" $dir "* ]] || continue
@@ -239,6 +241,12 @@ find_projects() { # <自分の project のフォルダ（実パス）>
     done
   done
 }
+
+# thread のフォルダのパスの形（<repo>/.local/<local-projects か hc-projects>/<project>/threads/t<番号>）。adopt-report-labels と
+# check-report-labels が、hc の terminal の作業フォルダから thread の terminal を見分ける。bash 3.2 の =~ は右辺のクォートを
+# 文字どおりに扱うので、変数に入れてクォートせずに渡す
+# shellcheck disable=SC2034  # source する adopt-report-labels と check-report-labels が使う
+THREAD_DIR_PATTERN='/\.local/(hc-projects|local-projects)/[^/]+/threads/t[0-9]+$'
 
 # hc の draft_wait の既定値（秒）。hc send は、人の書きかけがあると、人がそれを送るか消すまで、最後の打鍵からこの秒数まで待つ。
 # user が ~/.config/herdr-core/config.toml の draft_wait を延ばしたら、ここも合わせる。短いままだと、退避した後も hc send が

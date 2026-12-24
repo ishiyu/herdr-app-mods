@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # いまある project の一覧を出す。coordinator が、user の依頼や thread の報告が別の project の領分かを判断し、回送を提案するために呼ぶ。
-# project の探し方は _lib.sh の find_projects（ghq の root の下の <repo>/.local/hc-projects/<名前>）。
+# project の探し方は _lib.sh の find_projects（ghq の root の下の <repo>/.local/<local-projects か hc-projects>/<名前>）。
 # coordinator が動いているかは、relay が送れるかと同じ判定（project.json の terminal の前面で、その project の prompt を
 # 渡された claude が動いているか）。
 # 何を扱う project かは project.json の description（describe が書く 1 行）。空なら、umbrella の題名と最近の thread の
@@ -87,6 +87,7 @@ repo_label() { # <repo のフォルダ> <ghq の root...>
 
 # 自分の project を先頭に置く。ghq の外にあっても載せる
 find_projects "$OWN_DIR"
+# repo は project のフォルダ（<repo>/.local/<local-projects か hc-projects>/<名前>）の .local より上。置き場の名前は見ない
 for dir in "${PROJECT_DIRS[@]}"; do
-  print_project "$dir" "$(repo_label "${dir%/.local/hc-projects/*}" "${GHQ_ROOTS[@]+"${GHQ_ROOTS[@]}"}")"
+  print_project "$dir" "$(repo_label "${dir%/.local/*/*}" "${GHQ_ROOTS[@]+"${GHQ_ROOTS[@]}"}")"
 done

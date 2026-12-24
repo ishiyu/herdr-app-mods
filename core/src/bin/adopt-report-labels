@@ -44,7 +44,7 @@ withdraw_mark() {
 }
 while IFS=$'\t' read -r terminal dir; do
   # フォルダが無いのは、片付けた thread のフォルダで動き続けている terminal
-  [[ "$dir" =~ /\.local/hc-projects/[^/]+/threads/t[0-9]+$ && -d "$dir" ]] || continue
+  [[ "$dir" =~ $THREAD_DIR_PATTERN && -d "$dir" ]] || continue
   [[ ! -e "$dir/$CURRENT_REPORT_FILE" && ! -e "$dir/$INPUT_ID_FILE" ]] || continue
   rc=0
   got="$(host_get "$terminal" 2>/dev/null)" || rc=$?
