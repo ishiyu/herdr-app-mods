@@ -8654,7 +8654,7 @@ overview_project() {
 test_overview_fetches_and_opens_tab() {
   overview_project
   local out
-  # 取得は node が gh を起こすので、偽物の記録の fd 9 が届かない（cloud-watch.mjs のテストと同じ）
+  # 取得は bun が gh を起こすので、偽物の記録の fd 9 が届かない（cloud-watch.mjs のテストと同じ）
   out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT")" || ng "overview が失敗した: $out"
   eq "ishiyu/demo#5" "$(jq -r .umbrella "$PROJECT/umbrella/status.json")" "status.json の umbrella"
   eq "本文" "$(cat "$PROJECT/umbrella/bodies/ishiyu__demo__5.md")" "本文の写し"
@@ -8715,6 +8715,25 @@ test_overview_outside_herdr_fetches_without_tab() {
   [[ "$(cat "$T/err")" == *"Herdr アプリの terminal の外なので、進み具合のタブは開きません（取り直した結果は $PROJECT/umbrella/status.json）"* ]] ||
     ng "タブを開かない旨が出ていない: $(cat "$T/err")"
   not_logged '"herdr-app"'
+}
+
+# open-overview は子として起こすので、その失敗を overview の終了コードとして返す（成功の 0 に潰さない）
+test_overview_exits_with_code_of_open_overview() {
+  overview_project
+  echo 'not json' > "$STUB_STATE/ls.json"
+  local want=0 got=0
+  "$HERDR_DIR/open-overview" "$PROJECT" demo >/dev/null 2>&1 || want=$?
+  [[ "$want" -ne 0 ]] || ng "open-overview が失敗しない"
+  STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT" >/dev/null 2>&1 || got=$?
+  eq "$want" "$got" "overview の終了コード"
+}
+
+# jq -r '.name' と同じく、project.json に名前が無ければ null を名前として渡す
+test_overview_passes_null_without_project_name() {
+  overview_project
+  jq 'del(.name)' "$PROJECT/project.json" > "$T/p.json" && mv "$T/p.json" "$PROJECT/project.json"
+  STUB_LOG_FD9='' HERDR_SESSION=s1 "$BIN/overview" "$PROJECT" >/dev/null || ng "overview が失敗した"
+  logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · null\",\"--mod\",\"local-projects\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
 }
 
 test_overview_stops_without_umbrella() {
