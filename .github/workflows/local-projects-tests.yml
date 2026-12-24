@@ -14,11 +14,22 @@ on:
       - 'herdr-mod/**'
       - 'README.md'
       - '.github/workflows/local-projects-tests.yml'
+  # macOS の全件は main の push では流さず、週 1 回ここで流す。月曜 04:23（日本時間）。手元で作業しない時間に置き、
+  # 月曜の朝に結果を見られるようにする。毎時 0 分は GitHub の定期の run が混んで遅れるので外す
+  schedule:
+    - cron: '23 19 * * 0'
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 全件を流す OS。main の push の全件と同じ Linux で流すときは linux
+        type: choice
+        options: [macos, linux]
+        default: macos
 
-# 同じブランチに続けて push したら、古い run を止めて最後の push の run だけを流す（main も作業ブランチ（tmp/**）も）
+# 同じブランチに続けて push したら、古い run を止めて最後の push の run だけを流す（main も作業ブランチ（tmp/**）も）。
+# group に起動のきっかけを入れ、main の push（Linux）と定期・手での実行（macOS）の run は止め合わない
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 permissions:
@@ -26,8 +37,8 @@ permissions:
 
 jobs:
   # 作業ブランチ（tmp/**）では、main から分かれた後の変更に関係するテストだけを選び、Linux（test-linux）で流す。
-  # main と手での実行は全件を macOS（test）で流す。macOS の runner は割り当てを待つことがあるので、選ぶのは Linux で済ませ、
-  # 作業ブランチでは macOS の job を起こさない
+  # main の push は全件を Linux（test-linux）で流す。定期と手での実行は全件を macOS（test）で流す（手での実行は入力で Linux も選べる）。
+  # macOS の runner は割り当てを待ち、15 分で打ち切られることがあるので、選ぶのは Linux で済ませ、push では macOS の job を起こさない
   select:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -46,11 +57,19 @@ jobs:
           runtime: node
       - name: 流すテストを選ぶ
         id: select
+        env:
+          DISPATCH_RUNNER: ${{ inputs.runner }}
+        # push が起きるのは main と tmp/** だけなので、tmp/** でない push は main
         run: |
           if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != refs/heads/tmp/* ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == push || "$DISPATCH_RUNNER" == linux ]]; then
+              runner=linux
+            else
+              runner=macos
+            fi
             echo "mode=all" >> "$GITHUB_OUTPUT"
-            echo "runner=macos" >> "$GITHUB_OUTPUT"
-            echo "$GITHUB_EVENT_NAME の $GITHUB_REF は全件（macOS）" >> "$GITHUB_STEP_SUMMARY"
+            echo "runner=$runner" >> "$GITHUB_OUTPUT"
+            echo "$GITHUB_EVENT_NAME の $GITHUB_REF は全件（$runner）" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           echo "runner=linux" >> "$GITHUB_OUTPUT"
@@ -106,7 +125,7 @@ jobs:
         working-directory: core
         run: pnpm exec tsc --noEmit
 
-  # main と手での実行の全件。bin/ は手元の Mac（macOS 26・/bin/bash 3.2・BSD のコマンド）で動かすので、手元と同じ環境で確かめる。
+  # 週 1 回の定期と手での実行の全件。bin/ は手元の Mac（macOS 26・/bin/bash 3.2・BSD のコマンド）で動かすので、手元と同じ環境で確かめる。
   # Linux で build した bash 3.2.57 は macOS の /bin/bash 3.2.57 と set -e の振る舞いが違い（失敗した ( … ) で止まらない）、
   # test-linux は手元の完全な写しではない。macos-latest は指す版が変わるので版を固定する
   test:
@@ -152,8 +171,9 @@ jobs:
             *) echo "選んだ結果が読めません: $MODE" >&2; exit 1 ;;
           esac
 
-  # 作業ブランチ（tmp/**）の選んだ分。macOS の runner の割り当てを待たないよう、Linux で手元と同じ版の bash（3.2.57）を
-  # tarball から build して流す。bin/ とテストは BSD と GNU の両方で動く書き方に保つ
+  # 作業ブランチ（tmp/**）の選んだ分と、main の push の全件（手での実行で linux を選んだときも全件）。
+  # macOS の runner の割り当てを待たないよう、Linux で手元と同じ版の bash（3.2.57）を tarball から build して流す。
+  # bin/ とテストは BSD と GNU の両方で動く書き方に保つ
   test-linux:
     needs: select
     if: needs.select.outputs.mode != 'none' && needs.select.outputs.runner == 'linux'

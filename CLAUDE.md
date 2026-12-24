@@ -3,7 +3,8 @@
 ## テスト
 
 - `core/tests/run.sh` を引数なしで手元で流さない（全件が流れ、Mac 全体が重くなる）。テストは GitHub Actions で流れるので、結果はそこで見る
-  - `main` に push すると全件が流れる。続けて push すると、前の push の run は止まり、最後の push の run だけが流れる
+  - `main` に push すると全件が Linux の job（`test-linux`、build した bash 3.2.57）で流れる。続けて push すると、前の push の run は止まり、最後の push の run だけが流れる
+  - macOS の job（`test`）の全件は、週 1 回の定期実行（月曜 04:23 日本時間）と手での実行（`gh workflow run local-projects-tests.yml --ref <ブランチ>`。`-f runner=linux` で Linux）だけで流れる。macOS でだけ起きる不具合には最大 1 週間遅れて気づく
   - `tmp/` で始まるブランチに push すると、main から分かれた後の変更に関係するテストだけが流れる。何が選ばれるかは `node core/tests/select-tests.ts origin/main` で見られる
   - テストが読まない md（`core/`・`tui/`・`herdr-mod/` の外の md。README.md を除く）だけの変更では動かない
   - 一覧の画面のテスト（`tui/tests/`）は、テストの選び方に依らず、動いた run で毎回全件が流れる（Linux の job `tui`）
