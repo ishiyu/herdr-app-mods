@@ -1,8 +1,8 @@
 // umbrella（project の作業をまとめる親 issue）の配下の進み具合を組み立てる純粋な関数。
 // lib/umbrella-fetch.ts（bun）が GitHub から取った木を status.json に組み、一覧の mod（QuickJS）が
 // それを読んで「一覧」と「依存の図」を描く。両方から import するので、node と herdr のどちらの API にも触れない。
-// 型は JSDoc で書く（mod の QuickJS が読むので TS にしない）。次の行の指示で、lib/umbrella-fetch.ts から import されたときに
-// tsc が中身も型の通りかを確かめる
+// 型は JSDoc で書く（mod の QuickJS が読むので TS にしない）。次の行の指示で、core/tsconfig.json の include に入れた
+// このファイルの中身も、tsc が型の通りかを確かめる
 // @ts-check
 
 /** @typedef {{ number: number, state: string, url: string }} ClosingPr */
@@ -14,10 +14,10 @@
  */
 /** @typedef {{ number: number, title: string, headRefName: string }} OpenPr */
 /**
- * GitHub から段ごとに取った木の 1 件。parent と children は鍵
- * @typedef {{ repo: string, number: number, title: string, state: string, stateReason: string | null, url: string, body: string,
- *   parent: string | null, depth: number, children: string[], assignees: string[], labels: Label[],
- *   closingPrs: ClosingPr[], blockedBy: IssueRef[] }} TreeNode
+ * GitHub から段ごとに取った木の 1 件。parent と children は鍵。省略できる項目は、buildStatus が既定値（null か空の配列）で読む
+ * @typedef {{ repo: string, number: number, title: string, state: string, stateReason?: string | null, url: string, body?: string,
+ *   parent?: string | null, depth: number, children?: string[], assignees?: string[], labels?: Label[],
+ *   closingPrs?: ClosingPr[], blockedBy?: IssueRef[] }} TreeNode
  */
 /** @typedef {"done" | "active" | "todo"} Progress */
 /** @typedef {{ key: string, source: "github" | "body" | "depends" }} BlockedByRef */
