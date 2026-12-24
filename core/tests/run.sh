@@ -5264,8 +5264,52 @@ THREAD_ID=t002" "$out" "出力"
   local details=("$old"/reports/*-needs-you.md)
   eq '{"status":"superseded","summary":"t002 に引き継いだ（prompt cache が切れていたので再開せず）。それまでの最後の報告: needs-you — 案を選んでほしい","supersededBy":"t002","detail":"'"${details[0]}"'"}' \
     "$(jq -c 'del(.at)' "$old/status.json")" "前の thread の status.json"
+  # 前の報告は済んだことにする。terminal が無いのでラベルは消しに行かない
+  [[ ! -e "$old/report-current" ]] || ng "前の thread の報告の印が残っている"
+  not_logged '"label","t900"'
   not_logged '"kill"'
   not_logged '"send"'
+}
+
+# claude を止めて引き継ぐときも、前の報告の印と terminal のラベルを消す。ラベルは止める前に消す（止めた terminal に付けに行かない）
+test_message_hands_off_clears_report_of_stopped_thread() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 needs-you "案を選んでほしい" >/dev/null
+  set_status t900 done
+  eq "needs-you" "$(jq -r .labels.report "$STUB_STATE/get-t900.json")" "引き継ぐ前のラベル"
+  answered_ago t001 56 300000
+  next_thread t901 "$NEW_SESSION"
+  : > "$STUB_LOG"
+  "$BIN/message" "$PROJECT" t001 "A で進めて" >/dev/null || ng "message が失敗"
+  [[ ! -e "$PROJECT/threads/t001/report-current" ]] || ng "前の thread の報告の印が残っている"
+  eq "null" "$(jq -r .labels.report "$STUB_STATE/get-t900.json")" "前の thread の terminal のラベル"
+  eq "finished" "$(jq -r .state "$STUB_STATE/get-t900.json")" "前の thread の terminal"
+  local log
+  log="$(cat "$STUB_LOG")"
+  [[ "$log" == *'["hc","label","t900","report=","report.at="]'*'["hc","kill","t900"]'* ]] || ng "ラベルを止める前に消していない: $log"
+}
+
+# 前の thread が古いパスの prompt で起動していると（#61 の前）、動いている claude を見つけられず止めずに引き継ぐ（#68）。
+# そのときも前の報告の印とラベルを消し、一覧と sidebar の要対応に出し続けない
+test_message_hands_off_clears_report_of_thread_it_could_not_stop() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 needs-you "案を選んでほしい" >/dev/null
+  set_status t900 done
+  local moved
+  moved="$(jq '.foreground.argv |= map(if endswith("/threads/t001/system-prompt.md") then "/x/.local/hc-projects/demo/threads/t001/system-prompt.md" else . end)' "$STUB_STATE/get-t900.json")"
+  printf '%s\n' "$moved" > "$STUB_STATE/get-t900.json"
+  answered_ago t001 56 300000
+  next_thread t901 "$NEW_SESSION"
+  : > "$STUB_LOG"
+  "$BIN/message" "$PROJECT" t001 "A で進めて" >/dev/null || ng "message が失敗"
+  eq "t002" "$(jq -r .supersededBy "$PROJECT/threads/t001/thread.json")" "前の thread の引き継ぎ先"
+  not_logged '"kill"'
+  eq "live" "$(jq -r .state "$STUB_STATE/get-t900.json")" "前の thread の terminal"
+  [[ ! -e "$PROJECT/threads/t001/report-current" ]] || ng "前の thread の報告の印が残っている"
+  logged '["hc","label","t900","report=","report.at="]'
+  eq "null" "$(jq -r .labels.report "$STUB_STATE/get-t900.json")" "前の thread の terminal のラベル"
 }
 
 # 実装案の表の 4 行目: terminal で claude が動いていても判定し、引き継いだら前の thread の claude を止める。
