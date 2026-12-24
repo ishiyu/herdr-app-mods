@@ -1,6 +1,7 @@
-// coordinator・thread・見張りのプログラムを動かす terminal の側（host）との境目。bin/_host.sh の写しで、関数を同じ並びで持つ。
+// coordinator・thread・見張りのプログラムを動かす terminal の側（host）との境目。
 // TS のコマンドは hc を直接呼ばず、ここの host* だけを使う。別の host で動かすときは、この module と同じ形の実装に替える。
-// _host.sh はまだ bash のコマンドが使うので残る。関数を変えるときは両方を直す。
+// bin/_host.sh は bash の使い手（answer・pj）が使う関数だけを持つ。その関数（hostGet・hostStatus・hostScreen・hostKeys・hostSend・
+// hostSendUnsigned・hostAttach と同じ名前の host_*）を変えるときは両方を直す。
 //
 // <terminal> は host が付ける番号（hc なら t7）で、project.json の coordinator.terminal と thread.json の terminal に入る。
 // 失敗の理由は host のコマンドが stderr に出したものをそのまま通す（呼び出し側が捨てると決めた所だけ捨てる）
@@ -252,7 +253,7 @@ export function hostAttach(terminal: string): HostDone {
   return done(hc(["attach", terminal], "inherit").code);
 }
 
-// 中のプログラムを終わらせる。stdout に "ignore" を渡すと hc の出力を捨てる（_host.sh の host_kill を >/dev/null で呼ぶのと同じ）
+// 中のプログラムを終わらせる。stdout に "ignore" を渡すと hc の出力を捨てる
 export function hostKill(terminal: string, stdout: "inherit" | "ignore" = "inherit"): HostDone {
   return done(hc(["kill", terminal], stdout).code);
 }
@@ -285,7 +286,9 @@ export function hostRemoveCaptured(terminal: string): HostCaptured {
 
 // 報告の印（report-mark.ts の setCurrentReport・clearCurrentReport）の写しを、host の画面が読めるように terminal に付ける。
 // status と時刻を省くと消す。正本は thread のフォルダのファイルで、報告済みかの判定には写しを使わない。
-// 読み手と、印のファイルを変えてから呼ぶ理由は _host.sh の host_show_report の説明のとおり
+// 写しを読むのは、thread のフォルダを見ずに terminal だけを並べる画面（herdr-app の sidebar の my-agents の kids.js）と、
+// threads/ を読み直すきっかけに時刻の変化を見る一覧（state.js の signatureOf）。読み直した一覧が前の印を読まないよう、
+// 印のファイルを変えてから呼ぶ
 export function hostShowReport(terminal: string, status = "", at = ""): HostDone {
   return done(hc(["label", terminal, `report=${status}`, `report.at=${at}`], "ignore").code);
 }

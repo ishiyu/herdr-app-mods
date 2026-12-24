@@ -1,18 +1,22 @@
-// 報告の印と、入力の hook が残すファイルの読み書き。_lib.sh の CURRENT_REPORT_FILE・INPUT_ID_FILE・INPUT_SIZE_FILE・
-// current_report_of・set_current_report・clear_current_report・show_report_or_warn・write_line・append_kept_line の写しで、
-// bash のコマンド（turn-stopped の append_kept_line）が使うので bash の側も残る。変えるときは両方を直す。
-// 印とファイルの意味（誰が置き、誰が読むか）は _lib.sh の説明のとおり
+// 報告の印と、入力の hook が残すファイルの読み書き。appendKeptLine は、bash のコマンド（turn-stopped）が使う _lib.sh の
+// append_kept_line と同じ書き方で、変えるときは両方を直す
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { localStampWithOffset } from "./clock.ts";
 import { hostShowReport } from "./host.ts";
 import { isFileOrThrow } from "./project-config.ts";
 
 // 報告の印: thread の最後の報告の後に、続きの依頼を受けていないことを表す、thread のフォルダのファイル。
-// 中身は「<status> <報告の時刻（status.json の at）>」の 1 行
+// 中身は「<status> <報告の時刻（status.json の at）>」の 1 行。report が置き、入力を受けると prompt-submitted が消し、done の後の
+// 入力に返事だけで答えたターンの終わりに turn-stopped が置き直す。status.json は入力を受けても残るので、代わりにならない。
+// 一覧（state.js の groupOf）・cleanup・start（concurrent-threads.ts）が読む。名前は state.js の currentReportOf の読み手とそろえる
 export const CURRENT_REPORT_FILE = "report-current";
-// thread が最後に受けた入力の id を書くファイル（prompt-submitted が書く）
+// thread が最後に受けた入力の id を書くファイル（prompt-submitted が書く）。turn-stopped が、判定の間に次の入力が来たかを見る。
+// cleanup は、これがあれば入力で印が消える版の hook が動いた thread とみて、terminal が無くても印で続きの依頼を見分ける
 export const INPUT_ID_FILE = "input-id";
-// thread が最後に受けた入力の時点の会話の記録の大きさ（バイト数）を書くファイル（prompt-submitted が書く）
+// thread が最後に受けた入力の時点の会話の記録の大きさ（バイト数）を書くファイル（prompt-submitted が書く）。report が、その入力が
+// 会話の記録に渡ったかを見る（transcript.ts の humanInputAfter）。作業中に送った入力は、hook が送った時点で動き、記録には実行中の
+// ツールの結果の後ろに queued_command の attachment として渡る（Claude Code 2.1.355 で実測）。渡る前に報告すると、印が
+// 続きの入力より後に付く。入力は届いた順に渡るので、最後の入力の分だけを持てば足りる
 export const INPUT_SIZE_FILE = "input-transcript-size";
 
 // ファイルの最初の行を、bash の read -r <名前> と同じく前後の空白とタブを除いて返す。無い・ファイルでなければ空
