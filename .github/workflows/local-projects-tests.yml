@@ -62,7 +62,8 @@ jobs:
 
   # 一覧の画面（tui/）のテスト。本物の pj ls --json の一覧と TUI が読む項目の突き合わせ（listing-contract.test.ts）を
   # 含むので、選び方に依らず中核だけの変更でも流す。node と、pj ls・偽の hc の bash・jq だけで動き、bin/ の BSD 専用のコマンドを
-  # 通らないので、割り当てを待つことのある macOS ではなく Linux で流す
+  # 通らないので、割り当てを待つことのある macOS ではなく Linux で流す。TUI の型の検査（tui/tsconfig.json の対象）も、node・pnpm と
+  # tui/ の依存を入れるこの job で、テストの前に流す
   tui:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -75,6 +76,12 @@ jobs:
       - name: TUI の依存を入れる
         working-directory: tui
         run: pnpm install --frozen-lockfile
+      - name: TUI の型の検査の対象
+        working-directory: tui
+        run: pnpm exec tsc --listFilesOnly | grep -v /node_modules/
+      - name: TUI の型の検査
+        working-directory: tui
+        run: pnpm exec tsc --noEmit
       - name: TUI のテスト
         run: node --test tui/tests/*.test.ts
 
