@@ -156,9 +156,9 @@ claude の prompt cache は、最後の要求から 1 時間で切れる。切�
 
 - `bin/message` は、送る前に thread の会話の記録を見て、最後の API 呼び出しから 55 分以上たち、context が 150k 以上なら、送らずに引き継ぐ。terminal で claude が動いていても判定する（cache の寿命はプロセスの生死と関係ない）。ただし作業中・許可待ちの claude は止めず、これまでどおり送る
 - 最後の API 呼び出しの時刻は、本体の会話の assistant の行（subagent・API のエラー・`<synthetic>` の行を除く）と、席を外した後の要約（`away_summary`。本体と同じ前置きを読むので寿命が延びる）の新しいほうの timestamp。assistant の行の時刻は要求の開始より遅く、差は直近の記録で最大 4 分半ほどなので、閾値を 60 分より 5 分短くしてある。会話の記録や応答の行が無ければ（起動直後など）引き継がない
-- 引き継ぎ: 前の thread の最後の報告（`status.json` の要約と詳細の写し）・未回答の質問（`question.md`。user の答え「A で」だけでも通じるように）・移す worktree・今回の本文を brief にして、`bin/start` で「<題名>（続き）」を同じ model で起動する。起動に成功してから、前の thread の `thread.json` に `supersededBy`（引き継ぎ先の id）を書き、`status.json` を `superseded`（前の報告の要約を summary に入れ、詳細の写しは指したまま）にし、`worktrees.txt` を引き継ぎ先へ移し、質問を回答済みにして、claude が動いていれば止める。起動に失敗したら前の thread には何もせず失敗する
+- 引き継ぎ: 前の thread の最後の報告（`status.json` の要約と詳細の写し）・未回答の質問（`question.md`。user の答え「A で」だけでも通じるように）・移す worktree・今回の本文を brief にして、`bin/start` で「<題名>（続き）」を同じ model で起動する。起動に成功してから、前の thread の `thread.json` に `supersededBy`（引き継ぎ先の id）を書き、`status.json` を `superseded`（前の報告の要約を summary に入れ、詳細の写しは指したまま）にし、前の報告の印（`report-current`）と terminal のラベル `report` を消し（terminal が無ければラベルは消しに行かない）、`worktrees.txt` を引き継ぎ先へ移し、質問を回答済みにして、claude が動いていれば止める。起動に失敗したら前の thread には何もせず失敗する
 - 出力は `引き継いで起動 → <新 id> (<terminal>)（<旧 id> はキャッシュ切れのため再開せず。最後の API 呼び出しから N 分、context Nk）` と `THREAD_ID=<新 id>`。引き継いだ thread に `message` で送ると、引き継ぎ先を示して断る
-- `status.json` が `superseded` なので、見張りは前の thread の waiting の遅れも stalled も知らせず、coordinator が会話を始めるときに質問を書き直すこともない。一覧では止まった thread（対応完了）に出る
+- `status.json` が `superseded` なので、見張りは前の thread の waiting の遅れも stalled も知らせず、coordinator が会話を始めるときに質問を書き直すこともない。一覧では止まった thread（対応完了。未回答の質問が残っていればあなた待ち）に出て、要約は最後の報告（superseded の要約）になる。claude を止められず terminal が残っていても、一覧は引き継いだ thread に terminal を結ばないので同じに出る。sidebar（my-agents）も、ラベル `report` を消すので Needs you に出さない
 - `cleanup` は、引き継ぎ先が残っている間は前の thread を「残す」に理由つきで出し（引き継ぎ先の brief が前の thread のフォルダを指す）、引き継ぎ先を消すときに一緒に消す（`--merged` も同じ）。worktree は引き継ぎ先だけが記録するので、前の thread の片付けが引き継ぎ先の worktree を消すことはない
 - user が前の thread の画面で直接話しかけたときは `message` を通らないので、この判定はかからない。thread の prompt は、引き継げるように report.md へ worktree・変更したファイル・未完了の作業と次の手を書くよう求める（新しく起動した thread から効く）
 

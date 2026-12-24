@@ -344,6 +344,32 @@ test("rowsOf: 動いている terminal でも、done の後に書いた質問の
   ]);
 });
 
+test("rowsOf: 引き継いだ thread は、claude を止められず terminal が残っていても止まった thread として出す", () => {
+  const superseded = { status: "superseded", at: "2026-12-24T04:00:00Z", summary: "t003 に引き継いだ（prompt cache が切れていたので再開せず）。それまでの最後の報告: needs-you — 案を選んでほしい", supersededBy: "t003" };
+  const needsYou = { status: "needs-you", at: "2026-12-24T03:17:56Z", summary: "案を選んでほしい" };
+  const threads = [
+    // 引き継ぎの前の印が残り、terminal は live・done のまま
+    { id: "t001", terminal: "t10", supersededBy: "t003", report: superseded, question: null, current: marked("needs-you", "2026-12-24T03:17:56Z") },
+    { id: "t002", terminal: "t11", supersededBy: "t004", report: superseded, question: "# A か B か", current: marked("needs-you", "2026-12-24T03:17:56Z") },
+    // 引き継いでいない thread はこれまでどおり terminal と印で決める
+    { id: "t005", terminal: "t12", report: needsYou, question: null, current: marked("needs-you", "2026-12-24T03:17:56Z") },
+  ];
+  const terminals = [
+    { address: "t10", state: "live", status: "done" },
+    { address: "t11", state: "live", status: "done" },
+    { address: "t12", state: "live", status: "done" },
+  ];
+  const rows = rowsOf(threads, terminals);
+  assert.deepEqual(rows.map((r) => [r.thread.id, r.group, tabOf(r.group), r.summary, r.terminal?.address ?? null]), [
+    ["t005", "あなた待ち", "要対応", "案を選んでほしい", "t12"],
+    // 未回答の質問が残っていれば、止まった thread と同じくあなた待ち
+    ["t002", "あなた待ち", "要対応", `最後の報告 superseded: ${superseded.summary}`, null],
+    ["t001", "停止", "対応完了", `最後の報告 superseded: ${superseded.summary}`, null],
+  ]);
+  // terminal の無い行なので、押すと pane の中で前の報告の詳細を開く
+  assert.equal(opensDetail(rows[2].group, rows[2].terminal), true);
+});
+
 test("rowsOf: 質問のある止まった thread を要対応に入れる", () => {
   const threads = [
     { id: "t001", terminal: "t10", report: null, question: "# A か B か" },

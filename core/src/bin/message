@@ -183,7 +183,7 @@ write_handoff_brief() { # <書き出し先>
 # 起動の後の手順が失敗しても、本文は新しい thread に届いているので失敗にせず理由を出す（失敗にすると、coordinator が送り直して
 # もう 1 本起動する）
 hand_off() {
-  local brief out line new_id="" new_terminal="" new_title updated now previous=null start_args
+  local brief out line new_id="" new_terminal="" new_title updated now previous=null start_args rc=0
   brief="$(mktemp)"
   # shellcheck disable=SC2064  # mktemp のパスはここで決まる
   trap "rm -f '$brief'" EXIT
@@ -231,6 +231,14 @@ hand_off() {
     rm -f "$DIR/status.json.tmp"
     echo "${THREAD_ID} の status.json を引き継ぎ済みにできませんでした（見張りが前の報告の遅れを知らせることがあります）" >&2
   fi
+  # ふつうに送る経路と同じく、前の報告は済んだことにする。claude を止められなかったとき、印とラベルが残ると、sidebar（my-agents。
+  # terminal ごとにラベルで決める）が needs-you のまま Needs you に出し続ける。止める前に消す（止めた terminal にラベルを付けに
+  # 行かない）。terminal が無い（再起動の後など）ならラベルも無いので消しに行かない（毎回「変えられませんでした」と出さない）
+  if ! clear_current_report "$DIR"; then
+    echo "${THREAD_ID} の報告の印（$DIR/${CURRENT_REPORT_FILE}）を消せませんでした。消してください" >&2
+  fi
+  host_get "$TERMINAL" >/dev/null 2>&1 || rc=$?
+  if ((rc != 3)); then show_report_or_warn "$TERMINAL"; fi
   # worktree は 1 つの thread だけが記録する。cleanup は thread ごとに記録した worktree を消すので、両方に残すと、
   # 前の thread を片付けるときに、新しい thread が使っている worktree を消しうる。新しい thread がもう足していても消さないよう、後ろに足す
   if [[ -s "$DIR/worktrees.txt" ]]; then
