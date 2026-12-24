@@ -2,7 +2,7 @@
 // 作業ブランチの変更から、流す bin/ のテスト（tests/run.sh の test_*）を選ぶ。選び漏れはテスト漏れになるので、
 // 決められないものはすべて全件に倒す。
 //
-// usage: node core/tests/select-tests.mjs <base の ref> [<head の ref>（既定は HEAD）]
+// usage: node core/tests/select-tests.ts <base の ref> [<head の ref>（既定は HEAD）]
 //   stdout: {"mode":"all"|"some"|"node"|"none","tests":[...],"reasons":[...],"base":...,"paths":[...]}
 //     all  全件（bin と node）    some  tests の名前の bin のテストと node のテスト
 //     node node のテストだけ      none  中核（core/）のテストを流さない
@@ -21,6 +21,14 @@ import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+// 解析した関数（fn）・変数の代入（var）・関数の外の文（top）の 1 件。start と end は 1 始まりの行番号で、body はその行の範囲の本文
+type ShellSymbol = { kind: "fn" | "var" | "top"; name: string; start: number; end: number; body: string };
+type ChangedSymbol = { kind: ShellSymbol["kind"]; name: string; line: string };
+// 参照元になるもの。id はファイルなら repo からのパス、ライブラリの中なら `<fn|var|top>:<ファイル>:<名前>`
+type Unit = { id: string; text: string };
+type LibraryDiff = { diff: string; oldText: string };
+type Selection = { mode: "all" | "some" | "node" | "none"; tests: string[]; reasons: string[] };
+
 // 中核のスクリプトの側とテストの側。参照の探し方は、スクリプトを SRC からの相対のパス、テストを tests/ の下のパスとして見る
 const SRC = "core/src/";
 const TESTS = "core/tests/";
@@ -33,7 +41,7 @@ export const REFERRERS = [`${SRC}bin`, RUN_SH, "herdr-mod/install.sh"];
 
 const ALWAYS_ALL = [
   /^core\/tests\/stubs\//,
-  /^core\/tests\/select-tests\.mjs$/,
+  /^core\/tests\/select-tests\.ts$/,
   /^\.github\/workflows\/local-projects-tests\.yml$/,
   // bin/open・bin/overview と run.sh は `$REPO_DIR/herdr-mod/src/bin/…` の形で組み立てて呼ぶので、名前の参照では拾えない
   /^herdr-mod\//,
@@ -47,13 +55,13 @@ const ALWAYS_ALL = [
 const NODE_TEST = /^core\/tests\/[^/]+\.test\.(mjs|ts)$/;
 
 // 中核のファイルの、参照を探すときのパス（SRC の下は SRC からの相対、TESTS の下は tests/ から）。中核の外なら null
-function coreRelative(path) {
+function coreRelative(path: string): string | null {
   if (path.startsWith(SRC)) return path.slice(SRC.length);
   if (path.startsWith(TESTS)) return `tests/${path.slice(TESTS.length)}`;
   return null;
 }
 
-function escapeRe(s) {
+function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
@@ -61,10 +69,10 @@ function escapeRe(s) {
 // 関数の外の文に分ける。文は行頭から始まる行から、字下げした行・引用符や閉じ括弧で始まる行（複数行の文字列の続き）が
 // 続くあいだ。続きを見落とすと文字列の行が関数の外のコードになって全件に倒れるだけなので、続きは広く取らない。
 // 行頭の `NAME=` で始まる文は変数の代入として名前を持つ。空行と行頭の `#` の行はどれにも入れない。行番号は 1 始まり
-export function parseShellFile(text) {
+export function parseShellFile(text: string): ShellSymbol[] {
   const lines = text.split("\n");
-  const symbols = [];
-  let statement = null;
+  const symbols: Omit<ShellSymbol, "body">[] = [];
+  let statement: Omit<ShellSymbol, "body"> | null = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const fn = /^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{(.*)$/.exec(line);
@@ -90,19 +98,18 @@ export function parseShellFile(text) {
       : { kind: "top", name: String(i + 1), start: i + 1, end: i + 1 };
     symbols.push(statement);
   }
-  for (const s of symbols) s.body = lines.slice(s.start - 1, s.end).join("\n");
-  return symbols;
+  return symbols.map((s) => ({ ...s, body: lines.slice(s.start - 1, s.end).join("\n") }));
 }
 
-function symbolAt(symbols, line) {
+function symbolAt(symbols: ShellSymbol[], line: number): ShellSymbol | undefined {
   return symbols.find((s) => s.start <= line && line <= s.end);
 }
 
 // `git diff -U0` から、変わった関数・変数・文を返す。消えた行は元の版の、足した行は新しい版のものに当てる
-export function changedSymbolsOfDiff(diff, oldText, newText) {
+export function changedSymbolsOfDiff(diff: string, oldText: string, newText: string): ChangedSymbol[] {
   const oldSymbols = parseShellFile(oldText);
   const newSymbols = parseShellFile(newText);
-  const changed = new Map();
+  const changed = new Map<string, ChangedSymbol>();
   let oldLine = 0;
   let newLine = 0;
   for (const line of diff.split("\n")) {
@@ -113,7 +120,7 @@ export function changedSymbolsOfDiff(diff, oldText, newText) {
       continue;
     }
     if (line.startsWith("---") || line.startsWith("+++")) continue;
-    let s;
+    let s: ShellSymbol | undefined;
     if (line.startsWith("-")) s = symbolAt(oldSymbols, oldLine++);
     else if (line.startsWith("+")) s = symbolAt(newSymbols, newLine++);
     else continue;
@@ -124,7 +131,7 @@ export function changedSymbolsOfDiff(diff, oldText, newText) {
 
 // 変わったファイルを参照しているかを見る正規表現。ファイルは `/名前` で、フォルダは `/フォルダ` のあとに名前が
 // 続かない形（`$dir/templates/$rules`・`"$dir/prompts/commands"/*.md` のような組み立て）で参照されたものとして扱う
-function pathPatterns(path) {
+function pathPatterns(path: string): RegExp[] {
   const rel = coreRelative(path);
   if (rel === null) return [new RegExp(`\\.\\./${escapeRe(path)}(?![\\w.-])`)];
   const parts = rel.split("/");
@@ -132,7 +139,7 @@ function pathPatterns(path) {
   // - `Bash(<パス> *)`: claude の設定に書く許可の規則（open は bin/ のほぼすべてを、thread の設定は report をこの形で書く）
   // - 後ろに `/` が続く: 同じ名前のフォルダ（`~/.claude/projects/` など）
   // - `$PROJECT/`・`$PROJECT_DIR/` の下: project のフォルダの中の memory/・umbrella/ など
-  const patterns = [new RegExp(`(?<!PROJECT|PROJECT_DIR)/${escapeRe(parts.at(-1))}(?![\\w./-]| \\*\\))`)];
+  const patterns = [new RegExp(`(?<!PROJECT|PROJECT_DIR)/${escapeRe(parts.at(-1)!)}(?![\\w./-]| \\*\\))`)];
   for (let n = 1; n < parts.length; n++) {
     const dir = parts.slice(0, n).join("/");
     // bin/ は `$MOD_DIR/bin` を prompt の置き換えに渡すなど、中のスクリプトを使わない参照が多い。bin/ の
@@ -143,31 +150,31 @@ function pathPatterns(path) {
   return patterns;
 }
 
-function namePattern(name) {
+function namePattern(name: string): RegExp {
   return new RegExp(`(?<![\\w-])${escapeRe(name)}(?![\\w-])`);
 }
 
 // 単位の id: ファイルは repo からのパス、ライブラリの中は `<fn|var|top>:<ファイル>:<名前>`
-function patternsOf(id) {
+function patternsOf(id: string): RegExp[] {
   const symbol = /^(fn|var):[^:]+:(.+)$/.exec(id);
   return symbol ? [namePattern(symbol[2])] : pathPatterns(id);
 }
 
 // units: 参照元になるもの [{id, text}]。targets: 変わったものの id
 // 参照をたどってたどり着いた units の id と、変わったものごとに直に参照する units を返す
-export function referrersOf(units, targets) {
-  const reached = new Set();
-  const direct = new Map();
+export function referrersOf(units: Unit[], targets: string[]): { reached: Set<string>; direct: Map<string, string[]> } {
+  const reached = new Set<string>();
+  const direct = new Map<string, string[]>();
   const queue = [...targets];
   while (queue.length > 0) {
-    const target = queue.shift();
+    const target = queue.shift()!;
     const patterns = patternsOf(target);
     // run.sh の関数と変数は run.sh の中からしか使えない（bin/ の `cleanup` などの語を、同じ名前の関数と取り違えない）
     const scope = target.includes(`:${RUN_SH}:`) ? `:${RUN_SH}:` : "";
     for (const unit of units) {
       if (unit.id === target || !unit.id.includes(scope) || !patterns.some((re) => re.test(unit.text))) continue;
       if (!direct.has(target)) direct.set(target, []);
-      direct.get(target).push(unit.id);
+      direct.get(target)!.push(unit.id);
       if (reached.has(unit.id)) continue;
       reached.add(unit.id);
       queue.push(unit.id);
@@ -179,7 +186,7 @@ export function referrersOf(units, targets) {
 // 参照を探す本文。シェルのコメントの行を除き、host_run_child の引数を外す。host_run_child は hc run で別の
 // terminal の子として起動するだけで、テストの偽の hc は引数を記録するだけなので、渡したスクリプトはテストで動かない
 // （open が起動する watch を数えると、watch から呼ぶ cleanup などの変更まで open を使う 300 件余りに広がる）
-function referenceText(path, text) {
+function referenceText(path: string, text: string): string {
   if (/\.m?js$/.test(path)) return text;
   return text
     .split("\n")
@@ -189,15 +196,23 @@ function referenceText(path, text) {
 }
 
 // files: {<パス>: <新しい版の中身>}（REFERRERS の下のファイル）。libraryDiffs: {<パス>: {diff, oldText}}
-export function select({ paths, files, libraryDiffs }) {
-  const reasons = [];
-  const all = (why) => ({ mode: "all", tests: [], reasons: [...reasons, why] });
+export function select({
+  paths,
+  files,
+  libraryDiffs,
+}: {
+  paths: string[];
+  files: Record<string, string>;
+  libraryDiffs: Record<string, LibraryDiff>;
+}): Selection {
+  const reasons: string[] = [];
+  const all = (why: string): Selection => ({ mode: "all", tests: [], reasons: [...reasons, why] });
 
   for (const path of paths) {
     if (ALWAYS_ALL.some((re) => re.test(path))) return all(`${path} が変わった（どのテストも使う）`);
   }
 
-  const units = [];
+  const units: Unit[] = [];
   for (const [path, text] of Object.entries(files)) {
     if (!LIBRARIES.includes(path)) {
       units.push({ id: path, text: referenceText(path, text) });
@@ -208,8 +223,8 @@ export function select({ paths, files, libraryDiffs }) {
     }
   }
 
-  const targets = [];
-  const changedTests = new Set();
+  const targets: string[] = [];
+  const changedTests = new Set<string>();
   for (const path of paths) {
     if (NODE_TEST.test(path)) {
       reasons.push(`${path} は node のテスト`);
@@ -230,7 +245,7 @@ export function select({ paths, files, libraryDiffs }) {
   const { reached, direct } = referrersOf(units, targets);
   const allBy = [...reached].find((id) => id.startsWith("top:"));
   if (allBy) {
-    const via = [...direct].find(([, by]) => by.includes(allBy))[0];
+    const via = [...direct].find(([, by]) => by.includes(allBy))![0];
     return all(`${allBy} が ${via} を参照する（top:<ファイル>:<行> は関数の外のコード）`);
   }
 
@@ -258,21 +273,21 @@ export function select({ paths, files, libraryDiffs }) {
   return { mode, tests: [...tests].sort(), reasons };
 }
 
-function git(args) {
+function git(args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
-function main(baseRef, head) {
+function main(baseRef: string, head: string): { base: string; paths: string[] } & Selection {
   process.chdir(git(["rev-parse", "--show-toplevel"]).trim());
   const base = git(["merge-base", baseRef, head]).trim();
   const paths = git(["diff", "--no-renames", "--name-only", base, head]).split("\n").filter(Boolean);
-  const files = {};
+  const files: Record<string, string> = {};
   for (const path of git(["ls-tree", "-r", "-z", "--name-only", head, "--", ...REFERRERS])
     .split("\0")
     .filter(Boolean)) {
     files[path] = git(["show", `${head}:${path}`]);
   }
-  const libraryDiffs = {};
+  const libraryDiffs: Record<string, LibraryDiff> = {};
   for (const path of LIBRARIES.filter((p) => paths.includes(p))) {
     const existed = git(["ls-tree", "--name-only", base, "--", path]).trim() !== "";
     libraryDiffs[path] = {
@@ -289,7 +304,7 @@ function main(baseRef, head) {
 // argv[1] が無い（node -e・REPL から import した）ときは CLI ではないので比べない。同じ判定が bin/render-prompt.ts にある
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.length < 3 || process.argv.length > 4) {
-    console.error("usage: node core/tests/select-tests.mjs <base の ref> [<head の ref>]");
+    console.error("usage: node core/tests/select-tests.ts <base の ref> [<head の ref>]");
     process.exit(2);
   }
   console.log(JSON.stringify(main(process.argv[2], process.argv[3] ?? "HEAD")));
