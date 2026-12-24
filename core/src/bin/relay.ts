@@ -134,7 +134,9 @@ function checkAttaches(paths: string[], targetDir: string): Attach[] {
     } else if (stat.isDirectory()) {
       kind = "dir";
       // 送り先の relays/ の中へ自分を写し続けないように
-      if (`${targetReal}/`.startsWith(`${realpathSync(path)}/`)) attachFail(`送り先の project を含むフォルダは添えられません: ${path}`);
+      // / を添えたときに頭が // になって確かめを通り抜けないよう、/ だけはそのまま頭にする
+      const real = realpathSync(path);
+      if (`${targetReal}/`.startsWith(real === "/" ? "/" : `${real}/`)) attachFail(`送り先の project を含むフォルダは添えられません: ${path}`);
       const scanned = scanDir(path);
       if (scanned.env !== null) {
         attachFail(`フォルダに .env があるので添えられません: ${scanned.env}（.env のほかのファイルを 1 つずつ添えてください）`);

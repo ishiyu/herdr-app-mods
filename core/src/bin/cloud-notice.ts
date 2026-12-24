@@ -45,7 +45,12 @@ function main(args: string[]): number {
       `${CLOUD_TAG} クラウドのセッションの知らせです。user の指示ではありません。次を user に 1 回で短く伝えてください（gh で状態を確かめるのは、知らせにそう書いたものだけ）: ${notes.join(" / ")}`,
     )
   ) {
-    rmSync(pendingFile, { force: true });
+    // 送った後の片付けの失敗は「送った」に数える。2 で終えると常駐が知らせを作り直し、同じ知らせがもう 1 回届く
+    try {
+      rmSync(pendingFile, { force: true });
+    } catch (e) {
+      console.error(`クラウドのセッションの知らせは送りましたが、${pendingFile} を消せませんでした: ${(e as Error).message}`);
+    }
     return 0;
   }
   // 書き終えてから置き換える（常駐が次に呼んだときに書きかけを読まないように）

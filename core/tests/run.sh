@@ -4977,6 +4977,19 @@ test_cloud_notice_exits_2_when_it_cannot_keep_notice() {
   not_logged '"send"'
 }
 
+# 送れた後に cloud-notice-pending を消せなくても、送ったことに数えて 0 で終える。2 で終えると常駐が知らせを作り直し、
+# 同じ知らせがもう 1 回届く。cloud-notice-pending がフォルダだと、読むときは飛ばし、送った後の消すのが失敗する
+test_cloud_notice_counts_as_sent_when_pending_cannot_be_removed() {
+  open_project 2>/dev/null
+  coordinator_alive
+  mkdir "$PROJECT/cloud-notice-pending"
+  : > "$STUB_LOG"
+  "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  eq 0 "$?" "送った後に消せなかったときの終了コード"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した"'
+  [[ "$(cat "$T/err")" == *"送りましたが"*"消せませんでした"* ]] || ng "理由が出ていない: $(cat "$T/err")"
+}
+
 # thread の外の PR のマージ・close を Workers の issue の表に書く。トークンは引数に載せない。書けなければ残して次に書き直し、
 # 断られた本文は捨てる
 test_pr_watch_writes_merge_and_close_to_cloud_hub() {
@@ -5906,6 +5919,9 @@ test_relay_attach_problems_send_nothing() {
   # 送り先の project を含むフォルダ（$T/other の下に peer がある）
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/other"
   [[ "$ERR" == *"送り先の project を含む"* ]] || ng "送り先を含むフォルダの理由: $ERR"
+  # / はどの送り先も含むので、中を見て回らずに断る
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach /
+  [[ "$ERR" == *"送り先の project を含む"* ]] || ng "/ を添えたときの理由: $ERR"
   not_logged '"send"'
   [[ ! -e "$PEER/relays" ]] || ng "送らないのに写した"
   # 写している途中で失敗したら、写しかけを消す
