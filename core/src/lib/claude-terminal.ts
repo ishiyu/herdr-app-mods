@@ -16,9 +16,10 @@ export type ClaudeWith = "running" | "stopped" | "unreadable";
 
 // hostGet の JSON が、前面で <prompt> を渡された claude が動いている terminal か。_lib.sh の claude_with_in と同じ判定で、
 // 変えるときは両方を直す。state が live、foreground.argv[0] の最後の名前が claude、かつ argv の要素のうち最後の名前が prompt の
-// ファイル名と同じもの（改行を含む要素は bash の版が 1 行ずつ読むので除く）の中に、prompt のパスと同じ文字列か、フォルダの実体の
-// パスが prompt のフォルダの実体のパスと同じものがあること。実体で比べるのは、古い置き場（.local/hc-projects。新しい置き場への
-// symlink）を通したパスで起動した claude も動いているとみなすため。prompt のファイル自体は symlink にしないので、フォルダまでたどる
+// ファイル名と同じもの（改行を含む要素は claude_with_in が 1 行ずつ読むので除く）の中に、prompt のパスと同じ文字列か、
+// フォルダの実体のパスが prompt のフォルダの実体のパスと同じものがあること。実体で比べるのは、古い置き場（.local/hc-projects。
+// 新しい置き場への symlink）を通したパスで起動した claude も動いているとみなすため。prompt のファイル自体は symlink にしないので、
+// フォルダまでたどる
 export function claudeWithIn(terminal: unknown, prompt: string): boolean {
   if (typeof terminal !== "object" || terminal === null) return false;
   const t = terminal as { state?: unknown; foreground?: { argv?: unknown } | null };
@@ -43,8 +44,8 @@ function lastName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
-// パスのフォルダの実体のパス（bash の版の cd -P <フォルダ> && pwd -P）。フォルダが無い・読めない・フォルダでないときと、
-// 相対パス（claude の作業フォルダが分からないので、どこから見たフォルダか決まらない）では作れないので null
+// パスのフォルダの実体のパス（_lib.sh の claude_with_in の cd -P <フォルダ> && pwd -P と同じ）。フォルダが無い・読めない・
+// フォルダでないときと、相対パス（claude の作業フォルダが分からないので、どこから見たフォルダか決まらない）では作れないので null
 function realDirOf(path: string): string | null {
   if (!path.startsWith("/")) return null;
   try {
@@ -58,14 +59,14 @@ function realDirOf(path: string): string | null {
 // host_send は相手がシェルだと本文をコマンドとして実行させてしまうので、送る前に必ず確かめる。
 // terminal が無い（再起動で消えた）のは普通に起きる状態なので、「動いていない」に数える
 export function isClaudeWith(terminal: string, prompt: string): ClaudeWith {
-  // bash の版と同じく hc の stderr は捨てる（動いていない terminal の not_found を出さない）
+  // _lib.sh の is_claude_with と同じく hc の stderr は捨てる（動いていない terminal の not_found を出さない）
   const got = hostGet(terminal, "ignore");
   if (!got.ok) return got.code === 3 ? "stopped" : "unreadable";
   let parsed: unknown;
   try {
     parsed = JSON.parse(got.json);
   } catch {
-    // bash の版（jq -e）と同じく、読めない JSON は前面で claude が動いている terminal とはみなさない
+    // _lib.sh の claude_with_in と同じく、読めない JSON は前面で claude が動いている terminal とはみなさない
     return "stopped";
   }
   return claudeWithIn(parsed, prompt) ? "running" : "stopped";
@@ -117,7 +118,7 @@ export function inputBoxStashed(screen: string): boolean {
   return marker.endsWith("draft stashed") || marker.endsWith("› stashed");
 }
 
-// bash の版と同じく外の sleep を起動して待つ（テストの偽物の sleep が PATH から効く）
+// 外の sleep を起動して待つ（テストの偽物の sleep が PATH から効く）
 function sleepSeconds(seconds: number): void {
   const result = spawnSync("sleep", [String(seconds)], { stdio: "inherit" });
   if (result.error) throw result.error;

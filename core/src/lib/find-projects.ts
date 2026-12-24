@@ -24,8 +24,8 @@ export function visibleNames(dir: string): string[] {
   }
 }
 
-// bash の [[ -f ]] と同じく、symlink の先がファイルでよい
-export function isFile(path: string): boolean {
+// bash の [[ -f ]] と同じく、symlink の先がファイルでよい。調べられないもの（UNREACHABLE）は黙ってファイルでないとみなす
+export function isReachableFile(path: string): boolean {
   try {
     return statSync(path).isFile();
   } catch (e) {
@@ -50,7 +50,7 @@ export function compareCodePoints(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a), Buffer.from(b));
 }
 
-// ghq の root。前の bash の版の `while read … done < <(ghq root --all)` と同じく、ghq が無い・失敗するときも止めずに、出た行だけを使う。
+// ghq の root。ghq が無い・失敗するときも止めずに、出た行だけを使う（自分の project は ghq の外でも載せるため）。
 // 失敗の理由は ghq が stderr に出す
 export function ghqRoots(): string[] {
   const result = spawnSync("ghq", ["root", "--all"], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
@@ -78,7 +78,7 @@ export function findProjects(ownDir: string, roots: string[]): string[] {
         const placeDir = `${repo}/.local/${place}`;
         for (const name of visibleNames(placeDir)) {
           const config = `${placeDir}/${name}/project.json`;
-          if (isFile(config)) configs.push(config);
+          if (isReachableFile(config)) configs.push(config);
         }
       }
       configs.sort(compareCodePoints);

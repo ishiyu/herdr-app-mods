@@ -4,7 +4,7 @@ import { jqRawOrEmpty } from "./jq.ts";
 
 export type HookInput = Record<string, unknown>;
 
-// stdin の JSON を読む。JSON のオブジェクトでなければ投げる（bash の版の jq の .<名前> と同じく失敗にする）
+// stdin の JSON を読む。JSON のオブジェクトでなければ投げる（jq の .<名前> と同じく失敗にする）
 export function readHookInput(): HookInput {
   const value: unknown = JSON.parse(readFileSync(0, "utf8"));
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -18,7 +18,7 @@ export function hookField(input: HookInput, name: string): string {
   return jqRawOrEmpty(input[name]);
 }
 
-// claude が hook に渡す、claude を起動したフォルダ。thread では thread のフォルダ。無ければ投げる（bash の版の ${CLAUDE_PROJECT_DIR:?}）
+// claude が hook に渡す、claude を起動したフォルダ。thread では thread のフォルダ。無ければ投げる
 export function claudeProjectDir(): string {
   const dir = process.env.CLAUDE_PROJECT_DIR ?? "";
   if (dir === "") throw new Error("CLAUDE_PROJECT_DIR がありません（claude の hook として動かしてください）");

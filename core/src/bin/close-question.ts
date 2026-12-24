@@ -7,41 +7,23 @@
 //
 // usage: close-question <project のフォルダ> <thread の id> <結末>
 //        close-question <project のフォルダ> <thread の id> --answer <thread に送った本文>
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
+import { reject, usage } from "../lib/cli.ts";
+import { isFileOrThrow } from "../lib/project-config.ts";
 
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(`usage: ${process.argv[1]} <project のフォルダ> <thread の id> (<結末> | --answer <thread に送った本文>)`);
-  process.exit(1);
-}
-
-function reject(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
-
-// 前の bash の版の [[ -f ]] と同じく、無い・途中がフォルダでないものはファイルでないとみなす
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return false;
-    throw e;
-  }
-}
+const USAGE = ["<project のフォルダ> <thread の id> (<結末> | --answer <thread に送った本文>)"];
 
 function main(args: string[]): void {
   // 本文を付け忘れた --answer を、結末の文として受けない
   const answered = args.length === 4 && args[2] === "--answer";
-  if (!((args.length === 3 && args[2] !== "--answer") || answered)) usage();
-  if (!isFile(`${args[0]}/project.json`)) usage();
+  if (!((args.length === 3 && args[2] !== "--answer") || answered)) usage(USAGE);
+  if (!isFileOrThrow(`${args[0]}/project.json`)) usage(USAGE);
   const projectDir = resolve(args[0]);
   const threadId = args[1];
   const dir = `${projectDir}/threads/${threadId}`;
-  if (!/^t[0-9]+$/.test(threadId) || !isFile(`${dir}/thread.json`)) {
+  if (!/^t[0-9]+$/.test(threadId) || !isFileOrThrow(`${dir}/thread.json`)) {
     reject(`thread ${threadId} がありません（${dir}/thread.json が無い）`);
   }
   const heading = answered ? "回答" : "結末";
@@ -50,12 +32,12 @@ function main(args: string[]): void {
 
   const question = `${dir}/question.md`;
   // 同じ件で 2 回呼ばれても（message の後に coordinator が手で呼んだ、など）失敗にしない
-  if (!isFile(question)) {
+  if (!isFileOrThrow(question)) {
     console.log(`thread ${threadId} に未回答の質問はありません（${question} が無い）`);
     return;
   }
 
-  // UTC の秒まで。前の版の date -u +%Y%m%dT%H%M%SZ と同じ形
+  // UTC の秒までの YYYYMMDDTHHMMSSZ。名前の順が閉じた順になる
   const now = new Date().toISOString().replace(/[-:]|\.\d{3}/g, "");
   mkdirSync(`${dir}/questions`, { recursive: true });
   let dest = `${dir}/questions/${now}.md`;
@@ -63,7 +45,7 @@ function main(args: string[]): void {
   for (let i = 2; existsSync(dest); i++) dest = `${dir}/questions/${now}-${i}.md`;
   // 先に移してから回答を足す。一覧は question.md が消えた時点で回答済みと出す
   renameSync(question, dest);
-  // 見出しの時刻は前の版と同じ文字にするため date に書かせる。Intl.DateTimeFormat のタイムゾーンの略称は libc と違う
+  // 見出しの時刻は手元の時刻とタイムゾーンの略称（JST など）で書くため date に書かせる。Intl.DateTimeFormat の略称は libc と違う
   // （Asia/Tokyo で JST でなく GMT+9 になる）
   const at = execFileSync("date", ["+%Y-%m-%d %H:%M %Z"], { encoding: "utf8" }).replace(/\n+$/, "");
   appendFileSync(dest, `\n\n## ${heading}（${at}）\n\n${text}\n`);

@@ -64,7 +64,7 @@ export function hostStatus(terminal: string): { ok: true; status: string } | Hos
   try {
     parsed = JSON.parse(got.json);
   } catch {
-    // bash の版（host_get | jq）と同じく、読めない出力は hc から読めなかったのと同じ失敗にする（終了コードは jq の 2）
+    // _host.sh の host_status（host_get | jq）と同じく、読めない出力は hc から読めなかったのと同じ失敗にする（終了コードは jq の 2）
     console.error(`hc get の出力を JSON として読めません: ${got.json.slice(0, 200)}`);
     return { ok: false, code: 2 };
   }

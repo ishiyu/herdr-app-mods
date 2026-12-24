@@ -1,13 +1,14 @@
 // prompt の雛形の印を置き換えて書き出す。open は coordinator の prompt と command 7 個を、1 回の bun の起動で書く
 // （雛形ごとに起動すると、起動の時間が雛形の数だけ積み上がる）。start と handoff は 1 組で呼ぶ。
-// 出力は、前の bash の版（_lib.sh の render_prompt）を UTF-8 の locale で呼んだときとバイト単位で同じにしてある。
+// 多バイトの字は 1 字として扱う。出力のバイト列は tests/render-prompt.test.mjs の期待に固定してある。
 //
 // usage: bun render-prompt.ts <bin のフォルダ> <project のフォルダ> <決まりのフォルダ> <repo の数> [<repo>...] <元> <先> [<元> <先>...]
 //   印: {bin}・{project}・{rules_dir} はそのまま置き換える。{rules_repos} は <repo> の並び、{thread_rules} の行は thread 用の
 //   決まりの節、{auto_memory} は project を置いた repo の auto-memory の索引のパス。写す物・索引が無ければその行ごと書かない
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { isFileOrThrow } from "../lib/project-config.ts";
 import { isBlank } from "../lib/text.ts";
 import { policyPathsOf } from "../state.js";
 
@@ -38,10 +39,6 @@ function replaceLinesWith(text: string, mark: string, value: string): string {
     else if (value !== "") kept.push(value);
   }
   return kept.join("\n");
-}
-
-function isFile(path: string): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
 // 決まりのファイルの中身を、thread の prompt に写す形にする。説明のコメント（<!-- … -->）と 1 段目の見出し（ファイルの題名）を
@@ -97,7 +94,7 @@ export function rulesSectionsOf(content: string): string {
 }
 
 function rulesSectionsOfFile(path: string): string {
-  return isFile(path) ? rulesSectionsOf(readFileSync(path, "utf8")) : "";
+  return isFileOrThrow(path) ? rulesSectionsOf(readFileSync(path, "utf8")) : "";
 }
 
 // thread の prompt の末尾に置く「決まり」の節。全 project 共通の thread 用の決まりと、repo ごとの repo 固有の thread 用の決まり。
@@ -107,7 +104,7 @@ function threadRulesSection(rulesDir: string, repos: string[]): string {
   const common = rulesSectionsOfFile(`${rulesDir}/thread-rules.md`);
   if (common !== "") out += `\n### 全 project 共通\n\n${common}\n`;
   for (const repo of repos) {
-    const path = policyPathsOf(repo, "repo-thread-rules.md").find(isFile);
+    const path = policyPathsOf(repo, "repo-thread-rules.md").find(isFileOrThrow);
     const body = path === undefined ? "" : rulesSectionsOfFile(path);
     if (body !== "") out += `\n### repo 固有: ${repo}\n\n${body}\n`;
   }
@@ -144,7 +141,7 @@ function autoMemoryIndexOf(dir: string): string | null {
   if (checkout === null) return null;
   const configDir = process.env.CLAUDE_CONFIG_DIR || `${process.env.HOME}/.claude`;
   const index = `${configDir}/projects/${memoryDirNameOf(checkout)}/memory/MEMORY.md`;
-  return isFile(index) ? index : null;
+  return isFileOrThrow(index) ? index : null;
 }
 
 // 雛形 src の印を置き換えた prompt を返す（末尾に改行 1 つ）。置き換えは上から順に行い、前の置き換えで入った印も後の置き換えの対象になる

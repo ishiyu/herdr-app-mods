@@ -10,20 +10,16 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { isClaudeWith } from "../lib/claude-terminal.ts";
-import { compareCodePoints, findProjects, ghqRoots, isFile, visibleNames } from "../lib/find-projects.ts";
+import { usage } from "../lib/cli.ts";
+import { compareCodePoints, findProjects, ghqRoots, isReachableFile, visibleNames } from "../lib/find-projects.ts";
+import { isFileOrThrow } from "../lib/project-config.ts";
 
 // 説明が空のときに代わりに出す、最近の thread の題名の数
 const RECENT_THREADS = 3;
 
 type JsonObject = Record<string, unknown>;
 
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(`usage: ${process.argv[1]} <自分の project のフォルダ>`);
-  process.exit(1);
-}
-
-// 前の bash の版は欄ごとの jq の失敗を無視していた。読めない・JSON のオブジェクトでないファイルは、どの欄も無いとみなす
+// 読めない・JSON のオブジェクトでないファイルは、どの欄も無いとみなす（壊れた project.json が 1 つあっても一覧を止めない）
 function readObject(path: string): JsonObject | null {
   try {
     const value: unknown = JSON.parse(readFileSync(path, "utf8"));
@@ -45,13 +41,13 @@ function jqRaw(value: unknown): string {
 }
 
 // 最近の thread の題名。片付けた thread（threads/.deleted/）も数える。thread の id は起動の順に増えるので、番号の大きい順に並べる。
-// 同じ番号は、前の bash の版の sort -rn と同じく行全体の逆順（threads/ の側が先）
+// 同じ番号は行全体の逆順（threads/ の側が先）
 function recentTitles(dir: string): string[] {
   const entries: { n: bigint; line: string; path: string }[] = [];
   for (const parent of [`${dir}/threads`, `${dir}/threads/.deleted`]) {
     for (const id of visibleNames(parent)) {
       const path = `${parent}/${id}/thread.json`;
-      if (!/^t[0-9]+$/.test(id) || !isFile(path)) continue;
+      if (!/^t[0-9]+$/.test(id) || !isReachableFile(path)) continue;
       entries.push({ n: BigInt(id.slice(1)), line: `${id.slice(1)} ${path}`, path });
     }
   }
@@ -69,7 +65,7 @@ function recentTitles(dir: string): string[] {
   return titles;
 }
 
-// terminal の前面で、この project の prompt を渡された claude が動いているか。hc から読めなかったときは、前の bash の版と同じく
+// terminal の前面で、この project の prompt を渡された claude が動いているか。hc から読めなかったときは
 // 「動いていない」に数える
 function coordinatorAlive(terminal: string, dir: string): boolean {
   return isClaudeWith(terminal, `${dir}/coordinator-prompt.md`) === "running";
@@ -113,8 +109,8 @@ function projectLines(dir: string, repo: string, ownDir: string): string[] {
   return lines;
 }
 
-// repo のフォルダは、project のフォルダから最後の /.local/<置き場>/<名前> を除いたもの（前の bash の版の ${dir%/.local/*/*}。
-// 置き場の名前は見ない）。当たらなければフォルダのまま
+// repo のフォルダは、project のフォルダから最後の /.local/<置き場>/<名前> を除いたもの（置き場の名前は見ない）。
+// 当たらなければフォルダのまま
 function repoDirOf(dir: string): string {
   for (let i = dir.lastIndexOf("/.local/"); i >= 0; i = dir.lastIndexOf("/.local/", i - 1)) {
     if (dir.slice(i + "/.local/".length).includes("/")) return dir.slice(0, i);
@@ -134,7 +130,7 @@ function repoLabel(repoDir: string, roots: string[]): string {
 }
 
 function main(args: string[]): void {
-  if (args.length !== 1 || !isFile(`${args[0]}/project.json`)) usage();
+  if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<自分の project のフォルダ>"]);
   const ownDir = realpathSync(args[0]);
   const roots = ghqRoots();
   // 自分の project を先頭に置く。ghq の外にあっても載せる

@@ -1,4 +1,4 @@
-// bash の版が jq で読んでいた値を、同じ結果になるように読む。bash から移したコマンドと lib が使う
+// bash のコマンドが jq で読む値を、同じ結果になるように読む。TS のコマンドと lib が使う
 
 // jq の .<名前> と同じ。null・無いものからは null、オブジェクトからは値（無ければ null）、ほかの型では jq と同じく投げる
 export function jqField(value: unknown, key: string): unknown {

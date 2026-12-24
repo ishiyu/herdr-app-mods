@@ -8,8 +8,9 @@
 import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { resolve } from "node:path";
+import { reject, usage } from "../lib/cli.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
-import { isFile, readProjectConfig } from "../lib/project-config.ts";
+import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 
 // どちらも 1 つ目が owner/repo、2 つ目が issue の番号
 const UMBRELLA_FORMS = [
@@ -17,20 +18,9 @@ const UMBRELLA_FORMS = [
   /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/issues\/([0-9]+)\/?$/,
 ];
 
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  const self = process.argv[1];
-  console.error(`usage: ${self} <project のフォルダ> <owner/repo#番号 | issue の URL>`);
-  console.error(`       ${self} <project のフォルダ> --clear`);
-  process.exit(1);
-}
+const USAGE = ["<project のフォルダ> <owner/repo#番号 | issue の URL>", "<project のフォルダ> --clear"];
 
-function reject(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
-
-// 前の bash の版の $(gh …) と同じく、gh の stderr はそのまま流し、答えは末尾の改行だけを落とす。失敗したら null
+// gh の stderr はそのまま流し、答えは末尾の改行だけを落とす。失敗したら null
 function gh(args: string[], cwd?: string): string | null {
   const result = spawnSync("gh", args, { cwd, stdio: ["inherit", "pipe", "inherit"], encoding: "utf8" });
   if (result.error || result.status !== 0) return null;
@@ -38,12 +28,12 @@ function gh(args: string[], cwd?: string): string | null {
 }
 
 function main(args: string[]): void {
-  if (args.length !== 2 || !isFile(`${args[0]}/project.json`) || args[1] === "") usage();
+  if (args.length !== 2 || !isFileOrThrow(`${args[0]}/project.json`) || args[1] === "") usage(USAGE);
   const [dir, given] = args;
   const path = resolve(dir, "project.json");
   const nextActions = resolve(dir, "next-actions.md");
-  // project は open が <repo>/.local/<置き場>/<name> に作る（置き場は _lib.sh の data_dir_of）。前の bash の版の cd と同じく、
-  // symlink をたどらずに字の上で上がる
+  // project は open が <repo>/.local/<置き場>/<name> に作る（置き場は _lib.sh の data_dir_of）。symlink を
+  // たどらずに字の上で上がる（.local が元の checkout への symlink の worktree でも、worktree の repo を指す）
   const repoRoot = resolve(dir, "../../..");
   const config = readProjectConfig(path);
   const previous = config.umbrella;

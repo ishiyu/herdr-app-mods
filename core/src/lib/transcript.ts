@@ -1,10 +1,10 @@
 // claude の会話の記録（<設定フォルダ>/projects/<作業フォルダ由来の名前>/<会話の id>.jsonl）の読み方。_lib.sh の transcript_of・
 // context_tokens_of・human_input_after・HUMAN_INPUT_JQ_DEFS（input_text・from_human・human_user_line・human_input）の写しで、
 // bash のコマンド（message・watch など）が使うので bash の側も残る。変えるときは両方を直す。
-// 記録には 1 行が数 MB の行（api-request-blob・user）があるので、bash の版（grep で拾ってから jq）と同じく、見る種類の行だけを
+// 記録には 1 行が数 MB の行（api-request-blob・user）があるので、_lib.sh の関数（grep で拾ってから jq）と同じく、見る種類の行だけを
 // 取り出してから JSON として読む。書きかけの行は JSON として読めないので飛ばす（jq の fromjson? と同じ）
 import { readFileSync } from "node:fs";
-import { compareCodePoints, isFile, visibleNames } from "./find-projects.ts";
+import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
 import { jqField } from "./jq.ts";
 
 type Line = Record<string, unknown>;
@@ -17,7 +17,7 @@ export function transcriptOf(session: string): string | null {
   // bash の glob と同じく名前の順に見る
   for (const name of visibleNames(`${config}/projects`).sort(compareCodePoints)) {
     const file = `${config}/projects/${name}/${session}.jsonl`;
-    if (isFile(file)) return file;
+    if (isReachableFile(file)) return file;
   }
   return null;
 }
@@ -62,7 +62,7 @@ export function contextTokensOf(session: string): number | null {
   try {
     buffer = readFileSync(file);
   } catch {
-    // 探した後に消えた・読めない記録は、bash の版（grep が失敗して何も拾わない）と同じく取れないとみなす
+    // 探した後に消えた・読めない記録は、_lib.sh の context_tokens_of（grep が失敗して何も拾わない）と同じく取れないとみなす
     return null;
   }
   let tokens: number | null = null;

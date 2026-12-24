@@ -13,12 +13,13 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } f
 import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
+import { reject, usage } from "../lib/cli.ts";
 import { useClaudeConfigOf } from "../lib/claude-config.ts";
 import { localHourMinute, utcStamp } from "../lib/clock.ts";
 import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposalLine, markHandoffProposed } from "../lib/handoff-proposal.ts";
 import { hostGet, hostSelf } from "../lib/host.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
-import { isFile, readProjectConfig } from "../lib/project-config.ts";
+import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import {
   appendKeptLine,
   clearCurrentReport,
@@ -53,41 +54,35 @@ const UNMARKED_KEPT = 50;
 type Status = "done" | "blocked" | "needs-you" | "waiting";
 type Args = { status: Status; summary: string; detailFile: string; within: string };
 
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  const self = process.argv[1];
-  console.error(`usage: ${self} <done|blocked|needs-you|waiting> <要約> [--within <分>] [--detail-file <Markdown のファイル>]`);
-  console.error("  --within は waiting のときだけ必須（完了見込みまでの分数）");
-  console.error("  --detail-file は done のときは必須（見出し「確認した根拠」「前提との食い違い」の欄が要る）");
-  process.exit(1);
-}
-
-function reject(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
+const USAGE = ["<done|blocked|needs-you|waiting> <要約> [--within <分>] [--detail-file <Markdown のファイル>]"];
+const USAGE_NOTES = {
+  notes: [
+    "--within は waiting のときだけ必須（完了見込みまでの分数）",
+    "--detail-file は done のときは必須（見出し「確認した根拠」「前提との食い違い」の欄が要る）",
+  ],
+};
 
 function parseArgs(args: string[]): Args {
-  if (args.length < 2) usage();
+  if (args.length < 2) usage(USAGE, USAGE_NOTES);
   const [status, summary] = args;
   let detailFile = "";
   let within = "";
   for (let i = 2; i < args.length; i += 2) {
-    if (i + 1 >= args.length) usage();
+    if (i + 1 >= args.length) usage(USAGE, USAGE_NOTES);
     if (args[i] === "--detail-file") detailFile = args[i + 1];
     else if (args[i] === "--within") within = args[i + 1];
-    else usage();
+    else usage(USAGE, USAGE_NOTES);
   }
-  if (status !== "done" && status !== "blocked" && status !== "needs-you" && status !== "waiting") usage();
-  if (summary === "") usage();
+  if (status !== "done" && status !== "blocked" && status !== "needs-you" && status !== "waiting") usage(USAGE, USAGE_NOTES);
+  if (summary === "") usage(USAGE, USAGE_NOTES);
   // 見込みは waiting にだけ付け、waiting には必ず付ける。既定の時間で補うと、thread の見込みと無関係な時刻で知らせることになる
-  if (status === "waiting" ? !/^[1-9][0-9]*$/.test(within) : within !== "") usage();
-  if (detailFile !== "" && !isFile(detailFile)) reject(`detail のファイルがありません: ${detailFile}`);
+  if (status === "waiting" ? !/^[1-9][0-9]*$/.test(within) : within !== "") usage(USAGE, USAGE_NOTES);
+  if (detailFile !== "" && !isFileOrThrow(detailFile)) reject(`detail のファイルがありません: ${detailFile}`);
   return { status, summary, detailFile, within };
 }
 
 // その見出し（どの段でもよく、後ろに補足があってもよい）があり、次の同じ段か上の段の見出しまでに空でない行があるか。
-// 前の bash の版（awk）と同じ規則: 見出しは「#」の並びの後に空白かタブが続く行、見出しの名前は前の空白とタブを除いて比べる
+// 見出しは「#」の並びの後に空白かタブが続く行、見出しの名前は前の空白とタブを除いて比べる
 function hasSection(markdown: string, want: string): boolean {
   let found = false;
   let body = false;
@@ -142,7 +137,7 @@ function requireDoneSections(detailFile: string): void {
   process.exit(1);
 }
 
-// 送れずに終わった前の報告の記録（status.json）。読めなければ null（前の bash の版と同じく、同じ報告ではないとみなして記録し直す）
+// 送れずに終わった前の報告の記録（status.json）。読めなければ null（同じ報告ではないとみなして記録し直す）
 function recordedReport(path: string): { status: string; summary: string; detail: string; at: string } | null {
   try {
     const recorded = readProjectConfig(path);
@@ -179,7 +174,7 @@ function main(argv: string[]): number {
   const cwd = jqField(JSON.parse(own.json), "cwd");
   if (typeof cwd !== "string" || cwd === "") return 1;
   const dir = cwd;
-  if (!isFile(`${dir}/thread.json`) || basename(dirname(dir)) !== "threads") {
+  if (!isFileOrThrow(`${dir}/thread.json`) || basename(dirname(dir)) !== "threads") {
     reject(`この terminal は thread ではありません（${dir} に thread.json が無い）`);
   }
   const threadId = basename(dir);
@@ -190,12 +185,12 @@ function main(argv: string[]): number {
 
   // 入力の hook が受けた最後の入力が、まだ会話の記録に渡っていないか。作業中に送られた入力は、hook が送った時点で動いて印を消し、
   // 記録には実行中のツールの結果の後ろに渡る。渡る前の報告はその入力より前の作業のもので、続きの依頼が残っている。
-  // 大きさのファイルが無い（この判定より前の版の hook が動いた）・会話の記録が読めないときは、前の版と同じく渡っているとみなす
+  // 大きさのファイルが無い（大きさを書かない古い hook が動いた）・会話の記録が読めないときは、渡っているとみなす
   let unreadableWarned = false;
   // まだ渡っていないとみたときの、見た値（report-unmarked.log の理由に書く）
   let pendingSeen = "";
   const inputPending = (): boolean => {
-    if (!isFile(`${dir}/${INPUT_SIZE_FILE}`)) return false;
+    if (!isFileOrThrow(`${dir}/${INPUT_SIZE_FILE}`)) return false;
     // 読む前に消された（再開した）ら、無いのと同じ
     const size = firstLineOf(`${dir}/${INPUT_SIZE_FILE}`);
     if (size === "") return false;
@@ -259,7 +254,7 @@ function main(argv: string[]): number {
   // 送れずに終わった後、thread が同じ報告を打ち直したら、記録（status.json・報告の印の時刻・詳細の写し）はし直さず、送信だけをやり直す。
   // 打ち直すたびに写しが増え、status.json の時刻も変わると、一覧と cleanup が別の報告と見る（m-ai-player の t084 は 13 回打ち直した）。
   // 同じ報告とみなすのは、status・要約が同じで、詳細の中身が前の写しと同じ（どちらも詳細なしを含む）とき。waiting の見込みは前のまま
-  if (isFile(pending) && isFile(`${dir}/status.json`)) {
+  if (isFileOrThrow(pending) && isFileOrThrow(`${dir}/status.json`)) {
     const recorded = recordedReport(`${dir}/status.json`);
     if (
       recorded !== null &&
@@ -304,7 +299,7 @@ function main(argv: string[]): number {
   // 残すと一覧に古い質問が出続ける。一覧が 1 回の読み直しで済むよう status.json と報告の印より先に閉じる。
   // 閉じられなくても報告は通す（報告が coordinator に届かなくなるほうが困る）。
   // blocked / needs-you では閉じない（coordinator が質問を書き直す）。waiting でも閉じない（答えを待ちながら別の作業の待ちに入ることがある）
-  if (args.status === "done" && isFile(`${dir}/question.md`)) {
+  if (args.status === "done" && isFileOrThrow(`${dir}/question.md`)) {
     const closed = spawnSync(
       `${MOD_DIR}/bin/close-question`,
       [projectDir, threadId, `答えを送る前に thread が done を報告した: ${args.summary}`],

@@ -11,7 +11,9 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { reject, usage } from "../lib/cli.ts";
 import { otelResourceAttributes } from "../lib/otel.ts";
+import { isFileOrThrow } from "../lib/project-config.ts";
 
 // 1 回の実行の打ち切り（秒）。local-projects の実測で 1〜2 分
 const TIMEOUT = 600;
@@ -55,38 +57,16 @@ type Action = {
 };
 type StructuredOutput = { actions: Action[]; report: string };
 
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(`usage: ${process.argv[1]} <project のフォルダ>`);
-  process.exit(1);
-}
-
-function reject(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
-
-// 前の bash の版の [[ -f ]] と同じく、無い・途中がフォルダでないものはファイルでないとみなす
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return false;
-    throw e;
-  }
-}
-
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// 前の bash の版の ${s:0:n} と同じく、先頭の n 文字（UTF-16 の単位でなく文字で数える）
+// 先頭の n 文字（UTF-16 の単位でなく文字で数え、サロゲートのペアを割らない）
 function head(text: string, n: number): string {
   return [...text].slice(0, n).join("");
 }
 
-// project.json の umbrella を、前の版の jq -r '.umbrella // empty' と同じ文字にする
+// project.json の umbrella を、jq -r '.umbrella // empty' と同じ文字にする
 function umbrellaOf(projectDir: string): string {
   const config: unknown = JSON.parse(readFileSync(`${projectDir}/project.json`, "utf8"));
   if (!isObject(config)) throw new Error(`${projectDir}/project.json が JSON のオブジェクトではありません`);
@@ -106,7 +86,7 @@ function pickDevflow(output: string, repoRoot: string): { installPath: string; r
   const list: unknown = JSON.parse(output);
   if (!Array.isArray(list)) throw new Error("配列でない");
   const all = list.filter((entry: unknown) => {
-    // 前の版の jq の .id と同じく、null は読み飛ばし、オブジェクトでない要素は読めないとする
+    // jq の .id と同じく、null は読み飛ばし、オブジェクトでない要素は読めないとする
     if (entry === null) return false;
     if (!isObject(entry)) throw new Error("登録がオブジェクトでない");
     return entry.id === DEVFLOW_ID;
@@ -179,7 +159,7 @@ function runClaude(
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      // シグナルで止まったときは、前の版（bash）と同じく 128 + シグナルの番号を終了コードにする
+      // シグナルで止まったときは、シェルと同じく 128 + シグナルの番号を終了コードにする
       const status = code ?? 128 + (signal === null ? 0 : constants.signals[signal]);
       done({ timedOut: false, code: status, stdout: Buffer.concat(chunks).toString("utf8") });
     });
@@ -187,7 +167,7 @@ function runClaude(
 }
 
 async function main(args: string[]): Promise<void> {
-  if (args.length !== 1 || !isFile(`${args[0]}/project.json`)) usage();
+  if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ>"]);
   const projectDir = resolve(args[0]);
   // project は open が <repo>/.local/<置き場>/<name> に作る（置き場は _lib.sh の data_dir_of）
   const repoRoot = resolve(projectDir, "../../..");
@@ -228,7 +208,7 @@ async function main(args: string[]): Promise<void> {
     );
   }
   const scan = `${devflowRoot}/scripts/scan.sh`;
-  if (!isFile(scan)) reject(`devflow@agent-plugins の走査のスクリプト（${scan}）がありません`);
+  if (!isFileOrThrow(scan)) reject(`devflow@agent-plugins の走査のスクリプト（${scan}）がありません`);
   // plugin devflow は既定で無効なので、project を置いた repo の設定に頼らずここで有効にする。
   // テレメトリの属性は、この実行の費用を coordinator・thread の会話と分けて引けるように付ける
   const settings = JSON.stringify({
@@ -237,7 +217,7 @@ async function main(args: string[]): Promise<void> {
   });
 
   // 同時に 2 つは回さない。打ち切りの時間を過ぎて残った印は、途中で止まった実行の残りとみなして消す
-  // （前の版の find -mmin +11 と同じく、変更から 11 分を過ぎたもの）
+  // （変更から、打ち切りの時間に 1 分を足した 11 分を過ぎたもの）
   try {
     const stat = statSync(lock);
     if (stat.isDirectory() && Date.now() - stat.mtimeMs > (TIMEOUT / 60 + 1) * 60 * 1000) rmdirSync(lock);
@@ -247,7 +227,7 @@ async function main(args: string[]): Promise<void> {
   try {
     mkdirSync(lock);
   } catch {
-    // 前の版（mkdir … 2>/dev/null）と同じく、取れない理由を問わず実行中として断る
+    // 取れない理由を問わず実行中として断る
     reject(`ほかの next-actions が実行中です（${lock}）。終わってから回してください`);
   }
   // 走査の成否は、走査のスクリプトが環境変数 DEVFLOW_SCAN_RESULT のファイルに書く（model を通らない）。
@@ -262,11 +242,11 @@ async function main(args: string[]): Promise<void> {
     }
     if (scanResult !== undefined) rmSync(scanResult, { force: true });
   });
-  // シグナルで止められたら、前の版（bash の trap … EXIT）と同じく後始末をして 128 + シグナルの番号で終わる。子の claude は止めない
+  // シグナルで止められたら、後始末をしてシェルと同じく 128 + シグナルの番号で終わる。子の claude は止めない
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     process.on(signal, () => process.exit(128 + constants.signals[signal]));
   }
-  // 前の版の mktemp と同じく、TMPDIR に本人だけが読み書きできる空のファイルを作る
+  // TMPDIR に、本人だけが読み書きできる空のファイルを作る
   scanResult = `${tmpdir()}/tmp.${randomBytes(8).toString("hex")}`;
   writeFileSync(scanResult, "", { flag: "wx", mode: 0o600 });
 
@@ -284,7 +264,7 @@ scan.sh は \`bash ${scan} <番号>\` の形で、cd・パイプ・リダイレ�
   // 読み込まれた版）で scan.sh を組んでも、許可に当たるようにするため。末尾は :* でなく「空白と *」にする
   // （Claude Code 2.1.328 の実測で、:* の形では途中の * が当たらなかった）
   // DEVFLOW_SCAN_RESULT は claude -p の起動の環境に置く（走査まで届く）。model がコマンドの前に置くと許可の形に当たらない。
-  // PWD も作業フォルダにそろえる（前の版は cd してから起動していた）
+  // PWD も作業フォルダにそろえる（cd してから起動したときと同じ環境にする）
   const versionsDir = devflowRoot.slice(0, devflowRoot.lastIndexOf("/"));
   const ran = await runClaude(
     [
@@ -324,7 +304,7 @@ scan.sh は \`bash ${scan} <番号>\` の形で、cd・パイプ・リダイレ�
   );
 
   if (ran.timedOut) reject(`claude -p が ${TIMEOUT / 60} 分で終わらないので打ち切りました`);
-  // 前の版の $(…) と同じく、末尾の改行を落として扱う
+  // 末尾の改行を落として扱う
   const output = ran.stdout.replace(/\n+$/, "");
   let result: unknown;
   try {
@@ -355,11 +335,11 @@ scan.sh は \`bash ${scan} <番号>\` の形で、cd・パイプ・リダイレ�
   const structured = result.structured_output;
   if (!isStructuredOutput(structured)) reject("claude -p の結果が決めた形（actions と report）になっていません");
 
-  // 時刻は UTC の秒まで（前の版の date -u '+%Y-%m-%d %H:%M:%S UTC' と同じ形）
+  // 時刻は UTC の秒までの YYYY-MM-DD HH:MM:SS UTC
   const iso = new Date().toISOString();
   const at = `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
   const cost = result.total_cost_usd;
-  // 費用は前の版の jq の .total_cost_usd * 1000 | round / 1000 と同じ値と書き方
+  // 費用は jq の .total_cost_usd * 1000 | round / 1000 と同じ値と書き方
   const costText = typeof cost === "number" ? `（$${jqRound(cost * 1000) / 1000}）` : "";
   writeFileSync(
     report,

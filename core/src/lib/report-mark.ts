@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { localStampWithOffset } from "./clock.ts";
 import { hostShowReport } from "./host.ts";
-import { isFile } from "./project-config.ts";
+import { isFileOrThrow } from "./project-config.ts";
 
 // 報告の印: thread の最後の報告の後に、続きの依頼を受けていないことを表す、thread のフォルダのファイル。
 // 中身は「<status> <報告の時刻（status.json の at）>」の 1 行
@@ -17,7 +17,7 @@ export const INPUT_SIZE_FILE = "input-transcript-size";
 
 // ファイルの最初の行を、bash の read -r <名前> と同じく前後の空白とタブを除いて返す。無い・ファイルでなければ空
 export function firstLineOf(path: string): string {
-  if (!isFile(path)) return "";
+  if (!isFileOrThrow(path)) return "";
   let text: string;
   try {
     text = readFileSync(path, "utf8");

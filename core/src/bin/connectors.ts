@@ -7,25 +7,17 @@
 //
 // usage: connectors <project のフォルダ> [on | off]
 import { resolve } from "node:path";
+import { reject, usage } from "../lib/cli.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
-import { isFile, readProjectConfig } from "../lib/project-config.ts";
-
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(`usage: ${process.argv[1]} <project のフォルダ> [on | off]`);
-  process.exit(1);
-}
-
-function reject(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
+import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 
 // 動いている thread の claude は起動時の設定のままなので、効くのは次の起動から
 const WHEN = "次に起動・再開する thread から効きます（動いている thread はそのまま）";
 
 function main(args: string[]): void {
-  if ((args.length !== 1 && args.length !== 2) || !isFile(`${args[0]}/project.json`)) usage();
+  if ((args.length !== 1 && args.length !== 2) || !isFileOrThrow(`${args[0]}/project.json`)) {
+    usage(["<project のフォルダ> [on | off]"]);
+  }
   const [dir, value = ""] = args;
   const path = resolve(dir, "project.json");
 
