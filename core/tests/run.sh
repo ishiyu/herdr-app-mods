@@ -1252,6 +1252,8 @@ test_report_marks_after_last_input_reaches_transcript() {
     transcript_lines notice meta "human:[project-threads keepalive] 見張りの入力"
     jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "<task-notification>\n<task-id>b1</task-id>\n</task-notification>", commandMode: "task-notification"}}'
     jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "[project-threads keepalive] 見張りの入力", commandMode: "prompt"}}'
+    transcript_lines "human:[local-projects keepalive] 見張りの入力"
+    jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "[local-projects keepalive] 見張りの入力", commandMode: "prompt"}}'
     jq -nc '{type: "user", isSidechain: true, promptId: "id:sub", message: {role: "user", content: "subagent への指示"}}'
   } >> "$transcript"
   report_as t900 needs-you "どちらにしますか" >/dev/null || ng "report が失敗"
@@ -7737,11 +7739,11 @@ test_thread_keepalive_skips_stopped_claude_and_short_ttl() {
 
 # 延ばす入力では、報告の印を消さず（UserPromptSubmit の hook）、done の付け直しの判定で人の入力に数えない（Stop の hook）。
 # 数えると、続きの作業で印が消えたままの done の thread が、延ばす入力に「.」だけを返したターンで done に戻る
-test_thread_keepalive_prompt_keeps_report_mark() {
+thread_keepalive_prompt_keeps_report_mark() { # <延ばす入力の目印>
   open_project 2>/dev/null
   start_thread >/dev/null
   local command transcript="$T/transcript.jsonl" text
-  text="[project-threads keepalive] 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。"
+  text="$1 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。"
   command="$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.UserPromptSubmit[0].hooks[0].command' "$STUB_STATE/get-t900.json")"
   report_as t900 done "終わった" >/dev/null
   : > "$STUB_LOG"
@@ -7753,6 +7755,13 @@ test_thread_keepalive_prompt_keeps_report_mark() {
   transcript_lines "human:brief" tool "human:README も直して" tool text "human:$text" text > "$transcript"
   run_stop_hook "$transcript" || ng "延ばす入力のターンで hook が失敗"
   eq "" "$(report_mark_at)" "延ばす入力に返事だけしたターン"
+}
+test_thread_keepalive_prompt_keeps_report_mark() {
+  thread_keepalive_prompt_keeps_report_mark "[project-threads keepalive]"
+}
+# 送る側が新しい目印に移る間は、古い目印と新しい目印のどちらも届く
+test_thread_keepalive_prompt_with_new_tag_keeps_report_mark() {
+  thread_keepalive_prompt_keeps_report_mark "[local-projects keepalive]"
 }
 
 # 報告の印を hc のラベルで持っていた版の thread に、印のファイルを作る。入れ替えの後に入力を受けた thread には作らない
