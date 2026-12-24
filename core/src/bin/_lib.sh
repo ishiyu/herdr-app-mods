@@ -423,7 +423,7 @@ cloud_hub_url() {
 
 # クラウドのセッションの知らせの常駐（bin/cloud-watch.mjs）が読む先を選ぶ手元の設定。「SOURCE=github|workers」の行（user が
 # 手で書く。無ければ github）。github はクラウドの自動実装が GitHub に残すラベルと PR を読み、Workers を使わない。
-# workers は上の Workers から出来事を受け、pr-watch もマージ・close を Workers に書く。読み方は cloud-watch/common.mjs と同じ
+# workers は上の Workers から出来事を受け、pr-watch もマージ・close を Workers に書く。読み方は lib/cloud-watch-config.ts と同じ
 # （# で始まる行は飛ばし、同じ名前が 2 回あれば後ろを使い、値の前後の空白を除く）
 CLOUD_WATCH_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/cloud-watch.conf"
 

@@ -1,12 +1,13 @@
-// クラウドのセッションの知らせの常駐の、読む先が GitHub のときの判定（cloud-watch/github.mjs の judge・selectActive）と、
-// 設定の読み方（cloud-watch/common.mjs の readWatchConfig）。gh を使う見回りの通しは tests/run.sh の test_cloud_watch_github_*
+// クラウドのセッションの知らせの常駐の、読む先が GitHub のときの判定（cloud-watch/github.ts の judge・selectActive）と、
+// 設定の読み方（lib/cloud-watch-config.ts の readWatchConfig・readCloudWatchSource）。gh を使う見回りの通しは
+// tests/run.sh の test_cloud_watch_github_*
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { judge, selectActive } from "../src/cloud-watch/github.mjs";
-import { DEFAULTS, readWatchConfig } from "../src/cloud-watch/common.mjs";
+import { judge, selectActive } from "../src/cloud-watch/github.ts";
+import { DEFAULTS, readCloudWatchSource, readWatchConfig } from "../src/lib/cloud-watch-config.ts";
 
 const MIN = 60 * 1000;
 const NOW = Date.parse("2026-12-02T12:00:00Z");
@@ -134,6 +135,40 @@ test("readWatchConfig: 設定が無ければ既定（github）。値が決めた
     assert.throws(() => readWatchConfig(), /SOURCE= は github か workers: 'ntfy'/);
     writeFileSync(conf, "NO_END_MIN=0\n");
     assert.throws(() => readWatchConfig(), /NO_END_MIN= は 1 以上の整数: '0'/);
+  } finally {
+    if (saved === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = saved;
+  }
+});
+
+// _lib.sh の cloud_watch_source と同じ読み方。pr-watch が Workers に書くかをこれで決める
+test("readCloudWatchSource: SOURCE= だけを見て、無い・空なら github。前後の空白と # の行を除き、後ろの行が勝つ。決めた値でなければ投げる", () => {
+  const home = mkdtempSync(join(tmpdir(), "cloud-watch-source-"));
+  const saved = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = home;
+  try {
+    assert.equal(readCloudWatchSource(), "github", "設定のファイルが無い");
+    mkdirSync(join(home, "local-projects"));
+    const conf = join(home, "local-projects", "cloud-watch.conf");
+    writeFileSync(conf, "POLL_SEC=60\n");
+    assert.equal(readCloudWatchSource(), "github", "SOURCE= の行が無い");
+    writeFileSync(conf, "SOURCE=\n");
+    assert.equal(readCloudWatchSource(), "github", "SOURCE= が空");
+    writeFileSync(conf, "\t SOURCE= workers \t\n");
+    assert.equal(readCloudWatchSource(), "workers", "前後の空白");
+    writeFileSync(conf, "SOURCE=workers\n# SOURCE=github\n");
+    assert.equal(readCloudWatchSource(), "workers", "# の行は読まない");
+    writeFileSync(conf, "SOURCE=github\nSOURCE=workers");
+    assert.equal(readCloudWatchSource(), "workers", "後ろの行が勝つ（最後の行に改行が無くても）");
+    writeFileSync(conf, "SOURCE=workers\nSOURCE=\n");
+    assert.equal(readCloudWatchSource(), "github", "後ろの空の行が勝つ");
+    // 判定の時間の誤りでは投げない（readWatchConfig は投げる）
+    writeFileSync(conf, "SOURCE=workers\nNO_START_MIN=abc\n");
+    assert.equal(readCloudWatchSource(), "workers", "SOURCE= のほかの誤り");
+    writeFileSync(conf, "SOURCE=ntfy\n");
+    assert.throws(() => readCloudWatchSource(), { message: `${conf} の SOURCE= は github か workers: 'ntfy'` });
+    writeFileSync(conf, "SOURCE=Workers\n");
+    assert.throws(() => readCloudWatchSource(), /SOURCE= は github か workers: 'Workers'/);
   } finally {
     if (saved === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = saved;

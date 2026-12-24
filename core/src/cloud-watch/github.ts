@@ -25,12 +25,30 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { capNotes, log, readSessions, runCloudNotice, writeAtomic } from "./common.mjs";
+import { CHILD_MAX_BUFFER } from "../lib/child-process.ts";
+import type { WatchConfig } from "../lib/cloud-watch-config.ts";
+import { capNotes, log, readSessions, runCloudNotice, writeAtomic, type SessionRecord } from "./common.ts";
 
 export const RUNNING = "auto-impl:running";
 export const FAILED = "auto-impl:failed";
 // 終わった（もう見ない）状態。old は記録を初めて見た時点で GIVE_UP_MIN を過ぎていた呼び出し、ignored は実装でない・形の違う行
 const FINAL = new Set(["done", "stopped", "ended", "gaveup", "superseded", "old", "ignored"]);
+
+// 形を確かめた実装の呼び出しの記録
+export type ImplRecord = { session: string; kind: "impl"; repo: string; issue: number; fired_at: string };
+// 呼び出し 1 本の状態（cloud-github-state.json の sessions の値）。failedBefore は failed を見るまで null
+export type SessionState = {
+  status: string;
+  failedBefore?: boolean | null;
+  failedBeforeNoted?: boolean;
+  goneCount?: number;
+  pr?: number;
+  noStartNoted?: boolean;
+  noEndNoted?: boolean;
+};
+type RepoState = { failingSince: string; noted: boolean };
+export type GithubState = { sessions?: Record<string, SessionState>; repos?: Record<string, RepoState> };
+type Observation = { running: boolean; failed: boolean; pr: number | null };
 // GitHub を読めない状態がこれだけ続いたら、1 回知らせる
 const GH_FAIL_NOTE_MIN = 10;
 // PR の一覧を遡る上限のページ数（1 ページ 100 本）
@@ -38,22 +56,29 @@ const PULL_PAGES_MAX = 10;
 const GH_TIMEOUT_MS = 60000;
 const MIN = 60 * 1000;
 
-const KIND = { impl: "実装" };
-const pageOf = (rec) => `https://claude.ai/code/${rec.session}`;
-const whoOf = (rec) => `${KIND[rec.kind] ?? rec.kind} #${rec.issue}（${rec.repo}）`;
-const validRecord = (rec) =>
+const KIND: Record<string, string> = { impl: "実装" };
+const pageOf = (rec: ImplRecord): string => `https://claude.ai/code/${rec.session}`;
+const whoOf = (rec: ImplRecord): string => `${KIND[rec.kind] ?? rec.kind} #${rec.issue}（${rec.repo}）`;
+const validRecord = (rec: SessionRecord): rec is ImplRecord =>
   rec.kind === "impl" &&
   typeof rec.repo === "string" &&
   /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(rec.repo) &&
+  typeof rec.issue === "number" &&
   Number.isInteger(rec.issue) &&
   rec.issue > 0 &&
+  typeof rec.fired_at === "string" &&
   Number.isFinite(Date.parse(rec.fired_at));
 
 // 記録の行と前の状態から、この見回りで見る呼び出しを決める。記録から消えた呼び出しの状態は捨てる
-export function selectActive(records, sessions, nowMs, cfg) {
-  const next = {};
-  const latest = new Map(); // repo#issue → 最後に呼んだ記録
-  const valid = [];
+export function selectActive(
+  records: SessionRecord[],
+  sessions: Record<string, SessionState>,
+  nowMs: number,
+  cfg: WatchConfig,
+): { sessions: Record<string, SessionState>; active: ImplRecord[] } {
+  const next: Record<string, SessionState> = {};
+  const latest = new Map<string, ImplRecord>(); // repo#issue → 最後に呼んだ記録
+  const valid: ImplRecord[] = [];
   for (const rec of records) {
     if (!validRecord(rec)) {
       if (!sessions[rec.session]) log(`実装の記録の形でないので見ません: ${JSON.stringify(rec).slice(0, 200)}`);
@@ -65,9 +90,9 @@ export function selectActive(records, sessions, nowMs, cfg) {
     const prev = latest.get(key);
     if (!prev || Date.parse(rec.fired_at) >= Date.parse(prev.fired_at)) latest.set(key, rec);
   }
-  const active = [];
+  const active: ImplRecord[] = [];
   for (const rec of valid) {
-    let st = sessions[rec.session];
+    let st: SessionState | undefined = sessions[rec.session];
     if (!st) {
       st = nowMs - Date.parse(rec.fired_at) >= cfg.GIVE_UP_MIN * MIN ? { status: "old" } : { status: "fired", failedBefore: null };
     }
@@ -80,9 +105,15 @@ export function selectActive(records, sessions, nowMs, cfg) {
 
 // 呼び出し 1 本の判定。obs は {running, failed, pr}（pr は呼んだ後に作られた head implflow/<issue> の PR の番号か null）。
 // st.failedBefore（呼ぶ前から failed が付いていたか）は、failed が付いているときは呼ぶ側が決めてから渡す
-export function judge(rec, st, obs, nowMs, cfg) {
+export function judge(
+  rec: ImplRecord,
+  st: SessionState,
+  obs: Observation,
+  nowMs: number,
+  cfg: WatchConfig,
+): { state: SessionState; notes: string[] } {
   const s = { ...st };
-  const notes = [];
+  const notes: string[] = [];
   const who = whoOf(rec);
   const page = pageOf(rec);
   const age = nowMs - Date.parse(rec.fired_at);
@@ -135,15 +166,22 @@ export function judge(rec, st, obs, nowMs, cfg) {
 
 // --- GitHub を読む（gh の REST だけ）
 
-function ghJson(args) {
+// GitHub の REST の応答のうち読む欄
+type GhIssue = { number: number; pull_request?: unknown };
+type GhPull = { number: number; head?: { ref?: string } | null; created_at: string };
+type GhEvent = { event: string; label?: { name?: string } | null; created_at: string };
+type Pull = { number: number; head: string; created: number };
+
+// 応答の形は確かめない（GitHub の REST の形を信じる）
+function ghJson<T>(args: string[]): Promise<T> {
   return new Promise((resolve, reject) => {
-    execFile("gh", args, { timeout: GH_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile("gh", args, { timeout: GH_TIMEOUT_MS, maxBuffer: CHILD_MAX_BUFFER, encoding: "utf8" }, (err, stdout, stderr) => {
       if (err) {
         reject(new Error(`gh ${args.join(" ")} が失敗しました: ${String(stderr || err.message).trim().slice(0, 300)}`));
         return;
       }
       try {
-        resolve(JSON.parse(stdout));
+        resolve(JSON.parse(stdout) as T);
       } catch {
         reject(new Error(`gh ${args.join(" ")} の出力を JSON として読めません: ${stdout.slice(0, 200)}`));
       }
@@ -152,16 +190,16 @@ function ghJson(args) {
 }
 
 // ラベルの付いた open な issue の番号。issues の一覧には PR も混ざるので除く
-async function labeledIssues(repo, label) {
-  const pages = await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues?state=open&labels=${label}&per_page=100`]);
+async function labeledIssues(repo: string, label: string): Promise<Set<number>> {
+  const pages = await ghJson<GhIssue[][]>(["api", "--paginate", "--slurp", `repos/${repo}/issues?state=open&labels=${label}&per_page=100`]);
   return new Set(pages.flat().filter((i) => !i.pull_request).map((i) => i.number));
 }
 
 // 作られた時刻が since（ms）以後の PR を、新しい順に [{number, head, created}] で。新しい順に読み、since より古い PR が出たら止める
-async function recentPulls(repo, sinceMs) {
-  const out = [];
+async function recentPulls(repo: string, sinceMs: number): Promise<Pull[]> {
+  const out: Pull[] = [];
   for (let page = 1; page <= PULL_PAGES_MAX; page += 1) {
-    const list = await ghJson(["api", `repos/${repo}/pulls?state=all&sort=created&direction=desc&per_page=100&page=${page}`]);
+    const list = await ghJson<GhPull[]>(["api", `repos/${repo}/pulls?state=all&sort=created&direction=desc&per_page=100&page=${page}`]);
     for (const p of list) out.push({ number: p.number, head: p.head?.ref ?? "", created: Date.parse(p.created_at) });
     if (list.length < 100 || Date.parse(list[list.length - 1].created_at) < sinceMs) break;
   }
@@ -170,8 +208,8 @@ async function recentPulls(repo, sinceMs) {
 
 // failed が呼んだ時刻（ms）より前に付いたか。最後に付いた時刻で決める。付いた出来事が見つからなければ、前からとみなす
 // （止まったと言い切れない。着手の後なら、running が外れたときの「終わり方が分からない」で気付く）
-async function failedLabeledBefore(repo, issue, firedMs) {
-  const pages = await ghJson(["api", "--paginate", "--slurp", `repos/${repo}/issues/${issue}/events?per_page=100`]);
+async function failedLabeledBefore(repo: string, issue: number, firedMs: number): Promise<boolean> {
+  const pages = await ghJson<GhEvent[][]>(["api", "--paginate", "--slurp", `repos/${repo}/issues/${issue}/events?per_page=100`]);
   const times = pages
     .flat()
     .filter((e) => e.event === "labeled" && e.label?.name === FAILED)
@@ -184,27 +222,38 @@ async function failedLabeledBefore(repo, issue, firedMs) {
 }
 
 // 見回りを 1 回行い、次の状態と知らせを返す
-export async function poll({ records, state, nowMs, cfg }) {
+export async function poll({
+  records,
+  state,
+  nowMs,
+  cfg,
+}: {
+  records: SessionRecord[];
+  state: GithubState;
+  nowMs: number;
+  cfg: WatchConfig;
+}): Promise<{ state: Required<GithubState>; notes: string[] }> {
   const { sessions, active } = selectActive(records, state.sessions ?? {}, nowMs, cfg);
-  const repos = {};
-  const notes = [];
-  const byRepo = new Map();
+  const repos: Record<string, RepoState> = {};
+  const notes: string[] = [];
+  const byRepo = new Map<string, ImplRecord[]>();
   for (const rec of active) byRepo.set(rec.repo, [...(byRepo.get(rec.repo) ?? []), rec]);
   for (const [repo, recs] of byRepo) {
     const since = Math.min(...recs.map((r) => Date.parse(r.fired_at)));
-    let running, failed, pulls;
+    let running: Set<number>, failed: Set<number>, pulls: Pull[];
     try {
       [running, failed, pulls] = await Promise.all([labeledIssues(repo, RUNNING), labeledIssues(repo, FAILED), recentPulls(repo, since)]);
     } catch (e) {
+      const message = (e as Error).message;
       // 読めなければ判定しない（始まらない・終わりが来ないの時間の判定も、読めた見回りで行う）。続けば 1 回知らせる
       const prev = state.repos?.[repo];
       const r = { failingSince: prev?.failingSince ?? new Date(nowMs).toISOString(), noted: prev?.noted ?? false };
       if (!r.noted && nowMs - Date.parse(r.failingSince) >= GH_FAIL_NOTE_MIN * MIN) {
         r.noted = true;
-        notes.push(`GitHub（${repo}）のラベルと PR を ${GH_FAIL_NOTE_MIN} 分以上読めていないので、クラウドのセッションの着手・終わりを知らせられない（${e.message.slice(0, 200)}）`);
+        notes.push(`GitHub（${repo}）のラベルと PR を ${GH_FAIL_NOTE_MIN} 分以上読めていないので、クラウドのセッションの着手・終わりを知らせられない（${message.slice(0, 200)}）`);
       }
       repos[repo] = r;
-      log(e.message);
+      log(message);
       continue;
     }
     for (const rec of recs) {
@@ -216,7 +265,7 @@ export async function poll({ records, state, nowMs, cfg }) {
         try {
           st = { ...st, failedBefore: await failedLabeledBefore(repo, rec.issue, firedMs) };
         } catch (e) {
-          log(`${e.message}（#${rec.issue} は次の見回りで判定します）`);
+          log(`${(e as Error).message}（#${rec.issue} は次の見回りで判定します）`);
           continue;
         }
       }
@@ -229,19 +278,23 @@ export async function poll({ records, state, nowMs, cfg }) {
 }
 
 // 入力を用意し、始める関数（once なら 1 回だけ見回る関数）を返す
-export function prepareGithub({ bin, projectDir, cfg }) {
+export function prepareGithub({ bin, projectDir, cfg }: { bin: string; projectDir: string; cfg: WatchConfig }): {
+  start: () => void;
+  once: () => Promise<void>;
+} {
   const STATE_FILE = join(projectDir, "cloud-github-state.json");
   const SESSIONS_FILE = join(projectDir, "cloud-sessions.jsonl");
   const PENDING_FILE = join(projectDir, "cloud-notice-pending");
 
   // 見回り 1 回。失敗は投げる（状態を書かない）
-  async function tick() {
+  async function tick(): Promise<void> {
     const firstRun = !existsSync(STATE_FILE);
     const before = firstRun ? "" : readFileSync(STATE_FILE, "utf8");
-    let state = { sessions: {}, repos: {} };
+    let state: GithubState = { sessions: {}, repos: {} };
     if (!firstRun) {
       try {
-        state = JSON.parse(before);
+        // 形は確かめない（このファイルはこの常駐だけが書く）
+        state = JSON.parse(before) as GithubState;
       } catch {
         throw new Error(`${STATE_FILE} を JSON として読めません（直すか消すと、次の見回りから読み直します）`);
       }
@@ -270,7 +323,7 @@ export function prepareGithub({ bin, projectDir, cfg }) {
       try {
         await tick();
       } catch (e) {
-        log(e.message);
+        log((e as Error).message);
       }
       setTimeout(loop, cfg.POLL_SEC * 1000);
     };

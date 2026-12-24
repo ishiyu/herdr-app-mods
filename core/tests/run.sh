@@ -4957,8 +4957,8 @@ test_cleanup_deleted_reports_missing_thread() {
 }
 
 # --- クラウドのセッション: 知らせの常駐の起動（open）・知らせの送信（cloud-notice）・読む先が github の見回り（cloud-watch.mjs --once）・
-#     読む先が workers のときのマージ・close の書き込み（pr-watch）。読む先が workers の常駐の本体は Workers が要るので、
-#     wrangler dev に向けて確かめる
+#     読む先が workers のときのマージ・close の書き込み（pr-watch）。読む先が workers の常駐の本体は、使い捨ての相手に
+#     つなぐ単体テスト（tests/cloud-watch-workers.test.mjs）で確かめる
 
 # 読む先の設定（cloud-watch.conf）に行を書く
 set_cloud_watch() { # <設定の行>...
@@ -5044,7 +5044,7 @@ test_cloud_notice_reads_last_pending_line_without_newline() {
 実装 #3（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "残した知らせ"
 }
 
-# 送れずに残すこともできなかった（予期しない失敗）ときは 1 ではなく 2 で終える。常駐（cloud-watch/common.mjs の runCloudNotice）は
+# 送れずに残すこともできなかった（予期しない失敗）ときは 1 ではなく 2 で終える。常駐（cloud-watch/common.ts の runCloudNotice）は
 # 1 を「残した」と読んで知らせを作り直さないので、1 で終えると残していない知らせを失う。cloud-notice-pending がフォルダだと、
 # 読むときは飛ばし、送れずに書くときの置き換えが失敗する
 test_cloud_notice_exits_2_when_it_cannot_keep_notice() {
@@ -5143,10 +5143,9 @@ test_pr_watch_skips_cloud_hub_without_config() {
   [[ ! -e "$PROJECT/cloud-hub-pending" ]] || ng "読む先が github なのに本文を残した"
 }
 
-# 読む先が github の常駐を 1 回だけ見回らせる。偽の gh（stubs/gh の gh-rest.json）を PATH から使わせる。node の子は fd 9 を
-# 受け継がないので、偽物の記録はファイルに足させる
+# 読む先が github の常駐を 1 回だけ見回らせる。偽の gh（stubs/gh の gh-rest.json）を PATH から使わせる
 cloud_once() {
-  STUB_LOG_FD9='' node "$BIN/cloud-watch.mjs" --once "$PROJECT"
+  "$BIN/cloud-watch.mjs" --once "$PROJECT"
 }
 # <分> 分前の時刻（ISO 8601、UTC）
 iso_ago() { # <分>
@@ -5335,7 +5334,7 @@ test_cloud_watch_rejects_bad_config() {
   set_cloud_watch SOURCE=workers
   fails cloud_once
   [[ "$ERR" == *"--once は読む先が github のときだけ"* ]] || ng "理由が違う: $ERR"
-  fails node "$BIN/cloud-watch.mjs" "$PROJECT"
+  fails "$BIN/cloud-watch.mjs" "$PROJECT"
   [[ "$ERR" == *"usage:"* ]] || ng "引数の誤りを出していない: $ERR"
   eq 0 "$(gh_calls)" "gh の回数"
 }
