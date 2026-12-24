@@ -1281,22 +1281,6 @@ test_prompt_hook_clears_mark_even_if_input_id_unwritable() {
   eq "null" "$(jq -r '.labels.report' "$STUB_STATE/get-t900.json")" "入力の後の写しのラベル"
 }
 
-# 書き終えられなかった中身で置き換えない。条件の中で呼ぶと set -e が効かないので、write_line の中で止める
-test_write_line_keeps_old_content_when_write_fails() {
-  local file="$T/line" rc=0
-  echo "前" > "$file"
-  (
-    set -e
-    # shellcheck source=/dev/null
-    source "$BIN/_lib.sh"
-    printf() { echo "書きかけ"; return 1; }
-    if write_line "$file" "後"; then exit 0; fi
-    exit 3
-  ) || rc=$?
-  eq 3 "$rc" "書けなかったときの write_line の成否"
-  eq "前" "$(cat "$file")" "書けなかったときのファイル"
-}
-
 # ラベルは写しなので、消せなくても報告の印と入力の id は変える。失敗は hook の失敗として claude の画面に出す
 test_prompt_hook_updates_files_even_if_label_fails() {
   open_project 2>/dev/null
@@ -2844,11 +2828,10 @@ test_input_box_stashed_reads_line_above_input_box() {
 count_logged() { # <記録の 1 行に含まれる断片>
   grep -cF -- "$1" "$STUB_LOG"
 }
-# 入力欄が変わらなくなってから退避するまでに読む回数（変わらなくなった回を含む）
+# 入力欄が変わらなくなってから退避するまでに読む回数（変わらなくなった回を含む）。値は report が使う claude-terminal.ts から読む
 reads_until_left_alone() {
-  # shellcheck source=../bin/_lib.sh
-  source "$BIN/_lib.sh"
-  echo $((DRAFT_WAIT_SEC / DRAFT_POLL_SEC + 1))
+  bun -e 'const { DRAFT_WAIT_SEC, DRAFT_POLL_SEC } = await import(process.argv[1]); console.log(DRAFT_WAIT_SEC / DRAFT_POLL_SEC + 1)' \
+    "$BIN/../lib/claude-terminal.ts"
 }
 
 # hc send は入力欄の今の中身の後ろに貼り付けて Enter を押すので、user の書きかけと報告が 1 つの入力で送られていた。
@@ -2933,8 +2916,8 @@ test_send_gives_up_waiting_on_endless_changes() {
   not_logged '"keys"'
   logged '["hc","send","t100","[thread t001 done] 直した'"$(detail_note)"'"]'
   local expected
-  # shellcheck source=../bin/_lib.sh
-  expected="$(source "$BIN/_lib.sh" && echo $((DRAFT_GIVE_UP_SEC / DRAFT_POLL_SEC + 1)))"
+  expected="$(bun -e 'const { DRAFT_GIVE_UP_SEC, DRAFT_POLL_SEC } = await import(process.argv[1]); console.log(DRAFT_GIVE_UP_SEC / DRAFT_POLL_SEC + 1)' \
+    "$BIN/../lib/claude-terminal.ts")"
   eq "$expected" "$(count_logged '["hc","read","t100"')" "入力欄を読んだ回数"
 }
 
@@ -4192,6 +4175,55 @@ test_pr_watch_sends_even_when_notices_cannot_be_recorded() {
   [[ "$(cat "$T/err")" == *"notices.jsonl に記録できませんでした"* ]] || ng "理由が出ていない: $(cat "$T/err")"
 }
 
+# 手元で取り込んで push した PR（merge commit の committedViaWeb が false）のマージは知らせず、prs.json の状態だけを MERGED にする。
+# GitHub が merge commit を作った PR（true）と、merge commit が取れない PR（null）のマージは、これまでどおり知らせる
+test_pr_watch_skips_merge_pushed_from_local() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local web local_push unknown
+  web="$(make_worktree web)"
+  local_push="$(make_worktree local-push)"
+  unknown="$(make_worktree unknown)"
+  push_branch tmp/web
+  push_branch tmp/local-push
+  push_branch tmp/unknown
+  done_thread t900 "$web" "$local_push" "$unknown"
+  gh_prs "[$(pr_entry 80 tmp/web OPEN false SUCCESS), $(pr_entry 81 tmp/local-push OPEN false SUCCESS), $(pr_entry 82 tmp/unknown OPEN false SUCCESS)]"
+  pr_watch
+  gh_prs "[$(pr_entry 80 tmp/web MERGED false SUCCESS | jq -c '. + {viaWeb: true}'), $(pr_entry 81 tmp/local-push MERGED false SUCCESS | jq -c '. + {viaWeb: false}'), $(pr_entry 82 tmp/unknown MERGED false SUCCESS)]"
+  : > "$STUB_LOG"
+  pr_watch
+  logged '"send","t100","'"$PR_HEAD"'PR #80（o/r）がマージされた（t001「README の修正」は残っている。片付けは user の /pj:merged か引き継ぎのとき） / PR #82（o/r）がマージされた（t001「README の修正」は残っている。片付けは user の /pj:merged か引き継ぎのとき）"'
+  not_logged 'PR #81'
+  # 知らせない PR も状態は MERGED にし、committedViaWeb は prs.json に書かない
+  eq '{"repo":"'"$T/work"'","number":81,"url":"https://github.com/o/r/pull/81","branch":"tmp/local-push","state":"MERGED","queued":false,"checks":"SUCCESS"}' \
+    "$(jq -c '.prs[] | select(.number == 81)' "$PROJECT/threads/t001/prs.json")" "知らせなかった PR の控え"
+  # マージを扱い終えた PR は問い合わせない
+  : > "$STUB_LOG"
+  pr_watch
+  not_logged '"graphql"'
+  not_logged '"send"'
+}
+
+# 変化が手元で取り込んで push した PR のマージだけなら、coordinator に何も送らず、送り直しの知らせも残さない
+test_pr_watch_sends_nothing_when_only_local_merge() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local a
+  a="$(make_worktree a)"
+  push_branch tmp/a
+  done_thread t900 "$a"
+  gh_prs "[$(pr_entry 90 tmp/a OPEN false SUCCESS)]"
+  pr_watch
+  gh_prs "[$(pr_entry 90 tmp/a MERGED false SUCCESS | jq -c '. + {viaWeb: false}')]"
+  : > "$STUB_LOG"
+  pr_watch
+  logged '"-F","v0=90"'
+  not_logged '"send"'
+  [[ ! -e "$PROJECT/pr-notice-pending" ]] || ng "送る知らせが無いのに pr-notice-pending を作った"
+  eq MERGED "$(jq -r '.prs[0].state' "$PROJECT/threads/t001/prs.json")" "控えた PR の状態"
+}
+
 # --merged で merge queue 中だった PR は、マージを確かめたら見張りが --merged と同じ判定で片付ける
 test_pr_watch_cleans_thread_marked_by_merged() {
   open_project 2>/dev/null
@@ -4208,7 +4240,8 @@ test_pr_watch_cleans_thread_marked_by_merged() {
   pr_watch
   not_logged '"send"'
   [[ -d "$PROJECT/threads/t001" ]] || ng "queue 中の thread を消した"
-  gh_prs "[$(pr_entry 40 tmp/queued MERGED false SUCCESS "$sha")]"
+  # 手元で取り込んで push したマージ（committedViaWeb が false）でも、--merged で頼まれた片付けはして結果を知らせる
+  gh_prs "[$(pr_entry 40 tmp/queued MERGED false SUCCESS "$sha" | jq -c '. + {viaWeb: false}')]"
   : > "$STUB_LOG"
   pr_watch
   [[ ! -e "$queued" && -d "$PROJECT/threads/.deleted/t001" ]] || ng "マージの後に片付けていない"
@@ -6758,7 +6791,7 @@ test_describe_rejects_bad_input() {
   eq '{"name":"demo","coordinator":{}}' "$(jq -c . "$PROJECT/project.json")" "失敗では書かない"
 }
 
-# bun の版の出力の文・終了コード・project.json の書き方は、前の bash の版（jq で書き換えて write_line で書く）と同じ
+# bun の版の出力の文・終了コード・project.json の書き方は、前の bash の版（jq で書き換えて、書き終えてから置き換える）と同じ
 test_describe_keeps_messages_and_format_of_bash_version() {
   mkdir -p "$PROJECT"
   printf '%s\n' '{"name":"demo","description":"前の説明","coordinator":{"terminal":"t100","ids":[1,2]},"empty":{},"list":[],"umbrella":"me/demo#1"}' > "$PROJECT/project.json"
@@ -6838,7 +6871,7 @@ test_connectors_rejects_bad_input() {
   eq '{"name":"demo","coordinator":{}}' "$(jq -c . "$PROJECT/project.json")" "失敗では書かない"
 }
 
-# bun の版の出力の文・終了コード・project.json の書き方は、前の bash の版（jq で書き換えて write_line で書く）と同じ
+# bun の版の出力の文・終了コード・project.json の書き方は、前の bash の版（jq で書き換えて、書き終えてから置き換える）と同じ
 test_connectors_keeps_messages_and_format_of_bash_version() {
   mkdir -p "$PROJECT"
   printf '%s\n' '{"name":"demo","coordinator":{"terminal":"t100","ids":[1,2]},"empty":{},"list":[],"count":3,"umbrella":"me/demo#1"}' > "$PROJECT/project.json"
@@ -7097,7 +7130,7 @@ test_watch_notice_is_not_wrapped_in_hc_from() {
   not_logged '["send-from","t555"]'
 }
 
-# 見張り・補助の知らせは <hc> で囲まれずに届く（watch・pr-watch・thread-keepalive が host_send_unsigned を呼ぶ）。
+# 見張り・補助の知らせは <hc> で囲まれずに届く（watch・pr-watch・thread-keepalive が host.ts の hostSendUnsigned を呼ぶ）。
 # <hc from> で囲まれて届くのは別の project からの回送とその受け取りの知らせだけ
 test_coordinator_prompt_says_notices_arrive_unwrapped() {
   local prompt="$BIN/../prompts/coordinator.md"
@@ -8868,7 +8901,8 @@ test_thread_keepalive_records_why_it_could_not_send() {
   claude_screen "書きかけ" > "$STUB_STATE/read-screen"
   local session last
   session="$(jq -r .sessionId "$PROJECT/threads/t001/thread.json")"
-  last="$(source "$BIN/_lib.sh" && last_api_call_epoch "$session")"
+  last="$(bun -e 'const { lastApiCallEpoch } = await import(process.argv[1]); console.log(lastApiCallEpoch(process.argv[2]) ?? "")' \
+    "$BIN/../lib/transcript.ts" "$session")"
   echo "$session $last waiting-draft" > "$PROJECT/threads/t001/keepalive-state"
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
@@ -9191,7 +9225,7 @@ test_umbrella_change_drops_previous_result() {
   [[ ! -e "$PROJECT/next-actions.md" ]] || ng "前の umbrella の結果が残っている"
 }
 
-# bun の版の出力の文・終了コード・project.json の書き方は、前の bash の版（jq で書き換えて write_line で書く）と同じ
+# bun の版の出力の文・終了コード・project.json の書き方は、前の bash の版（jq で書き換えて、書き終えてから置き換える）と同じ
 test_umbrella_keeps_messages_and_format_of_bash_version() {
   make_project
   printf '%s\n' '{"name":"demo","umbrella":"ishiyu/demo#4","umbrellaTitle":"前の題名","coordinator":{"terminal":"t100","ids":[1,2]},"empty":{},"list":[],"count":3}' > "$PROJECT/project.json"
@@ -9535,7 +9569,7 @@ test_next_actions_rejects_bad_input() {
 
 # --- thread.json・project.json の書き込み
 
-# パスが <末尾> で終わるファイルへの置き換え（write_line の mv）だけを失敗させる。ディスクの空きが無いなどで書き終えられなかった形。
+# パスが <末尾> で終わるファイルへの置き換え（書き終えてから置き換える mv）だけを失敗させる。ディスクの空きが無いなどで書き終えられなかった形。
 # 直接上書きする実装は mv を呼ばないので、失敗せずに書き換える
 replace_fails_for() { # <パスの末尾>
   export REPLACE_FAILS_FOR="$1"
@@ -9689,7 +9723,7 @@ live_terminal() { # <terminal> <agent の状態>
   jq -n --arg t "$1" --arg s "$2" '{address: $t, state: "live", cwd: "/somewhere", status: {app: "claude-code", state: $s}}' \
     > "$STUB_STATE/get-$1.json"
 }
-# pj ls は bun が host_terminals の bash を起こすので、偽物の記録の fd 9 が届かない（overview のテストと同じ）
+# pj ls は bun が hc を起こすので、偽物の記録の fd 9 が届かない（overview のテストと同じ）
 pj_ls() {
   STUB_LOG_FD9='' "$BIN/pj" ls "$@"
 }
@@ -10046,27 +10080,6 @@ test_pj_ls_watch_fails_when_host_events_ends() {
   eq "terminal の様子を host から受けられなくなりました（connection reset）" "$(tail -n 1 "$T/watch.err")" "最後の理由"
 }
 
-# host_events は hc の行を host に依らない形（host_terminals と同じ 1 件の形の配列）にして、host の terminal 全部を変わったときだけ出す。
-# heartbeat・一覧に出さない種類の差分・前と同じ結果になる差分では出さない
-test_host_events_prints_terminals_when_changed() {
-  live_terminal t901 working
-  jq -n '{address: "t902", state: "finished", cwd: "/x", status: null}' > "$STUB_STATE/get-t902.json"
-  hc_event t901 status '{"status":{"app":"claude-code","state":"idle"}}'
-  hc_heartbeat
-  hc_event t901 title '{"title":"x"}'
-  hc_event t903 created '{"cwd":"/y","state":"live","status":null}'
-  hc_event t901 status '{"status":{"app":"claude-code","state":"idle"}}'
-  touch "$STUB_STATE/events-ends"
-  local out code=0
-  out="$(STUB_LOG_FD9='' bash -c 'source "$0" && host_events' "$BIN/_host.sh" 2>"$T/err")" || code=$?
-  eq 1 "$code" "流れが終わったときの終了コード"
-  eq '[{"address":"t901","state":"live","status":"working","cwd":"/somewhere"},{"address":"t902","state":"finished","status":null,"cwd":"/x"}]
-[{"address":"t901","state":"live","status":"idle","cwd":"/somewhere"},{"address":"t902","state":"finished","status":null,"cwd":"/x"}]
-[{"address":"t901","state":"live","status":"idle","cwd":"/somewhere"},{"address":"t902","state":"finished","status":null,"cwd":"/x"},{"address":"t903","state":"live","status":null,"cwd":"/y"}]' \
-    "$out" "出した行"
-  eq "connection reset" "$(cat "$T/err")" "理由"
-}
-
 test_pj_attach_opens_live_thread_terminal() {
   make_project
   pj_thread t001 t901
@@ -10096,8 +10109,8 @@ test_pj_attach_fails_without_thread_or_live_terminal() {
   not_logged '"attach"'
 }
 
-# pj ls・pj attach は terminal の様子と開き方を host（bin/_host.sh）から取り、hc を直接呼ばない。
-# hc の行の読み替え（lib/host.ts・hc-events.ts）は host の hc の実装の一部なので除く
+# pj ls・pj attach は terminal の様子と開き方を host（pj ls は lib/host.ts、pj attach は bin/_host.sh）から取り、hc を直接呼ばない。
+# hc の行の読み替え（lib/host.ts）は host の hc の実装の一部なので除く
 test_pj_does_not_call_hc_directly() {
   local found
   found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/thread-files.ts" "$BIN/thread-listing.ts" "$BIN/status.ts" || true)"

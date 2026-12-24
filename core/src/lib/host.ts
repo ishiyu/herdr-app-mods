@@ -1,12 +1,14 @@
-// coordinator・thread・見張りのプログラムを動かす terminal の側（host）との境目。bin/_host.sh の写しで、関数を同じ並びで持つ。
+// coordinator・thread・見張りのプログラムを動かす terminal の側（host）との境目。
 // TS のコマンドは hc を直接呼ばず、ここの host* だけを使う。別の host で動かすときは、この module と同じ形の実装に替える。
-// _host.sh はまだ bash のコマンドが使うので残る。関数を変えるときは両方を直す。
+// bin/_host.sh は bash の使い手（answer・pj）が使う関数だけを持つ。その関数（hostGet・hostStatus・hostScreen・hostKeys・hostSend・
+// hostSendUnsigned・hostAttach と同じ名前の host_*）を変えるときは両方を直す。
 //
 // <terminal> は host が付ける番号（hc なら t7）で、project.json の coordinator.terminal と thread.json の terminal に入る。
 // 失敗の理由は host のコマンドが stderr に出したものをそのまま通す（呼び出し側が捨てると決めた所だけ捨てる）
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, type ChildProcessByStdio, spawn, spawnSync } from "node:child_process";
 import { constants } from "node:os";
 import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 import { CHILD_MAX_BUFFER } from "./child-process.ts";
 import { jqRawOrEmpty } from "./jq.ts";
 
@@ -141,39 +143,111 @@ export function hostList(): { ok: true; terminals: { address: string; cwd: strin
   };
 }
 
+// 待つ間に止められる host のコマンド（hostTerminals・hostEvents）は、プロセスのまとまりを分けて起こし、まとまりごと止める。
+// host のコマンドが起こした子（hc が固まって待っているものなど）を残さないため
+function spawnGroup(args: string[]): ChildProcessByStdio<null, Readable, Readable> {
+  return spawn("hc", args, { stdio: ["ignore", "pipe", "pipe"], detached: true });
+}
+
+function stopGroup(child: ChildProcess): void {
+  // pid が無いのは起動できなかったとき。止めるプロセスが無い
+  if (child.pid === undefined) return;
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e;
+  }
+}
+
+// host のコマンドを起こして stdout・stderr・終了コードを受ける。signal で止められたら、まとまりごと止めて終わりを待たずに null
+function hcAsync(args: string[], signal: AbortSignal): Promise<{ code: number; stdout: string; stderr: string } | null> {
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    const child = spawnGroup(args);
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (s: string) => {
+      stdout += s;
+    });
+    child.stderr.setEncoding("utf8").on("data", (s: string) => {
+      stderr += s;
+    });
+    const abort = () => {
+      stopGroup(child);
+      resolve(null);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    child.on("error", (e) => {
+      signal.removeEventListener("abort", abort);
+      reject(e);
+    });
+    child.on("close", (code, killed) => {
+      signal.removeEventListener("abort", abort);
+      resolve({ code: code ?? 128 + (killed === null ? 0 : constants.signals[killed]), stdout, stderr });
+    });
+  });
+}
+
+export type TerminalsRead = { ok: true; terminals: ListTerminal[] } | { ok: false; reason: string };
+
 // 渡した terminal のうち動いているものの様子。1 つも動いていなければ []。agent の状態は host の一覧に無いので、動いている
 // terminal のうち渡したものだけを 1 つずつ読む（読む回数は、渡した中で動いている terminal の数）。
-// 一覧に出てから読むまでに無くなった terminal は出さない
-export function hostTerminals(addresses: string[]): { ok: true; terminals: ListTerminal[] } | HostFailure {
-  const { code, stdout } = hc(["ls", "--json"], "pipe");
-  if (code !== 0) return { ok: false, code };
+// 一覧に出てから読むまでに無くなった terminal は出さない。渡した terminal が 1 つも無ければ host に問い合わせない。
+// 全体で timeoutMs を過ぎたら、いま動いている host のコマンドをまとまりごと止めて失敗を返す。失敗の理由は host のコマンドが
+// stderr に出したもので、うまくいったときの stderr はどこにも出さない。host のコマンドを起動できない・hc get の出力が JSON で
+// ないときは、失敗を返さずに投げる（呼び出し側は reject も host から読めなかった失敗として扱う）
+export async function hostTerminals(addresses: string[], timeoutMs: number): Promise<TerminalsRead> {
+  if (addresses.length === 0) return { ok: true, terminals: [] };
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), timeoutMs);
+  try {
+    return (await readTerminals(addresses, timeout.signal)) ?? { ok: false, reason: `${timeoutMs / 1000} 秒待っても応答がありませんでした` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 止められたら null
+async function readTerminals(addresses: string[], signal: AbortSignal): Promise<TerminalsRead | null> {
+  const failed = (r: { code: number; stderr: string }) => ({ ok: false as const, reason: r.stderr.trim() || `終了コード ${r.code}` });
+  const listed = await hcAsync(["ls", "--json"], signal);
+  if (listed === null) return null;
+  if (listed.code !== 0) return failed(listed);
   const wanted = new Set(addresses);
   const terminals: ListTerminal[] = [];
-  for (const listed of terminalsOf(stdout)) {
-    const address = String(listed.address);
+  for (const t of terminalsOf(listed.stdout)) {
+    const address = String(t.address);
     if (!wanted.has(address)) continue;
-    const got = hostGet(address);
-    if (got.ok) terminals.push(listTerminal(JSON.parse(got.json) as HcTerminal));
-    else if (got.code !== 3) return got;
+    const got = await hcAsync(["get", address, "--json"], signal);
+    if (got === null) return null;
+    if (got.code === 0) terminals.push(listTerminal(JSON.parse(got.stdout) as HcTerminal));
+    else if (got.code !== 3) return failed(got);
   }
   return { ok: true, terminals };
 }
 
 // host の terminal 全部の様子を、変わるたびに onChange に渡す。最初の 1 回は起動した時点の全部。終わらずに流し続け、
-// host から受けられなくなったら失敗の終了コードで終わる。状態の変化は host から流れてくるものを受けるので、何も変わらない間は
-// host に問い合わせない。hc events は終わらずに流し続けるものなので、hc が 0 で終わっても失敗にする。
-// 終わった理由は hc が stderr に出したものだけにする（呼び出し側は stderr の最後の 1 行を理由として読む）
-export function hostEvents(onChange: (terminals: ListTerminal[]) => void): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const child = spawn("hc", ["events", "--json"], { stdio: ["ignore", "pipe", "inherit"] });
-    const read = hcEventsReader();
-    createInterface({ input: child.stdout }).on("line", (line) => {
-      const changed = read(line);
-      if (changed !== null) onChange(changed.terminals);
-    });
-    child.on("error", reject);
-    child.on("close", (code) => resolve(code === null || code === 0 ? 1 : code));
+// host から受けられなくなったら done が終了コードと理由で終わる。状態の変化は host から流れてくるものを受けるので、何も変わらない
+// 間は host に問い合わせない。hc events は終わらずに流し続けるものなので、hc が 0 で終わっても失敗（1）にする。
+// host のコマンドの stderr は 1 行ずつそのまま stderr に出し、最後の 1 行を理由にする。stop は host のコマンドをまとまりごと止める。
+// host のコマンドを起動できなければ、done は終了コードで終わらずに reject する
+export function hostEvents(onChange: (terminals: ListTerminal[]) => void): { done: Promise<{ code: number; reason: string }>; stop(): void } {
+  const child = spawnGroup(["events", "--json"]);
+  const read = hcEventsReader();
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const changed = read(line);
+    if (changed !== null) onChange(changed.terminals);
   });
+  let reason = "";
+  createInterface({ input: child.stderr }).on("line", (line) => {
+    reason = line;
+    process.stderr.write(`${line}\n`);
+  });
+  const done = new Promise<{ code: number; reason: string }>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code: code === null || code === 0 ? 1 : code, reason }));
+  });
+  return { done, stop: () => stopGroup(child) };
 }
 
 // terminal の画面をこの terminal に出して操作できるようにする。user が離れるまで戻らない
@@ -181,7 +255,7 @@ export function hostAttach(terminal: string): HostDone {
   return done(hc(["attach", terminal], "inherit").code);
 }
 
-// 中のプログラムを終わらせる。stdout に "ignore" を渡すと hc の出力を捨てる（_host.sh の host_kill を >/dev/null で呼ぶのと同じ）
+// 中のプログラムを終わらせる。stdout に "ignore" を渡すと hc の出力を捨てる
 export function hostKill(terminal: string, stdout: "inherit" | "ignore" = "inherit"): HostDone {
   return done(hc(["kill", terminal], stdout).code);
 }
@@ -218,7 +292,9 @@ export function hostRemoveCaptured(terminal: string): HostCaptured {
 
 // 報告の印（report-mark.ts の setCurrentReport・clearCurrentReport）の写しを、host の画面が読めるように terminal に付ける。
 // status と時刻を省くと消す。正本は thread のフォルダのファイルで、報告済みかの判定には写しを使わない。
-// 読み手と、印のファイルを変えてから呼ぶ理由は _host.sh の host_show_report の説明のとおり
+// 写しを読むのは、thread のフォルダを見ずに terminal だけを並べる画面（herdr-app の sidebar の my-agents の kids.js）と、
+// threads/ を読み直すきっかけに時刻の変化を見る一覧（state.js の signatureOf）。読み直した一覧が前の印を読まないよう、
+// 印のファイルを変えてから呼ぶ
 export function hostShowReport(terminal: string, status = "", at = ""): HostDone {
   return done(hc(["label", terminal, `report=${status}`, `report.at=${at}`], "ignore").code);
 }
@@ -295,7 +371,7 @@ export function applyHcMessage(table: Map<string, ListTerminal>, msg: unknown): 
 
 // `hc events --json` の行を順に受け、host の terminal 全部の一覧（hostTerminals と同じ形）が前に返したものと変わったときだけ、
 // 一覧とその 1 行の JSON を返す。heartbeat では返さない。JSON として読めない行は理由を stderr に出して飛ばす。
-// hostEvents と hc-events.ts（_host.sh の host_events が使う）が使う
+// hostEvents が使う
 export function hcEventsReader(): (line: string) => { terminals: ListTerminal[]; line: string } | null {
   let table = new Map<string, ListTerminal>();
   let last: string | null = null;

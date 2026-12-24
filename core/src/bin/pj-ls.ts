@@ -2,7 +2,7 @@
 // 画面（TUI・後で作る Tern のプラグイン）と my-agents が、thread のファイルの置き場所や判定の写しを持たずに同じ一覧を読むための形。
 // 判定は state.js をそのまま使い、写しを作らない。thread のファイルは thread-files.ts（state.js の threadIdsOf・threadOf）で、
 // project.json は project-file.ts で読む。
-// terminal の様子は bin/_host.sh の host_terminals（1 回）・host_events（--watch）から取り、hc を直接呼ばない。
+// terminal の様子は lib/host.ts の hostTerminals（1 回）・hostEvents（--watch）から取り、hc を直接呼ばない。
 // 1 回だけ読むときの読み方と失敗の文は、status と同じにするため thread-listing.ts に置く。
 //
 // usage: bun pj-ls.ts <project のフォルダの絶対パス> [--json [--watch]]
@@ -10,11 +10,11 @@
 //            何も起きていない間は host に問い合わせず、ファイルも読み直さない（取りこぼしに備えた周期の見比べは stat だけ）
 import { watch as watchFolder } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
+import { hostEvents, type ListTerminal } from "../lib/host.ts";
 import { hasQuestion, questionTitleOf, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
 import { ProjectFile } from "./project-file.ts";
 import { type Thread, ThreadFiles } from "./thread-files.ts";
-import { readListing, type Row, spawnHost, stopHost, type Terminals } from "./thread-listing.ts";
+import { readListing, type Row } from "./thread-listing.ts";
 
 // 項目を消す・意味を変えるときだけ上げる。足すだけなら上げない
 const VERSION = 1;
@@ -23,7 +23,7 @@ const SWEEP_MS = 30000;
 // --watch: 動いている thread の terminal のうち thread.json をまだ読めていないものを読み直す間隔
 const UNREAD_MS = 1000;
 
-function listingOf(project: string, threads: Thread[], terminals: Terminals, umbrella: string) {
+function listingOf(project: string, threads: Thread[], terminals: ListTerminal[], umbrella: string) {
   const rows: Row[] = rowsOf(threads, terminals);
   return {
     version: VERSION,
@@ -79,9 +79,9 @@ async function listOnce(project: string, json: boolean): Promise<void> {
 
 // 一覧が変わるたびに 1 行出す。読めないファイルがある間は、理由を stderr に 1 行出してその回の一覧を出さない（直ったら次の変化で、
 // 一覧が理由を出す前と同じでも出す）。
-// host_events が終わったら、理由を stderr に 1 行出して 1 で終わる（つなぎ直すのは呼び出し側）
+// hostEvents が終わったら、理由を stderr に 1 行出して 1 で終わる（つなぎ直すのは呼び出し側）
 async function listForever(project: string): Promise<void> {
-  let terminals: Terminals | null = null;
+  let terminals: ListTerminal[] | null = null;
   let ready = false;
   let loadError: string | null = null;
   let last: string | null = null;
@@ -126,7 +126,7 @@ async function listForever(project: string): Promise<void> {
   };
 
   // bin/start は terminal を起動してから thread.json を書く。書いた知らせを取りこぼしても一覧に出るよう、読めるまで読み直す
-  const checkUnread = (known: Terminals) => {
+  const checkUnread = (known: ListTerminal[]) => {
     if (unreadTimer !== null) return;
     const ids: string[] = unreadThreadIds(project, known, files.threads());
     if (!ids.length) return;
@@ -148,28 +148,23 @@ async function listForever(project: string): Promise<void> {
     schedule();
   };
 
-  const host = spawnHost("host_events", []);
+  const host = hostEvents((changed) => {
+    terminals = changed;
+    schedule();
+  });
   const stop = () => {
-    stopHost(host);
+    host.stop();
     process.exit(0);
   };
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, stop);
   // 読み手がいなくなった
   process.stdout.on("error", stop);
-
-  let hostError = "";
-  createInterface({ input: host.stderr }).on("line", (line) => {
-    hostError = line;
-    process.stderr.write(`${line}\n`);
-  });
-  createInterface({ input: host.stdout }).on("line", (line) => {
-    terminals = JSON.parse(line);
-    schedule();
-  });
-  host.on("close", (code) => {
-    stopHost(host);
-    fail(`terminal の様子を host から受けられなくなりました（${hostError || `終了コード ${code}`}）`);
-  });
+  const ended = (reason: string) => fail(`terminal の様子を host から受けられなくなりました（${reason}）`);
+  host.done.then(({ code, reason }) => {
+    // host のコマンドが終わっても、それが起こした子が残っていれば止める
+    host.stop();
+    ended(reason || `終了コード ${code}`);
+  }, (e: Error) => ended(e.message));
 
   // threads/ と project.json を 1 つで見張る。macOS の fs.watch（recursive）は FSEvents を使い、ファイルを開いて見張らない
   const watcher = watchFolder(project, { recursive: true }, (_event, filename) => {

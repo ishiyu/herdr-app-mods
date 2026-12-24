@@ -2,7 +2,8 @@
 // 覚える skill の名前。thread の起動（launch-thread.ts）と coordinator の起動（open.ts）が使う
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
+import { isReachableFile, visibleNames } from "./fs-glob.ts";
+import { compareCodePoints } from "./jq.ts";
 import { linesContaining, readTranscriptAfter, transcriptOf } from "./transcript.ts";
 
 type Settings = Record<string, unknown>;

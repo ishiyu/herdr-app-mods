@@ -1,12 +1,10 @@
-// claude の会話の記録（<設定フォルダ>/projects/<作業フォルダ由来の名前>/<会話の id>.jsonl）の読み方。_lib.sh の transcript_of・
-// context_tokens_of・turn_ended・last_api_call_epoch・human_input_after・HUMAN_INPUT_JQ_DEFS（input_text・from_human・human_user_line・human_input）の写しで、
-// bash の側を呼ぶコマンドはもう無いが、_lib.sh から消すまでは、変えるときは両方を直す。
-// 記録には 1 行が数 MB の行（api-request-blob・user）があるので、_lib.sh の関数（grep で拾ってから jq）と同じく、見る種類の行だけを
-// 取り出してから JSON として読む。書きかけの行は JSON として読めないので飛ばす（jq の fromjson? と同じ）
+// claude の会話の記録（<設定フォルダ>/projects/<作業フォルダ由来の名前>/<会話の id>.jsonl）の読み方。
+// 記録には 1 行が数 MB の行（api-request-blob・user）があるので、見る種類の行だけを取り出してから JSON として読む。
+// 書きかけの行は JSON として読めないので飛ばす（jq の fromjson? と同じ）
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
-import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
+import { isReachableFile, visibleNames } from "./fs-glob.ts";
 import { parseUtcStamp } from "./clock.ts";
-import { jqField } from "./jq.ts";
+import { compareCodePoints, jqField } from "./jq.ts";
 
 export type Line = Record<string, unknown>;
 
@@ -82,7 +80,7 @@ export function contextTokensOf(session: string): number | null {
   try {
     buffer = readFileSync(file);
   } catch {
-    // 探した後に消えた・読めない記録は、_lib.sh の context_tokens_of（grep が失敗して何も拾わない）と同じく取れないとみなす
+    // 探した後に消えた・読めない記録は、取れないとみなす
     return null;
   }
   let tokens: number | null = null;
@@ -119,7 +117,7 @@ function timestampEpoch(line: Line): number | null {
   }
 }
 
-// 記録を読む。探した後に消えた・読めない記録は、_lib.sh の関数（grep が失敗して何も拾わない）と同じく取れないとみなして null
+// 記録を読む。探した後に消えた・読めない記録は、取れないとみなして null
 function readTranscript(file: string): Buffer | null {
   try {
     return readFileSync(file);
@@ -159,7 +157,7 @@ function usageSum(line: Line): number | null {
   return (values as number[]).reduce((a, b) => a + b, 0);
 }
 
-// 会話の記録を読む。無い・読めなければ null（_lib.sh の関数で transcript_of か grep が失敗したときと同じく取れないとみなす）
+// 会話の記録を読む。無い・読めなければ、取れないとみなして null
 function transcriptBuffer(session: string): Buffer | null {
   const file = transcriptOf(session);
   if (file === null) return null;
@@ -176,8 +174,10 @@ function jqTruthy(value: unknown): boolean {
 }
 
 // 本体の会話の最後のターンが終わっているか。claude はターンの終わりに system の turn_duration の行を書き、次の入力（人の入力・
-// バックグラウンドの作業の終わりの知らせ）は user の行になる。ターンを終えても working と出る場合があることと、これで見分ける理由は
-// _lib.sh の turn_ended の説明のとおり。記録が無い・見る行が無い・読めなければ null
+// バックグラウンドの作業の終わりの知らせ）は user の行になる。
+// claude は、そのターンで run_in_background で起動したコマンドやバックグラウンドの subagent が動いている間、ターンを終えても
+// hc に working と出す（status.msg は「N shells still running」。前のターンで起動したものだけが動いていれば done と出る）。
+// working がターンの途中かこの状態かは、これで見分ける。記録が無い・見る行が無い・読めなければ null
 export function turnEnded(session: string): boolean | null {
   const buffer = transcriptBuffer(session);
   if (buffer === null) return null;
@@ -189,9 +189,13 @@ export function turnEnded(session: string): boolean | null {
   return last === null ? null : last.subtype === "turn_duration";
 }
 
-// 本体の会話が prompt cache を最後に使った時刻（epoch 秒）。assistant の行（応答）と system の away_summary の行の新しいほうの
-// timestamp で取る。subagent の行・エラーの行（isApiErrorMessage）・合成の行（model が <synthetic>）を数えない理由と、timestamp が
-// cache の寿命の起点より遅れることは _lib.sh の last_api_call_epoch の説明のとおり。読めない時刻の行は飛ばす。取れなければ null
+// 本体の会話が prompt cache を最後に使った時刻（epoch 秒）。cache の寿命は要求のたびに延びるので、本体の会話の最後の要求の時刻を、
+// assistant の行（応答）と system の away_summary の行（席を外して約 3 分後に作られる要約。本体と同じ前置きを読むので寿命が延びる）の
+// 新しいほうの timestamp で取る。subagent（isSidechain）の要求は本体の cache を延ばさず、エラーの行（isApiErrorMessage）と
+// 合成の行（model が <synthetic>。中断・利用枠の上限など）は API の応答でないので数えない。
+// assistant の行の timestamp は応答を書いた時刻で、cache の寿命の起点（要求の開始）より遅い。差は直近の記録で p99.9 が 151 秒・
+// 最大 275 秒（t052）なので、呼び出し側は数分の余裕を持たせる。api-request の行は断られた要求（429 など）にも書かれるので使わない。
+// 読めない時刻の行は飛ばす。取れなければ null
 export function lastApiCallEpoch(session: string): number | null {
   const buffer = transcriptBuffer(session);
   if (buffer === null) return null;
@@ -244,7 +248,8 @@ export function fromHuman(text: unknown): boolean {
   );
 }
 
-// user の行のうち、isMeta でなく、本文が人の入力のもの。turn-stopped-judge はこれだけを人の入力に数える
+// user の行のうち、isMeta でなく、本文が人の入力のもの。turn-stopped-judge はこれだけを人の入力に数える（queued_command を数えると、
+// 作業中に送った質問に同じターンで返事だけで答えたときに done を付け直すが、そのターンの前に使ったツールで続きの作業と見分けられない）
 export function humanUserLine(line: Line): boolean {
   return line.type === "user" && line.isMeta !== true && fromHuman(inputText(jqField(jqField(line, "message"), "content")));
 }
@@ -258,16 +263,16 @@ export function humanInput(line: Line): boolean {
 }
 
 // 会話の記録の、先頭から <バイト数> より後ろ（tail -c +<バイト数 + 1> と同じくバイトで数える）に、本体の会話の人の入力が
-// あるか。記録を読めない・形が違って判定できなければ unreadable
+// あるか。<バイト数> が記録の大きさ以上なら absent。記録を読めない・形が違って判定できなければ unreadable
 export function humanInputAfter(transcript: string, size: number): "found" | "absent" | "unreadable" {
   let buffer: Buffer;
   try {
-    buffer = readFileSync(transcript);
+    buffer = readTranscriptAfter(transcript, size);
   } catch {
     return "unreadable";
   }
   try {
-    for (const text of linesContaining(buffer.subarray(size), ['"type":"user"', '"queued_command"'])) {
+    for (const text of linesContaining(buffer, ['"type":"user"', '"queued_command"'])) {
       const line = objectLine(text);
       if (line === null || line.isSidechain === true) continue;
       if (humanInput(line)) return "found";

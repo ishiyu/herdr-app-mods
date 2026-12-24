@@ -21,7 +21,7 @@ import { claudeConfigDirOf } from "../lib/claude-config.ts";
 import { isClaudeWith } from "../lib/claude-terminal.ts";
 import { usage, reject } from "../lib/cli.ts";
 import { cloudHubConfigFile, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
-import { isDirectory } from "../lib/find-projects.ts";
+import { isDirectory } from "../lib/fs-glob.ts";
 import { hostRunChild, hostSelf } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";

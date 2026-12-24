@@ -1,5 +1,4 @@
-// coordinator に引き継ぎを提案させる知らせ（bin/watch）と報告への添え書き（bin/report）が共有する決まり。formatTokens は _lib.sh の
-// format_tokens の写しで、bash のコマンド（message など）が使うので bash の側も残る。変えるときは両方を直す
+// coordinator に引き継ぎを提案させる知らせ（bin/watch）と報告への添え書き（bin/report）が共有する決まり
 import { writeFileSync } from "node:fs";
 import { firstLineOf } from "./report-mark.ts";
 
