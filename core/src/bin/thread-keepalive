@@ -19,7 +19,7 @@
 #   - thread の claude が動いていない・作業中・許可待ち: 作業中なら要求のたびに延びる。ターンを終えてバックグラウンドの
 #     コマンドだけが動いている（hc に working と出る）ときも送らない
 #   - 入力欄が空でない・退避がある: coordinator と違い、Ctrl+S で退避してまでは送らない。thread の claude は次の入力の候補を
-#     切って起動する（launch_thread）ので、入力欄に中身があれば人の書きかけで、触らない
+#     切って起動する（core/src/lib/launch-thread.ts の launchThread）ので、入力欄に中身があれば人の書きかけで、触らない
 # 送った入力では、thread の報告の印を消さない（bin/prompt-submitted）、done の付け直しの判定で人の入力に数えない
 # （bin/turn-stopped）。一覧の見出しと cleanup の判定を変えないため。
 # 機会（会話と最後の応答の組）ごとに、project の keepalive.log に 1 行残す（相手の列は thread の id）。

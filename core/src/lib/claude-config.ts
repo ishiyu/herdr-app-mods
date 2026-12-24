@@ -1,5 +1,5 @@
 // project の Claude の設定フォルダ（アカウント）。_lib.sh の claude_config_dir_of・use_claude_config_of の写しで、bash のコマンド
-// （message・launch_thread など）が使うので bash の側も残る。変えるときは両方を直す。
+// （watch・open など）が使うので bash の側も残る。変えるときは両方を直す。
 // 既定のアカウントに CLAUDE_CONFIG_DIR を付けない理由は _lib.sh の claude_config_dir_of の説明のとおり
 import { jqRawOrEmpty } from "./jq.ts";
 import { readProjectConfig } from "./project-config.ts";

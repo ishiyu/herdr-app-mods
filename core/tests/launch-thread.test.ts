@@ -258,4 +258,5 @@ test("threadEffort は opus と sonnet に high を返し、知らない model �
   assert.equal(threadEffort("opus"), "high");
   assert.equal(threadEffort("sonnet"), "high");
   assert.throws(() => threadEffort("haiku"), { message: "thread の effort を決められない model です: haiku" });
+  assert.throws(() => threadEffort(""), { message: "thread の effort を決められない model です: " });
 });

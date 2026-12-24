@@ -1,10 +1,11 @@
 // claude の会話の記録（<設定フォルダ>/projects/<作業フォルダ由来の名前>/<会話の id>.jsonl）の読み方。_lib.sh の transcript_of・
-// context_tokens_of・human_input_after・HUMAN_INPUT_JQ_DEFS（input_text・from_human・human_user_line・human_input）の写しで、
-// bash のコマンド（message・watch など）が使うので bash の側も残る。変えるときは両方を直す。
+// context_tokens_of・turn_ended・last_api_call_epoch・human_input_after・HUMAN_INPUT_JQ_DEFS（input_text・from_human・human_user_line・human_input）の写しで、
+// bash のコマンド（watch・thread-keepalive など）が使うので bash の側も残る。変えるときは両方を直す。
 // 記録には 1 行が数 MB の行（api-request-blob・user）があるので、_lib.sh の関数（grep で拾ってから jq）と同じく、見る種類の行だけを
 // 取り出してから JSON として読む。書きかけの行は JSON として読めないので飛ばす（jq の fromjson? と同じ）
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
+import { parseUtcStamp } from "./clock.ts";
 import { jqField } from "./jq.ts";
 
 type Line = Record<string, unknown>;
@@ -114,6 +115,67 @@ function usageSum(line: Line): number | null {
     .filter((value) => value !== null);
   if (values.length === 0 || values.some((value) => typeof value !== "number")) return null;
   return (values as number[]).reduce((a, b) => a + b, 0);
+}
+
+// 会話の記録を読む。無い・読めなければ null（_lib.sh の関数で transcript_of か grep が失敗したときと同じく取れないとみなす）
+function transcriptBuffer(session: string): Buffer | null {
+  const file = transcriptOf(session);
+  if (file === null) return null;
+  try {
+    return readFileSync(file);
+  } catch {
+    return null;
+  }
+}
+
+// jq の (.<欄> | not) が偽になる値（null・false・無いもののほか）
+function jqTruthy(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== false;
+}
+
+// 本体の会話の最後のターンが終わっているか。claude はターンの終わりに system の turn_duration の行を書き、次の入力（人の入力・
+// バックグラウンドの作業の終わりの知らせ）は user の行になる。ターンを終えても working と出る場合があることと、これで見分ける理由は
+// _lib.sh の turn_ended の説明のとおり。記録が無い・見る行が無い・読めなければ null
+export function turnEnded(session: string): boolean | null {
+  const buffer = transcriptBuffer(session);
+  if (buffer === null) return null;
+  let last: Line | null = null;
+  for (const text of linesContaining(buffer, ['"type":"user"', '"type":"assistant"', '"subtype":"turn_duration"'], 50)) {
+    const line = objectLine(text);
+    if (line !== null && !isSidechain(line)) last = line;
+  }
+  return last === null ? null : last.subtype === "turn_duration";
+}
+
+// 本体の会話が prompt cache を最後に使った時刻（epoch 秒）。assistant の行（応答）と system の away_summary の行の新しいほうの
+// timestamp で取る。subagent の行・エラーの行（isApiErrorMessage）・合成の行（model が <synthetic>）を数えない理由と、timestamp が
+// cache の寿命の起点より遅れることは _lib.sh の last_api_call_epoch の説明のとおり。読めない時刻の行は飛ばす。取れなければ null
+export function lastApiCallEpoch(session: string): number | null {
+  const buffer = transcriptBuffer(session);
+  if (buffer === null) return null;
+  let latest: number | null = null;
+  for (const text of linesContaining(buffer, ['"type":"assistant"', '"subtype":"away_summary"'], 50)) {
+    const line = objectLine(text);
+    if (line === null || isSidechain(line) || typeof line.timestamp !== "string") continue;
+    let counted: boolean;
+    try {
+      counted =
+        (line.type === "assistant" && !jqTruthy(line.isApiErrorMessage) && jqField(jqField(line, "message"), "model") !== "<synthetic>") ||
+        (line.type === "system" && line.subtype === "away_summary");
+    } catch {
+      // message が文字列などで model を読めない行は、応答の行とみなさない
+      continue;
+    }
+    if (!counted) continue;
+    let epoch: number;
+    try {
+      epoch = parseUtcStamp(line.timestamp.replace(/\.[0-9]+Z$/, "Z")).getTime() / 1000;
+    } catch {
+      continue;
+    }
+    if (latest === null || epoch > latest) latest = epoch;
+  }
+  return latest === null ? null : Math.floor(latest);
 }
 
 // 会話の記録の 1 行の本文（文字列か、text の塊の最初の text）。無ければ null

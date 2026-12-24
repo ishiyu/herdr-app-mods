@@ -1,8 +1,5 @@
-// thread の claude を host の terminal で起動し、最初のターンが始まったことを確かめる。_lib.sh の launch_thread と、その下の
-// thread_effort・PINNED_OPUS_MODEL・UNUSED_TOOLS・LEAN_UNUSED_TOOLS・TURN_START_WAIT_SEC・TURN_RESEND_MAX・UNCONFIRMED_LAUNCH_TRIES・
-// terminals_of_session・stop_unconfirmed_launch・turn_progress_after・input_box_holds・without_spaces の写しで、bash のコマンド
-// （message・open・handoff）が使うので bash の側も残る。変えるときは両方を直す。
-// 成功の判定を会話の記録で行う理由・取り消しの送り直し・60 秒で終わらせる理由は _lib.sh の launch_thread の説明のとおり
+// thread の claude を host の terminal で起動し、最初のターンが始まったことを確かめる。start と message の再開が使う。
+// PINNED_OPUS_MODEL・UNUSED_TOOLS は _lib.sh の同じ名前の値の写しで、bash の open が使うので bash の側も残る。変えるときは両方を直す
 import { readFileSync, rmSync, statSync } from "node:fs";
 import { claudeConfigDirOf } from "./claude-config.ts";
 import { inputBoxOf, screenOf, sleepSeconds } from "./claude-terminal.ts";
@@ -20,16 +17,20 @@ export const PINNED_OPUS_MODEL = "claude-opus-5-5";
 // coordinator と thread の claude から外す組み込みのツール。--disallowedTools は可変長の引数で後ろの位置引数まで飲み込むので、
 // 渡すときは直後に別のオプションを置く
 export const UNUSED_TOOLS = "Workflow,ScheduleWakeup,ReportFindings,ListAgents,ShareOnboardingGuide";
-// 常駐の thread（start の --lean）の claude から、UNUSED_TOOLS のほかに外すツール
+// 常駐の thread（start の --lean）の claude から、UNUSED_TOOLS のほかに外すツール。Skill を外すと skill の一覧も、Agent を外すと
+// agent の一覧も載らない。--disable-slash-commands でも skill の一覧は消えるが、画面の /exit まで効かなくなるので使わない。
+// Artifact を外すと、claude.ai の connector を残したまま、claude-artifacts の MCP server だけがつながらなくなる（Claude Code は、
+// Artifact の deny があるとこの server をつながない）。--strict-mcp-config はほかの MCP server まで切るので使わない
 export const LEAN_UNUSED_TOOLS = "Skill,Agent,AskUserQuestion,Artifact";
-// 最初のメッセージが会話の記録に入ってから、API への送信が記録に入らないまま、取り消しを疑うまでの秒数
+// 最初のメッセージが会話の記録に入ってから、API への送信が記録に入らないまま、取り消しを疑うまでの秒数。平常時は 1 秒以内に入る（t044）
 export const TURN_START_WAIT_SEC = 5;
 // API に送る前に取り消されて入力欄に戻った最初のメッセージを、Enter で送り直す回数の上限
 export const TURN_RESEND_MAX = 2;
 // hostLaunch が失敗を返した後に、作られた terminal を探す回数（1 秒おき）
 export const UNCONFIRMED_LAUNCH_TRIES = 5;
 
-// thread の claude に渡す effort（reasoning effort）。start も message の再開も同じ値を使う。知らない model なら投げる
+// thread の claude に渡す effort（reasoning effort）。model ごとに決めた組で、start も message の再開も同じ値を使う。claude は --resume で
+// effort を引き継がない（渡さないと既定に戻る）ので、再開のたびに渡す。知らない model なら投げる
 export function threadEffort(model: string): string {
   if (model === "opus" || model === "sonnet") return "high";
   throw new Error(`thread の effort を決められない model です: ${model}`);
@@ -99,7 +100,8 @@ export function stopUnconfirmedLaunch(session: string, runOut: string): void {
 //   none      メッセージ（type が user の行）がまだ無い。記録のファイルが無いときも
 //   received  メッセージはあるが、その後に API への送信（api-request・api-request-shape）も応答（assistant）も無い
 //   started   メッセージの後に API への送信か応答がある
-// user の行だけではターンが始まったと言えない理由と、大きさの増加で判定しない理由は _lib.sh の turn_progress_after の説明のとおり
+// claude は API に送る前に取り消されたメッセージを会話から外して入力欄に戻すが、記録の user の行は残す（t044）ので、user の行だけでは
+// ターンが始まったと言えない。--resume では既存の記録に追記され、メッセージより前にほかの行も書かれるので、大きさの増加では判定しない
 export type TurnProgress = "none" | "received" | "started";
 export function turnProgressAfter(session: string, offset: number): TurnProgress | null {
   const file = transcriptOf(session);
@@ -145,7 +147,7 @@ export function inputBoxHolds(screen: string, message: string): boolean {
 }
 
 // シェルが 1 語として読んで元のパスに戻る文字列（claude が hook の command をシェルに渡すため）。シェルの特別な字と先頭の ~ の前に
-// \ を付ける。改行を含むパスは扱わない。ふつうのパス（worktree の = を含む）では _lib.sh の printf '%q' と同じ文字列になる
+// \ を付ける。改行を含むパスは扱わない。ふつうのパス（worktree の = を含む）では bash の printf '%q' と同じ文字列になる
 export function shellWord(path: string): string {
   const escaped = path.replace(/[ \t!"#$&'()*;<>?[\\\]^`{|}]/g, "\\$&");
   return escaped.startsWith("~") ? `\\${escaped}` : escaped;
@@ -172,6 +174,15 @@ export type LaunchOptions = {
 };
 
 // thread の claude を host の terminal で起動し、terminal の番号を返す。起動できなければ、理由と coordinator の対応を stderr に出して null。
+// 成功は、会話の記録で、最初のメッセージの後に API への送信か応答が書かれたこと（ターンが始まったこと）で判定する。hc の状態の通知や
+// メッセージの記録だけでは判定しない。claude は API に送る前にターンが取り消されると、メッセージを会話から外して入力欄に戻し、何もせずに
+// 待つ（t044 の 2 件は起動直後の取り消しで、通知もメッセージの記録も取り消しの前に済んでいた）。取り消しを見つけたら、入力欄に本文が
+// 戻っていることを確かめて Enter で送り直す（TURN_RESEND_MAX 回まで。user が手で戻したのと同じ操作で、会話の id も terminal も
+// 変わらない）。入力欄が本文でなければ押さない（人の書きかけを送らない）。API への送信が記録に入った後、応答が返る前に取り消された
+// ときも入力欄に戻るが、記録に印が残らないのでここでは拾えない（t048 の試験で再現。見張り（bin/watch）の stalled の知らせが拾う）。
+// 起動から 60 秒たってもターンが始まらなければ（信頼確認などのダイアログで止まった・送り直しても取り消される）、terminal を終わらせて
+// 失敗する。hc はダイアログでの止まり方を blocked として知らせない。hc の状態の通知は、ターンが始まった後の警告にだけ使う。claude は
+// 起動時の問い合わせに terminal の返事が間に合わないと、その会話のあいだ通知を出さない（#8）。
 // 途中で投げた失敗（hc・sleep を起動できない、thread のフォルダのファイルを消せないなど）も null にする。呼び出し側（start・message）が
 // 起動できなかったときの後始末を 1 つの経路で行えるようにするため。起動した後に投げたら、記録に無い claude を残さないよう止める
 // （mail-notify の t164 と同じ理由）
@@ -212,10 +223,18 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
     // （hc run は呼び出し元の環境変数を子に渡さない）。前面のプロセスは claude になる
     const configDir = claudeConfigDirOf(project);
     configEnv = configDir === "" ? [] : ["env", `CLAUDE_CONFIG_DIR=${configDir}`];
-    // project の threadConnectors（bin/connectors が書く）が false なら claude.ai の connector を切る。欄が無ければ切らない
+    // project の threadConnectors（bin/connectors が書く）が false なら、claude.ai の connector（Datadog・Slack・Claude Docs など）を
+    // 切る。使わない project でも、遅延ツールの名前の一覧（Datadog だけで約 500 件）と MCP の指示が、thread と subagent の毎回の入力に
+    // 載る。欄が無ければ切らない（欄ができる前に作った project。bin/open が新しく作る project は false から始まる）
     const connectorsOff = readProjectConfig(`${project}/project.json`).threadConnectors === false;
-    // キーの並びは _lib.sh の launch_thread の jq -nc と同じ（run.sh のテストが --settings の文字列を比べる）。
-    // auto-memory・次の入力の候補を切る理由と hook の役割は _lib.sh の説明のとおり
+    // キーの並びは移す前の bash の jq -nc と同じ（run.sh のテストが --settings の文字列を比べる）。
+    // 入力を受けた時点で前の報告は済んだことになるので、報告の印を消す（bin/prompt-submitted。バックグラウンドの作業の終わりの
+    // 知らせでは消さない）。done の後の入力に thread が報告せずに返事だけで答えたら、ターンの終わりに done の印を置き直す（Stop の
+    // hook の bin/turn-stopped）。
+    // auto-memory は切る。thread は auto-memory に書かず（学びは project memory に書く）、索引は要る場面でだけ読めばよいのに、
+    // 切らないと索引（zumen-engine で約 10k トークン）が毎回の入力に載る。読む場面は prompt に書く（render-prompt.ts の {auto_memory}）。
+    // 次の入力の候補（prompt suggestion）は切る。thread の入力は coordinator が送るので候補は使われないのに、ターンごとに候補を作る
+    // 呼び出しが走る（2026-11-30〜12-06 のテレメトリで thread 分が $45.92/7 日）。coordinator は user が打つので残す
     settings = {
       permissions: { allow: [`Bash(${o.bin}/report *)`] },
       hooks: {
@@ -272,7 +291,11 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
   clearCurrentReport(o.dir);
   rmSync(`${o.dir}/${INPUT_ID_FILE}`, { force: true });
   rmSync(`${o.dir}/${INPUT_SIZE_FILE}`, { force: true });
-  // defer-artifact は Artifact を遅延ロードにする Claude Code の plugin。coordinator 用の command がある plugin/ は渡さない
+  // defer-artifact は Artifact を遅延ロードにする Claude Code の plugin。coordinator 用の command がある plugin/ は渡さない。
+  // Claude in Chrome は、ブラウザを使う thread（start・message の --chrome）のほかは切る。切らないと、使わない thread でも system prompt の
+  // 節・MCP の指示・遅延ツールの名前 20 件が毎回の入力に載る。user の既定（claudeInChromeDefaultEnabled）に左右されないよう、どちらの
+  // 場合も明示して渡す。常駐の thread（start の --lean）は、決まった手順を定期実行で繰り返し、context が大きくなるたびに作り直すので、
+  // 使わない一覧とツールを読み込まずに、起動直後の入力を小さくする
   const launched = hostLaunch(o.dir, o.session, [
     ...configEnv,
     "claude",

@@ -1,4 +1,4 @@
-# open / message / handoff などが source する共通の関数。単体では実行しない。
+# open / handoff / cleanup / watch など、bash のコマンドが source する共通の関数。単体では実行しない。
 # shellcheck shell=bash
 
 # shellcheck source=SCRIPTDIR/_host.sh
@@ -342,7 +342,8 @@ transcript_of() { # <会話の id>
 # 次の入力（人の入力・バックグラウンドの作業の終わりの知らせ）は user の行になる。記録が無い・行が無ければ失敗する。
 # claude は、そのターンで run_in_background で起動したコマンドやバックグラウンドの subagent が動いている間、ターンを終えても
 # hc に working と出す（status.msg は「N shells still running」。前のターンで起動したものだけが動いていれば done と出る）。
-# working がターンの途中かこの状態かは、これで見分ける
+# working がターンの途中かこの状態かは、これで見分ける。
+# TS の写しは core/src/lib/transcript.ts の turnEnded。変えるときは両方を直す
 turn_ended() { # <会話の id>
   local file
   file="$(transcript_of "$1")" || return 1
@@ -371,7 +372,8 @@ context_tokens_of() { # <会話の id>
 # 合成の行（model が <synthetic>。中断・利用枠の上限など）は API の応答でないので数えない。
 # assistant の行の timestamp は応答を書いた時刻で、cache の寿命の起点（要求の開始）より遅い。差は直近の記録で p99.9 が 151 秒・
 # 最大 275 秒（t052）なので、呼び出し側は数分の余裕を持たせる。api-request の行は断られた要求（429 など）にも書かれるので使わない。
-# 記録には 1 行が数 MB の行があるので、見る種類の行だけを grep で拾ってから jq で読む。取れなければ失敗する
+# 記録には 1 行が数 MB の行があるので、見る種類の行だけを grep で拾ってから jq で読む。取れなければ失敗する。
+# TS の写しは core/src/lib/transcript.ts の lastApiCallEpoch。変えるときは両方を直す
 last_api_call_epoch() { # <会話の id>
   local file
   file="$(transcript_of "$1")" || return 1
@@ -550,26 +552,6 @@ keepalive_log() { # <project のフォルダ> <結果> <理由> <分> <context> 
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "${1##*/}" "$2" "$3" "$4" "$5" "$6" "$7" >> "$1/keepalive.log"
 }
 
-# 会話の記録の、先頭から <バイト数> より後ろで、最初のメッセージのターンがどこまで進んだかを REPLY に入れる。
-#   none      メッセージ（type が user の行）がまだ無い。記録のファイルが無いときも
-#   received  メッセージはあるが、その後に API への送信（api-request・api-request-shape）も応答（assistant）も無い
-#   started   メッセージの後に API への送信か応答がある
-# claude は API に送る前に取り消されたメッセージを会話から外して入力欄に戻すが、記録の user の行は残す（t044）ので、
-# user の行だけではターンが始まったと言えない。
-# --resume では既存の記録に追記され、メッセージより前にほかの行も書かれるので、大きさの増加では判定しない。
-# 記録には 1 行が数 MB の行（api-request-blob）があるので、見る種類の行だけを grep で拾ってから jq で読む。
-# TS の写しは core/src/lib/launch-thread.ts の turnProgressAfter。変えるときは両方を直す
-turn_progress_after() { # <会話の id> <バイト数>
-  local file
-  REPLY=none
-  file="$(transcript_of "$1")" || return 0
-  REPLY="$(tail -c "+$(($2 + 1))" "$file" | { grep -E '"type":"(user|assistant|api-request|api-request-shape)"' || true; } | jq -Rnr '
-    reduce (inputs | fromjson? | select(type == "object") | .type) as $t ("none";
-      if . == "none" and $t == "user" then "received"
-      elif . == "received" and ($t == "api-request" or $t == "api-request-shape" or $t == "assistant") then "started"
-      else . end)')"
-}
-
 # 会話の記録の、そのバイト数より後ろに、本体の会話の人の入力（HUMAN_INPUT_JQ_DEFS の human_input）があれば成功、無ければ 1、
 # 読めなければ 2 で返す。記録には 1 行が数 MB の行（api-request-blob）があるので、見る種類の行だけを grep で拾ってから jq で読む。
 # 書きかけの行は JSON として読めないので飛ばす。
@@ -582,44 +564,9 @@ human_input_after() { # <会話の記録> <バイト数>
   [[ "$found" == true ]]
 }
 
-# 空白（改行・NBSP を含む）を除いた文字列を REPLY に入れる。bash 3.2 の ${s//[[:space:]]/} は数 KB の本文で数秒かかる
-# （9KB の brief で 7 秒）ので、read の単語分割で除く。TS の写しは core/src/lib/launch-thread.ts の withoutSpaces。変えるときは両方を直す
-without_spaces() { # <文字列>
-  local IFS=$' \t\n\r' words=()
-  read -rd '' -a words <<<"${1//$'\xc2\xa0'/ }" || true
-  REPLY=""
-  if [[ ${#words[@]} -gt 0 ]]; then printf -v REPLY '%s' "${words[@]}"; fi
-}
-
-# 画面の入力欄に <本文> が入っているか。API に送る前に取り消されたメッセージは入力欄に戻る（t044）ので、送り直す前に確かめる。
-# 長い本文は入力欄に末尾の数十行だけが見え、行は画面の幅で折り返されて、続きの行は字下げされる。
-# だから空白を除いて、入力欄の中身が本文の末尾と一致するかで見る。TS の写しは core/src/lib/launch-thread.ts の inputBoxHolds。
-# 変えるときは両方を直す
-input_box_holds() { # <画面> <本文>
-  local box
-  input_box_of "$1" || return 1
-  without_spaces "${REPLY#❯}"
-  box="$REPLY"
-  without_spaces "$2"
-  [[ -n "$box" && "$REPLY" == *"$box" ]]
-}
-
-# thread の claude に渡す effort（reasoning effort）。model ごとに決めた組で、start も message の再開も同じ値を使う。
-# claude は --resume で effort を引き継がない（渡さないと既定に戻る）ので、再開のたびに渡す。
-# ここから LEAN_UNUSED_TOOLS までは、start（bun）が core/src/lib/launch-thread.ts の threadEffort・PINNED_OPUS_MODEL・UNUSED_TOOLS・
-# LEAN_UNUSED_TOOLS の写しを使うので、変えるときは両方を直す
-thread_effort() { # <model>
-  case "$1" in
-    opus) echo high ;;
-    sonnet) echo high ;;
-    *)
-      echo "thread の effort を決められない model です: $1" >&2
-      return 1
-      ;;
-  esac
-}
-
-# coordinator（open）と thread（launch_thread）の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。
+# ここから UNUSED_TOOLS までは、thread の起動（start・message。bun）が core/src/lib/launch-thread.ts の PINNED_OPUS_MODEL・
+# UNUSED_TOOLS の写しを使うので、変えるときは両方を直す。
+# coordinator（open）と thread の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。
 # --model opus は Claude Code が決める最新の Opus を指すので、版を固定するためにこの env で opus の指す先を差し替える。
 # --model と thread.json の model は opus のまま残すので、受け付ける model・effort の組・一覧の表示は変わらない。
 # sonnet の thread にも同じ設定を渡すが、この env は opus の指す先だけを変えるので sonnet の版は変わらない。
@@ -627,41 +574,18 @@ thread_effort() { # <model>
 # 新しい Opus に戻すときは、この値を変えるか、env の欄ごと消す
 PINNED_OPUS_MODEL=claude-opus-5-5
 
-# coordinator（open）と thread（launch_thread）の claude から外す組み込みのツール。coordinator と thread では一度も
+# coordinator（open）と thread の claude から外す組み込みのツール。coordinator と thread では一度も
 # 使われていないのに、定義が API 呼び出しのたびの入力に載る。外す前に始めた会話も、再開（--resume・--continue）すると外れる。
 # --disallowedTools は可変長の引数で、後ろの位置引数まで飲み込む（thread の最初のメッセージが deny のルールとして
 # 読まれ、thread が入力待ちで止まる）ので、渡すときは直後に別のオプションを置く
 UNUSED_TOOLS="Workflow,ScheduleWakeup,ReportFindings,ListAgents,ShareOnboardingGuide"
-# 常駐の thread（start の --lean）の claude から、UNUSED_TOOLS のほかに外すツール。Skill を外すと skill の一覧も、Agent を外すと
-# agent の一覧も載らない。--disable-slash-commands でも skill の一覧は消えるが、画面の /exit まで効かなくなるので使わない。
-# Artifact を外すと、claude.ai の connector を残したまま、claude-artifacts の MCP server だけがつながらなくなる（Claude Code は、
-# Artifact の deny があるとこの server をつながない）。--strict-mcp-config はほかの MCP server まで切るので使わない
-LEAN_UNUSED_TOOLS="Skill,Agent,AskUserQuestion,Artifact"
 
-# thread の skill の一覧で説明を残す skill を 1 行に 1 つ書いたファイル（user が手で書く）。載せていない skill は説明を外して
-# 名前だけにする。一覧の説明は thread の毎回の入力に載るので、新しく足した skill が何もしなくても入力を増やさないようにする。
-# 名前だけの skill も、名前を指定すれば Skill ツールで呼べる。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
-# （手元では ~/.config と同じ）。
-# ここから remember_thread_skill_names までは、start（bun）が core/src/lib/skill-overrides.ts の threadSkillsFile・
-# threadSkillNamesSeenFile・withThreadSkills・withKeptSkills・rememberThreadSkillNames の写しを使うので、変えるときは両方を直す
-THREAD_SKILLS="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/thread-skills.txt"
-# thread の会話の記録の skill の一覧に出た名前（launch_thread が足す）。Claude Code の組み込みの skill はファイルから列挙
-# できないので、記録から覚える。覚える前（Claude Code の更新で増えた組み込みの skill を初めて見る thread）は説明つきで載る。
-# coordinator（open）も読む（組み込みの skill は coordinator と thread で同じ）
+# thread の会話の記録の skill の一覧に出た名前（thread の起動が足す。core/src/lib/skill-overrides.ts の rememberThreadSkillNames）。
+# Claude Code の組み込みの skill はファイルから列挙できないので、記録から覚える。覚える前（Claude Code の更新で増えた組み込みの skill を
+# 初めて見る thread）は説明つきで載る。coordinator（open）も読む（組み込みの skill は coordinator と thread で同じ）。
+# ここから with_kept_skills までは、thread の起動（bun）が core/src/lib/skill-overrides.ts の threadSkillNamesSeenFile・withKeptSkills の
+# 写しを使うので、変えるときは両方を直す
 THREAD_SKILL_NAMES_SEEN="${XDG_STATE_HOME:-$HOME/.local/state}/local-projects/thread-skill-names.txt"
-
-# thread の起動の settings に、THREAD_SKILLS の skill のほかを名前だけにする skillOverrides を足して返す。
-# THREAD_SKILLS が無ければ雛形から作る。出力は coordinator が読む
-with_thread_skills() { # <settings の JSON> <thread のフォルダ> <雛形のフォルダ>
-  if [[ ! -e "$THREAD_SKILLS" ]]; then
-    if ! { mkdir -p "${THREAD_SKILLS%/*}" && cp "$3/thread-skills.txt" "$THREAD_SKILLS"; }; then
-      echo "thread の skill の一覧で説明を残す skill のファイル（${THREAD_SKILLS}）を雛形から作れないので、thread を起動していません。このことを user に 1 行で伝えてください。" >&2
-      return 1
-    fi
-    echo "thread の skill の一覧で説明を残す skill のファイルが無かったので、雛形から ${THREAD_SKILLS} を作りました（載せていない skill は名前だけになります）。このことを user に 1 行で伝えてください。" >&2
-  fi
-  with_kept_skills "$1" "$THREAD_SKILLS" "$2" "thread の skill の一覧" "thread を起動していません。このことを user に 1 行で伝えてください。"
-}
 
 # <settings の JSON> に、<作業フォルダ> で起動する claude から見える skill のうち <説明を残す skill のファイル> に無いものを
 # 名前だけ（name-only）にする skillOverrides を足して返す。skillOverrides には全部をまとめて指定する書き方が無く、キーは
@@ -700,74 +624,6 @@ with_kept_skills() { # <settings の JSON> <説明を残す skill のファイ�
   }
 }
 
-# 会話の記録の、先頭から <バイト数> より後ろの skill の一覧に出た名前のうち、THREAD_SKILL_NAMES_SEEN に無いものを足す
-remember_thread_skill_names() { # <会話の id> <バイト数>
-  local file seen=/dev/null
-  file="$(transcript_of "$1")" || return 1
-  if [[ -f "$THREAD_SKILL_NAMES_SEEN" ]]; then seen="$THREAD_SKILL_NAMES_SEEN"; fi
-  mkdir -p "${THREAD_SKILL_NAMES_SEEN%/*}" || return 1
-  # 手で置いたファイルの最後の行に改行が無ければ、続けて書かないよう先に改行を足す
-  tail -c "+$(($2 + 1))" "$file" | { grep -F '"skill_listing"' || true; } | jq -Rnr --rawfile seen "$seen" '
-    ($seen | split("\n") | map({key: ., value: true}) | from_entries) as $known
-    | [inputs | fromjson? | select(type == "object" and .type == "attachment" and .attachment.type == "skill_listing")
-        | .attachment.names[]?] | unique | map(select($known[.] | not))
-    | if . == [] then empty
-      else (if $seen != "" and ($seen | endswith("\n") | not) then "" else empty end), .[] end
-  ' >> "$THREAD_SKILL_NAMES_SEEN"
-}
-
-# 最初のメッセージが会話の記録に入ってから、API への送信が記録に入らないまま、取り消しを疑うまでの秒数。
-# 平常時は 1 秒以内に入る（t044）。
-# ここから stop_unconfirmed_launch までは、start（bun）が core/src/lib/launch-thread.ts の TURN_START_WAIT_SEC・TURN_RESEND_MAX・
-# UNCONFIRMED_LAUNCH_TRIES・terminalsOfSession・stopUnconfirmedLaunch の写しを使うので、変えるときは両方を直す
-TURN_START_WAIT_SEC=5
-# API に送る前に取り消されて入力欄に戻った最初のメッセージを、Enter で送り直す回数の上限
-TURN_RESEND_MAX=2
-# host_launch が失敗を返した後に、作られた terminal を探す回数（1 秒おき）
-UNCONFIRMED_LAUNCH_TRIES=5
-
-# その会話の claude が前面で動いている terminal の番号を 1 行ずつ出す。会話の id の印で探す。印は claude が終わって
-# シェルが残った terminal（hc keep）にも残るので、前面の argv も見る
-terminals_of_session() { # <会話の id>
-  local listed address got
-  listed="$(host_find "$1")" || return 1
-  while IFS= read -r address; do
-    [[ -n "$address" ]] || continue
-    # not_found（3）は探した後に消えた
-    got="$(host_get "$address" 2>/dev/null)" || { if (($? == 3)); then continue; fi; return 1; }
-    jq -r --arg session "$1" '
-      select(.state == "live"
-        and ((.foreground.argv[0] // "") | split("/") | last) == "claude"
-        and ((.foreground.argv // []) | index($session) != null))
-      | .address' <<<"$got"
-  done <<<"$listed"
-}
-
-# host_launch が失敗を返しても、terminal は作られていることがある（hc は「registry persistence timed out; the operation may
-# already have completed」を返す）。残すと、呼び出し側（start）が thread を起動できなかったものとして扱うので、記録に無い
-# claude が thread のフォルダで動き続ける（mail-notify の t164 の terminal t216）。会話の id の印で探して止める
-stop_unconfirmed_launch() { # <会話の id> <host_launch の出力>
-  local session="$1" run_out="$2" found="" try address stopped=() unstopped=()
-  for ((try = 1; try <= UNCONFIRMED_LAUNCH_TRIES; try++)); do
-    if found="$(terminals_of_session "$session")" && [[ -n "$found" ]]; then break; fi
-    sleep 1
-  done
-  while IFS= read -r address; do
-    [[ -n "$address" ]] || continue
-    if host_kill "$address" >/dev/null; then stopped+=("$address"); else unstopped+=("$address"); fi
-  done <<<"$found"
-  echo "hc が thread の claude の起動に失敗したと返しました（${run_out:-出力なし}）。" >&2
-  if [[ ${#unstopped[@]} -gt 0 ]]; then
-    echo "それでも作られた terminal（${unstopped[*]}）を止められませんでした。thread を起動できていません。止めてよいかを user に聞き、よければ hc kill で止めてから起動し直してください。" >&2
-  elif [[ ${#stopped[@]} -gt 0 ]]; then
-    echo "それでも作られていた terminal（${stopped[*]}）を止めました。thread を起動できていないので、同じコマンドで起動し直してください。" >&2
-  elif ! terminals_of_session "$session" >/dev/null; then
-    echo "作られた terminal が残っていないかを hc から確かめられませんでした。thread を起動できていません。hc ls --label ${HOST_SESSION_LABEL}=${session} で残っていないかを確かめ、残っていれば止めてよいかを user に聞いてから起動し直してください。" >&2
-  else
-    echo "terminal は作られていませんでした。thread を起動できていないので、同じコマンドで起動し直してください。" >&2
-  fi
-}
-
 # local projects が起動する claude の --settings の env に渡す OTEL_RESOURCE_ATTRIBUTES の値を返す。user の settings.json の env で
 # テレメトリを送ると、event に作業フォルダが付かず、thread・coordinator の会話を手元の対話の会話と見分けられない。--settings の
 # env は user の env と鍵ごとに合わさり、同じ鍵は --settings が勝つ。テレメトリを送らない環境では使われない。
@@ -776,152 +632,4 @@ stop_unconfirmed_launch() { # <会話の id> <host_launch の出力>
 # （親子は trace でつながる）。next-actions（bun）は core/src/lib/otel.ts の写しを使うので、変えるときは両方を直す
 otel_resource_attributes() { # <project のフォルダ> <local_projects.thread=<id> などの属性>
   printf 'local_projects.project=%s,%s' "${1##*/}" "$2"
-}
-
-# thread の claude を hc の terminal で起動し、terminal の番号を stdout に返す。
-# 成功は、会話の記録で、最初のメッセージの後に API への送信か応答が書かれたこと（ターンが始まったこと）で判定する。
-# hc の状態の通知やメッセージの記録だけでは判定しない。claude は API に送る前にターンが取り消されると、メッセージを会話から
-# 外して入力欄に戻し、何もせずに待つ。t044 の 2 件は起動直後の取り消しで、通知もメッセージの記録も取り消しの前に済んでいた。
-# 取り消しを見つけたら、入力欄に本文が戻っていることを確かめて Enter で送り直す（TURN_RESEND_MAX 回まで。user が手で
-# 戻したのと同じ操作で、会話の id も terminal も変わらない）。入力欄が本文でなければ押さない（人の書きかけを送らない）。
-# API への送信が記録に入った後、応答が返る前に取り消されたときも入力欄に戻るが、記録に印が残らないのでここでは拾えない
-# （t048 の試験で再現）。見張り（bin/watch）の stalled の知らせが拾う。
-# 起動から 60 秒たってもターンが始まらなければ（信頼確認などのダイアログで止まった・送り直しても取り消される）、
-# terminal を終わらせて失敗する。hc はダイアログでの止まり方を blocked として知らせない。
-# hc の状態の通知は、ターンが始まった後の警告にだけ使う。claude は起動時の問い合わせに terminal の返事が間に合わないと、
-# その会話のあいだ通知を出さない（#8）。
-# TS の写しは core/src/lib/launch-thread.ts の launchThread（start が使う）。変えるときは両方を直す
-launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chrome: true|false> <常駐の形: true|false> <表示名> <最初のメッセージ> <会話の id> <claude の追加引数...>
-  local dir="$1" bin="$2" model="$3" chrome="$4" lean="$5" display="$6" message="$7" session="$8"
-  shift 8
-  local settings address status notified="" screen transcript offset=0 progress=none received_at="" check_at=0 resent=0 reason="" i effort
-  local running="" recorded
-  local connectors_off chrome_flag=--no-chrome tools_off="$UNUSED_TOOLS" config_env=()
-  effort="$(thread_effort "$model")" || return 1
-  # project が Claude の設定フォルダ（アカウント）を持つなら、thread の claude に CLAUDE_CONFIG_DIR を渡す。hc run は呼び出し元の
-  # 環境変数を子に渡さず、CLI に渡すオプションも無いので、env で付けてから claude を exec させる。前面のプロセスは claude になり
-  # （hc get の foreground.argv は claude から始まる。t137 が実測）、terminals_of_session・is_claude_with の判定は変わらない。
-  # 持たない project では付けない（既定のアカウント）
-  claude_config_dir_of "${dir%/threads/*}" || return 1
-  if [[ -n "$REPLY" ]]; then config_env=(env "CLAUDE_CONFIG_DIR=$REPLY"); fi
-  # Claude in Chrome は、ブラウザを使う thread（start・message の --chrome）のほかは切る。切らないと、使わない thread でも
-  # system prompt の節・MCP の指示・遅延ツールの名前 20 件が毎回の入力に載る。user の既定（claudeInChromeDefaultEnabled）に
-  # 左右されないよう、どちらの場合も明示して渡す。再開では、起動のときに切った会話にも --chrome で戻せる
-  if [[ "$chrome" == true ]]; then chrome_flag=--chrome; fi
-  # 常駐の thread（start の --lean）は、決まった手順を定期実行で繰り返し、context が大きくなるたびに作り直す。使わない一覧と
-  # ツールを読み込まずに、起動直後の入力を小さくする
-  if [[ "$lean" == true ]]; then tools_off="$UNUSED_TOOLS,$LEAN_UNUSED_TOOLS"; fi
-  # project の threadConnectors（bin/connectors が書く）が false なら、claude.ai の connector（Datadog・Slack・Claude Docs など）を
-  # 切る。使わない project でも、遅延ツールの名前の一覧（Datadog だけで約 500 件）と MCP の指示が、thread と subagent の毎回の
-  # 入力に載る。欄が無ければ切らない（欄ができる前に作った project。bin/open が新しく作る project は false から始まる）。
-  # thread のフォルダは start が <project>/threads/<id> に作る
-  connectors_off="$(jq '.threadConnectors == false' "${dir%/threads/*}/project.json")" || return 1
-  # 入力を受けた時点で前の報告は済んだことになるので、報告の印を消す（bin/prompt-submitted。
-  # バックグラウンドの作業の終わりの知らせでは消さない）。done の後の入力に thread が報告せずに返事だけで答えたら、
-  # ターンの終わりに done の印を置き直す（Stop の hook の bin/turn-stopped）。
-  # auto-memory は切る。thread は auto-memory に書かず（学びは project memory に書く）、索引は要る場面でだけ読めばよいのに、
-  # 切らないと索引（zumen-engine で約 10k トークン）が毎回の入力に載る。読む場面は prompt に書く（render_prompt の {auto_memory}）
-  # 次の入力の候補（prompt suggestion）は切る。thread の入力は coordinator が送るので候補は使われないのに、ターンごとに
-  # 候補を作る呼び出しが走る（2026-11-30〜12-06 のテレメトリで thread 分が $45.92/7 日）。coordinator は user が打つので残す
-  settings="$(jq -nc --arg report "Bash($bin/report *)" \
-    --arg clear "$(printf '%q' "$bin/prompt-submitted")" --arg restore "$(printf '%q' "$bin/turn-stopped")" \
-    --argjson connectorsOff "$connectors_off" \
-    --arg otel "$(otel_resource_attributes "${dir%/threads/*}" "local_projects.thread=${dir##*/}")" \
-    --arg opusModel "$PINNED_OPUS_MODEL" \
-    '{permissions: {allow: [$report]},
-      hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: $clear}]}], Stop: [{hooks: [{type: "command", command: $restore}]}]},
-      autoMemoryEnabled: false,
-      promptSuggestionEnabled: false,
-      env: {OTEL_RESOURCE_ATTRIBUTES: $otel, ANTHROPIC_DEFAULT_OPUS_MODEL: $opusModel}}
-      + if $connectorsOff then {disableClaudeAiConnectors: true} else {} end')"
-  # --resume では記録に追記されるので、起動前の大きさより後ろだけを見る
-  if transcript="$(transcript_of "$session")"; then
-    offset="$(wc -c < "$transcript" | tr -d ' ')"
-  fi
-  # 説明を残すと決めた skill のほかは、説明を一覧から外す（coordinator は open が別の一覧で外す）
-  settings="$(with_thread_skills "$settings" "$dir" "${bin%/*}/templates")" || return 1
-  # 再開では、同じ会話を 2 つの claude で動かさない。記録に無い terminal で動いている（message が動いている claude を見落とした）
-  # なら、起動せずに知らせる。terminal には起動のときに会話の id の印を付けてある（付ける前に起動した terminal は見つからない）。
-  # start は会話の id を新しく作るので確かめない
-  if [[ "${1:-}" == --resume ]] && ! running="$(terminals_of_session "$session")"; then
-    echo "同じ会話の claude が動いていないかを hc から確かめられなかったので、thread の claude を起動していません。少し待って同じコマンドを繰り返してください。" >&2
-    return 1
-  fi
-  if [[ -n "$running" ]]; then
-    # 記録の terminal で動いているのに再開に来たのは、is_claude_with が起動引数の prompt のパスを実体でも一致と見なかったとき
-    recorded="$(jq -r '.terminal // empty' "$dir/thread.json")" || return 1
-    if [[ "$running" == "$recorded" ]]; then
-      echo "この thread の会話（${session}）の claude は thread.json の terminal（${recorded}）で動いていますが、起動引数の prompt のパスがこの thread の prompt（${dir}/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、古い置き場の symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。" >&2
-    else
-      echo "この thread の会話（${session}）の claude が、thread.json に記録の無い terminal（$(printf '%s' "$running" | tr '\n' ' ')）で動いているので、もう 1 本は起動していません。user に伝えて判断を仰いでください。" >&2
-    fi
-    return 1
-  fi
-  # 再開では、前の terminal で受けた入力と報告の印を持ち越さない。最初のメッセージの hook も消すが、hook が動く前の一覧に
-  # 前の報告を出さないよう、起動の前に消す
-  clear_current_report "$dir" || return 1
-  rm -f "$dir/$INPUT_ID_FILE" "$dir/$INPUT_SIZE_FILE" || return 1
-  # 呼び出し側が if や $(...) の中で呼ぶと set -e が効かないので、失敗は 1 つずつ return で返す。
-  # defer-artifact は Artifact を遅延ロードにする Claude Code の plugin。coordinator 用の command がある plugin/ は渡さない
-  if ! address="$(host_launch "$dir" "$session" \
-    ${config_env[@]+"${config_env[@]}"} claude --model "$model" --effort "$effort" "$chrome_flag" --permission-mode auto --disallowedTools "$tools_off" --name "$display" \
-    --append-system-prompt-file "$dir/system-prompt.md" --settings "$settings" --plugin-dir "${bin%/*}/defer-artifact" \
-    "$@" "$message")"; then
-    stop_unconfirmed_launch "$session" "$address"
-    return 1
-  fi
-  # 待ちは hc がテンプレートの起動で準備を待つ 60 秒に合わせる
-  for i in $(seq 1 60); do
-    if ! status="$(host_status "$address")" || ! turn_progress_after "$session" "$offset"; then
-      reason="thread の claude（terminal ${address}）の状態か会話の記録を読めなかったので終わらせました。"
-      break
-    fi
-    if [[ -n "$status" ]]; then notified=1; fi
-    progress="$REPLY"
-    if [[ "$progress" != none && -z "$received_at" ]]; then received_at="$i"; fi
-    if [[ "$progress" == started ]]; then
-      # 通知はメッセージの記録とほぼ同時に来るので、記録から少し待っても来なければ、この会話では来ないとみなす
-      if [[ -n "$notified" ]] || ((i - received_at >= 5)); then break; fi
-    elif [[ "$progress" == received ]] && ((i - received_at >= TURN_START_WAIT_SEC && i >= check_at)) &&
-      screen="$(host_screen "$address")" && input_box_holds "$screen" "$message"; then
-      if ((resent >= TURN_RESEND_MAX)); then
-        reason="thread の claude の最初のターンが、Enter で ${TURN_RESEND_MAX} 回送り直しても API に送られる前に取り消され、本文が入力欄に戻ったので終わらせました。"
-        break
-      fi
-      if ! host_keys "$address" enter; then
-        reason="thread の claude の最初のターンが API に送られる前に取り消され、入力欄に戻った本文を送り直せなかったので終わらせました。"
-        break
-      fi
-      resent=$((resent + 1))
-      echo "thread の claude の最初のターンが API に送られる前に取り消され、本文が入力欄に戻っていたので、Enter で送り直しました（${resent} 回目）。" >&2
-      check_at=$((i + TURN_START_WAIT_SEC))
-    fi
-    sleep 1
-  done
-  # 失敗・警告の出力には coordinator の取るべき対応を書く。coordinator の prompt は「出力に書かれた対応に従う」とだけ持つ
-  if [[ -z "$reason" && "$progress" == started ]]; then
-    if ((resent > 0)); then
-      echo "送り直した後にターンが始まったので、対応は要りません。" >&2
-    fi
-    if [[ -z "$notified" ]]; then
-      echo "thread の claude は最初のメッセージを受け取って動いていますが、hc に状態を通知していません（この会話のあいだ通知しません）。許可の確認で止まっても hc は知らせず、sidebar の「Needs you」・macOS の通知にも出ず、一覧では最初の報告まで「未報告」と出ます。このことを user に 1 行で伝えてください（thread は動いているので、ほかの対応は要りません）。" >&2
-    fi
-    # skill の一覧はメッセージの後、API への送信の前に記録に書かれるので、ターンが始まった時点で読める
-    if ! remember_thread_skill_names "$session" "$offset"; then
-      echo "thread は動いていますが、会話の記録の skill の名前を ${THREAD_SKILL_NAMES_SEEN} に足せませんでした（足せないままだと、Claude Code の組み込みの skill が次の thread でも説明つきで載ります）。このことを user に 1 行で伝えてください（thread への対応は要りません）。" >&2
-    fi
-    printf '%s\n' "$address"
-    return 0
-  fi
-  if [[ -z "$reason" && "$progress" == received ]]; then
-    reason="thread の claude は最初のメッセージを受け取りましたが、起動後 60 秒たってもターンが始まらない（API への送信が会話の記録に入らない）ので終わらせました。"
-  elif [[ -z "$reason" ]]; then
-    reason="thread の claude が起動後 60 秒たっても、最初のメッセージが会話の記録に入っていないので終わらせました（信頼確認などのダイアログで止まっていた可能性があります）。"
-  fi
-  screen="$(host_screen "$address")"
-  host_kill "$address" >/dev/null
-  echo "$reason 最後の画面:" >&2
-  printf '%s\n' "$screen" >&2
-  echo "thread の claude を起動できていません。上の理由と画面を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。" >&2
-  return 1
 }

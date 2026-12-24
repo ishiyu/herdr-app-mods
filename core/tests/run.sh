@@ -1826,6 +1826,14 @@ test_message_reads_text_from_file() {
   printf '1 行目\n2 行目\n' > "$T/text.md"
   "$BIN/message" "$PROJECT" t001 --file "$T/text.md" >/dev/null || ng "message が失敗"
   logged '["hc","send","t900","<hc from=\"t100\">1 行目\n2 行目</hc>"]'
+  # bash の $(cat <ファイル>) と同じく、末尾の改行は全部落とし、途中の空行は残す
+  printf '3 行目\n\n4 行目\n\n\n' > "$T/text.md"
+  "$BIN/message" "$PROJECT" t001 --file "$T/text.md" >/dev/null || ng "末尾に改行が続く本文の message が失敗"
+  logged '["hc","send","t900","<hc from=\"t100\">3 行目\n\n4 行目</hc>"]'
+  # 改行だけのファイルは、落とすと空なので断る
+  printf '\n\n' > "$T/text.md"
+  fails "$BIN/message" "$PROJECT" t001 --file "$T/text.md"
+  [[ "$ERR" == *"本文が空です"* ]] || ng "改行だけの本文を断った理由: $ERR"
 }
 
 test_message_resumes_stopped_thread() {
@@ -5307,7 +5315,13 @@ test_message_hands_off_large_thread_after_cache_expires() {
   next_thread t901 "$NEW_SESSION"
   : > "$STUB_LOG"
   local out old="$PROJECT/threads/t001" new="$PROJECT/threads/t002"
+  # 引き継ぎ先の brief を書いた一時フォルダは start の後に消す
+  mkdir -p "$T/tmp"
+  local TMPDIR="$T/tmp" left
+  export TMPDIR
   out="$("$BIN/message" "$PROJECT" t001 "A で進めて")" || ng "message が失敗"
+  left=("$T"/tmp/message-*)
+  [[ ! -e "${left[0]}" ]] || ng "brief の一時フォルダが残っている: ${left[*]}"
   eq "引き継いで起動 → t002 (t901)（t001 はキャッシュ切れのため再開せず。最後の API 呼び出しから 56 分、context 300k）
 以後この件は t002 で扱い、t001 には送らないでください（user が t001 で答えても t002 に送る）
 THREAD_ID=t002" "$out" "出力"
@@ -5501,7 +5515,13 @@ test_message_keeps_thread_when_handoff_start_fails() {
   next_thread t901 "$NEW_SESSION"
   touch "$STUB_STATE/run-dialog"
   : > "$STUB_LOG"
+  # start が失敗して終わるときも、引き継ぎ先の brief を書いた一時フォルダは消す
+  mkdir -p "$T/tmp"
+  local TMPDIR="$T/tmp" left
+  export TMPDIR
   fails "$BIN/message" "$PROJECT" t001 "A で"
+  left=("$T"/tmp/message-*)
+  [[ ! -e "${left[0]}" ]] || ng "brief の一時フォルダが残っている: ${left[*]}"
   [[ "$ERR" == *"TRUST DIALOG SCREEN"* ]] || ng "最後の画面が出ていない: $ERR"
   [[ "$ERR" == *"t001 はそのまま残しています（止めていない）。" ]] || ng "前の thread を残したことが出ていない: $ERR"
   eq "null" "$(jq -r .supersededBy "$PROJECT/threads/t001/thread.json")" "引き継ぎ先"
@@ -8809,7 +8829,7 @@ test_umbrella_keeps_messages_and_format_of_bash_version() {
   run_umbrella "$PROJECT" ishiyu/demo#5 2> "$T/err" > /dev/null
   eq 1 "$?" "gh repo view が失敗したときの終了コード"
   eq "gh: not logged in
-project を置いた repo（${REPO}）を gh repo view で読めません" "$(cat "$T/err")" "gh repo view が失敗したときの理由"
+project を置いた repo（${REPO}）を gh repo view で読めません: 終了コード 1" "$(cat "$T/err")" "gh repo view が失敗したときの理由"
   rm "$STUB_STATE/gh-fails"
   run_umbrella "$PROJECT" ishiyu/other#5 2> "$T/err" > /dev/null
   eq 1 "$?" "ほかの repo の issue の終了コード"
@@ -8818,7 +8838,7 @@ project を置いた repo（${REPO}）を gh repo view で読めません" "$(ca
   run_umbrella "$PROJECT" ishiyu/demo#999 2> "$T/err" > /dev/null
   eq 1 "$?" "読めない issue の終了コード"
   eq "GraphQL: Could not resolve to an issue or pull request
-ishiyu/demo#999 の issue を読めません（gh issue view が失敗）" "$(cat "$T/err")" "読めない issue の理由"
+ishiyu/demo#999 の issue を読めません（gh issue view が失敗）: 終了コード 1" "$(cat "$T/err")" "読めない issue の理由"
 
   local usage="usage: $BIN/umbrella <project のフォルダ> <owner/repo#番号 | issue の URL>
        $BIN/umbrella <project のフォルダ> --clear"
@@ -8908,7 +8928,7 @@ test_next_actions_fails_when_devflow_is_not_found() {
   [[ "$ERR" == *"devflow@agent-plugins）が入っていません"* ]] || ng "入っていないことを伝えていない: $ERR"
   echo 1 > "$STUB_STATE/claude-plugin-list-exit"
   fails "$BIN/next-actions" "$PROJECT"
-  [[ "$ERR" == *"claude plugin list --json が失敗しました"* ]] || ng "plugin list の失敗を伝えていない: $ERR"
+  [[ "$ERR" == *"claude plugin list --json が失敗しました（plugin devflow の場所を引けません）: 終了コード 1"* ]] || ng "plugin list の失敗を終了コードとともに伝えていない: $ERR"
   rm "$STUB_STATE/claude-plugin-list-exit"
   : > "$STUB_STATE/claude-plugin-list.json"
   fails "$BIN/next-actions" "$PROJECT"
@@ -8935,6 +8955,23 @@ test_next_actions_fails_when_devflow_is_not_found() {
   [[ ! -e "$STUB_STATE/claude-print-args.json" ]] || ng "claude -p を動かした"
   eq "前の結果" "$(cat "$PROJECT/next-actions.md")" "前の全文を残す"
   [[ ! -e "$PROJECT/next-actions.lock" ]] || ng "実行中の印が残っている"
+}
+
+test_next_actions_reads_plugin_list_over_default_buffer() {
+  # scope local の登録は会話を起動するたびに増え、plugin list の出力は spawnSync の既定の上限（1 MiB）を超える。
+  # 打ち切らずに全部読み、末尾の devflow の登録を引いて先へ進む
+  make_next_actions_project
+  printf '%s\n' "$NEXT_ACTIONS_OUTPUT" > "$STUB_STATE/claude-print.json"
+  jq --arg dir "$T/$(printf 'thread-%.0s' {1..40})" '
+    [range(4000) as $i | {"id":"glane@agent-tools","installPath":"/x/glane/0.1.0","scope":"local","projectPath":"\($dir)/t\($i)","enabled":false}]
+    + map(select(.id != "glane@agent-tools"))' \
+    <(devflow_plugin_list "$DEVFLOW_ROOT") > "$T/plugin-list.json"
+  mv "$T/plugin-list.json" "$STUB_STATE/claude-plugin-list.json"
+  local bytes
+  bytes="$(wc -c < "$STUB_STATE/claude-plugin-list.json")"
+  (( bytes > 1048576 )) || ng "plugin list の出力が 1 MiB を超えていない: $bytes バイト"
+  "$BIN/next-actions" "$PROJECT" > /dev/null || ng "1 MiB を超える plugin list で失敗した"
+  eq "true" "$(jq --arg cmd "\`bash $DEVFLOW_ROOT/scripts/scan.sh <番号>\`" '.[index("--append-system-prompt") + 1] | contains($cmd)' "$STUB_STATE/claude-print-args.json")" "末尾の devflow の登録の走査を打たせる"
 }
 
 test_next_actions_picks_registration_loaded_in_repo() {
@@ -9164,19 +9201,21 @@ test_thread_json_kept_when_write_fails() {
   cp "$dir/thread.json" "$T/keep"
   rm "$STUB_STATE/get-t900.json"
   echo t901 > "$STUB_STATE/next-address"
-  replace_fails_for thread.json
-  fails "$BIN/message" "$PROJECT" t001 "続きをお願い"
-  [[ "$ERR" == *"No space left on device"* ]] || ng "失敗の理由が出ていない: $ERR"
-  kept_original "$dir/thread.json" "$T/keep" "message の再開"
-  local written=("$PROJECT"/threads/t*/thread.json)
-  # start は bun で動き mv を呼ばないので、偽物の hc が terminal を作った後に、hc run の --cwd（thread のフォルダ）を書けなくして
-  # thread.json の置き換えを失敗させる。bash の関数の差し替えは bun の子に届かないので、同じ名前のスクリプトを PATH の先頭に置く
+  # message・start は bun で動き mv を呼ばないので、偽物の hc が terminal を作った後に、hc run の --cwd（thread のフォルダ）を
+  # 書けなくして thread.json の置き換えを失敗させる。thread の起動（launchThread）は起動の前にこのフォルダの印を消すので、起動を
+  # 受けた時に書けなくする。bash の関数の差し替えは bun の子に届かないので、同じ名前のスクリプトを PATH の先頭に置く
   mkdir -p "$T/lock-bin"
   # shellcheck disable=SC2016  # $@ などは書き出したスクリプトの側で展開する
   printf '#!/bin/bash\n"%s/stubs/hc" "$@" || exit\nif [[ "$1" == run ]]; then\n  while [[ $# -gt 0 && "$1" != --cwd ]]; do shift; done\n  chmod u-w "$2"\nfi\n' "$HERE" > "$T/lock-bin/hc"
   chmod +x "$T/lock-bin/hc"
   # 書けない間に ng で終わっても、setup の後片付けが中を消せるように書けるフォルダに戻す
-  trap 'chmod u+w "$PROJECT/threads/t002" 2>/dev/null; rm -rf "$T"' EXIT
+  trap 'chmod u+w "$PROJECT/threads/t001" "$PROJECT/threads/t002" 2>/dev/null; rm -rf "$T"' EXIT
+  PATH="$T/lock-bin:$PATH" fails "$BIN/message" "$PROJECT" t001 "続きをお願い"
+  chmod u+w "$dir"
+  [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
+  kept_original "$dir/thread.json" "$T/keep" "message の再開"
+  replace_fails_for thread.json
+  local written=("$PROJECT"/threads/t*/thread.json)
   PATH="$T/lock-bin:$PATH" fails start_thread
   chmod u+w "$PROJECT/threads/t002"
   [[ "$ERR" == *"EACCES"* ]] || ng "start の失敗の理由が出ていない: $ERR"
@@ -9200,8 +9239,13 @@ test_message_handoff_keeps_thread_json_when_write_fails() {
   next_thread t901 "$NEW_SESSION"
   local dir="$PROJECT/threads/t001" out
   cp "$dir/thread.json" "$T/keep"
-  replace_fails_for threads/t001/thread.json
+  # message は bun で動き mv を呼ばないので、thread のフォルダに書けなくして一時ファイルの書き込みを失敗させる。引き継ぎで
+  # message が t001 に書くのは引き継ぎ先の start の後なので、呼ぶ前から書けなくしてよい（status.json・報告の印も書けなくなる）
+  chmod u-w "$dir"
+  # 書けない間に ng で終わっても、setup の後片付けが中を消せるように書けるフォルダに戻す
+  trap 'chmod u+w "$PROJECT/threads/t001"; rm -rf "$T"' EXIT
   out="$("$BIN/message" "$PROJECT" t001 "A で進めて" 2>"$T/err")" || ng "message が失敗"
+  chmod u+w "$dir"
   [[ "$(cat "$T/err")" == *"t001 の thread.json に引き継ぎ先を書けませんでした"* ]] || ng "知らせていない: $(cat "$T/err")"
   [[ "$out" == *"THREAD_ID=t002" ]] || ng "引き継ぎ先を出していない: $out"
   kept_original "$dir/thread.json" "$T/keep" "message の引き継ぎ"
@@ -9676,6 +9720,7 @@ thread-count@1@usage: $BIN/thread-count <自分の project のフォルダ> [日
 resend-reports@2@usage: $BIN/resend-reports <project のフォルダ> [<thread の id>]
 overview@1@usage: $BIN/overview <project のフォルダ>
 umbrella-status@1@usage: $BIN/umbrella-status <project のフォルダ>
+message@1@usage: $BIN/message <project のフォルダ> <thread の id> [--chrome] (<本文> | --file <本文のファイル>)
 relay@1@usage: $BIN/relay <送り元の project のフォルダ> <送り先の project のフォルダ> (<本文> | --file <本文のファイル>) [--attach <ファイルかフォルダの絶対パス>]...
 relay-received@1@usage: $BIN/relay-received <自分の project のフォルダ> <送り元の project のフォルダ> <回送 id> <何の依頼として受け取り、どう進めるかを 1 行で>
 cloud-notice@2@usage: $BIN/cloud-notice <project のフォルダ> [<知らせの 1 件>...]
@@ -9695,7 +9740,7 @@ test_ts_commands_report_unreadable_project_json_in_one_line() {
   local args argv name code lines
   for args in "describe|1|説明" "umbrella|1|me/demo#1" "connectors|1" "ask|1|題名|$T/question.md" "close-question|1|t001|結末" \
     "memory|1|check" "next-actions|1" "overview|1" "umbrella-status|1" "projects|1" "thread-count|1" "resend-reports|1" \
-    "relay|1|$T|本文" "relay-received|1|$T|20261113T053012Z|進めます" "cloud-notice|2"; do
+    "message|1|t001|本文" "relay|1|$T|本文" "relay-received|1|$T|20261113T053012Z|進めます" "cloud-notice|2"; do
     IFS='|' read -ra argv <<< "$args"
     name="${argv[0]}"
     code="${argv[1]}"

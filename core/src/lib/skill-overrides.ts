@@ -1,7 +1,7 @@
 // 起動する claude の skill の一覧で、説明を残す skill のほかを名前だけにする settings（skillOverrides）と、thread の会話の記録から
-// 覚える skill の名前。_lib.sh の THREAD_SKILLS・THREAD_SKILL_NAMES_SEEN・with_thread_skills・with_kept_skills・
-// remember_thread_skill_names の写しで、bash のコマンド（message・open・handoff）が使うので bash の側も残る。変えるときは両方を直す。
-// なぜ名前だけにするか・名前をどこから集めるか・user 設定の skillOverrides を渡さない理由は _lib.sh の説明のとおり
+// 覚える skill の名前。withKeptSkills と threadSkillNamesSeenFile は _lib.sh の with_kept_skills・THREAD_SKILL_NAMES_SEEN の写しで、
+// bash の open が使うので bash の側も残る。変えるときは両方を直す。
+// なぜ名前だけにするか・名前をどこから集めるか・user 設定の skillOverrides を渡さない理由は _lib.sh の with_kept_skills の説明のとおり
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
@@ -12,7 +12,9 @@ type Settings = Record<string, unknown>;
 // XDG_CONFIG_HOME・XDG_STATE_HOME を見るのは、テストに手元のファイルを読ませないため。bash の ${X:-…} と同じく空なら既定に戻す。
 // _lib.sh の定数と違い、呼ぶたびに環境から決める（単体テストが 1 つのプロセスで置き場を替えるため）
 
-// thread の skill の一覧で説明を残す skill を 1 行に 1 つ書いたファイル（user が手で書く。_lib.sh の THREAD_SKILLS）
+// thread の skill の一覧で説明を残す skill を 1 行に 1 つ書いたファイル（user が手で書く）。載せていない skill は説明を外して名前だけに
+// する。一覧の説明は thread の毎回の入力に載るので、新しく足した skill が何もしなくても入力を増やさないようにする。名前だけの skill も、
+// 名前を指定すれば Skill ツールで呼べる
 export function threadSkillsFile(): string {
   return `${process.env.XDG_CONFIG_HOME || `${process.env.HOME}/.config`}/local-projects/thread-skills.txt`;
 }
