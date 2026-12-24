@@ -2843,15 +2843,6 @@ claude_screen() { # <入力欄の本文> [入力欄の上の行]
   local rule="────────────────────"
   printf '❯ 前に送った入力\n⏺ 応答\n%s\n%s\n❯\xc2\xa0%s\n%s\n  ⏵⏵ auto mode on\n' "${2:-}" "$rule" "$1" "$rule"
 }
-# 退避の印は入力欄の上の罫線のすぐ上の行の右端だけで見る。会話の中の同じ文字列は印ではない
-test_input_box_stashed_reads_line_above_input_box() {
-  # shellcheck source=../bin/_lib.sh
-  source "$BIN/_lib.sh"
-  input_box_stashed "$(claude_screen "" "                                      › stashed")" || ng "2.1.325 までの印を読まない"
-  input_box_stashed "$(claude_screen "候補" "   1 new message · draft stashed  ")" || ng "2.1.326 からの印を読まない"
-  ! input_box_stashed "$(claude_screen "")" || ng "印が無いのに退避があるとした"
-  ! input_box_stashed "$(printf '⏺ 退避の印は draft stashed\n\n%s' "$(claude_screen "")")" || ng "会話の中の文字列を印と読んだ"
-}
 count_logged() { # <記録の 1 行に含まれる断片>
   grep -cF -- "$1" "$STUB_LOG"
 }

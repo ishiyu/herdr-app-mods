@@ -1,7 +1,7 @@
 // coordinator・thread・見張りのプログラムを動かす terminal の側（host）との境目。
 // TS のコマンドは hc を直接呼ばず、ここの host* だけを使う。別の host で動かすときは、この module と同じ形の実装に替える。
-// bin/_host.sh は bash の使い手（answer・pj）が使う関数だけを持つ。その関数（hostGet・hostStatus・hostScreen・hostKeys・hostSend・
-// hostSendUnsigned・hostAttach と同じ名前の host_*）を変えるときは両方を直す。
+// bin/_host.sh は bash の使い手（pj）が使う関数だけを持つ。その関数（hostGet・hostAttach と同じ名前の host_*）を変えるときは
+// 両方を直す。
 //
 // <terminal> は host が付ける番号（hc なら t7）で、project.json の coordinator.terminal と thread.json の terminal に入る。
 // 失敗の理由は host のコマンドが stderr に出したものをそのまま通す（呼び出し側が捨てると決めた所だけ捨てる）
@@ -70,7 +70,7 @@ export function hostStatus(terminal: string): { ok: true; status: string } | Hos
   try {
     parsed = JSON.parse(got.json);
   } catch {
-    // _host.sh の host_status（host_get | jq）と同じく、読めない出力は hc から読めなかったのと同じ失敗にする（終了コードは jq の 2）
+    // 読めない出力は hc から読めなかったのと同じ失敗にする（終了コードは jq が読めない入力で返す 2 にそろえる）
     console.error(`hc get の出力を JSON として読めません: ${got.json.slice(0, 200)}`);
     return { ok: false, code: 2 };
   }

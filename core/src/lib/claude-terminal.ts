@@ -1,6 +1,4 @@
-// claude が前面で動いている terminal を見分け、その terminal に本文を送る。claudeWithIn・isClaudeWith・inputBoxOf・inputBoxIsEmpty・
-// inputBoxStashed は、bash のコマンド（answer・pj）が使う _lib.sh の claude_with_in・is_claude_with・input_box_of・input_box_is_empty・
-// input_box_stashed と同じ判定で、変えるときは両方を直す。
+// claude が前面で動いている terminal を見分け、その terminal に本文を送る。
 // 送る前に相手を確かめる理由は isClaudeWith、書きかけを退避する理由は sendKeepingDraft の説明に書く
 import { spawnSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
@@ -14,9 +12,9 @@ import { isBlank, trimEndSpaces } from "./text.ts";
 //   unreadable  hc から読めなかった。「動いていない」と同じに扱うと、message が動いている claude の横に同じ会話をもう 1 本起こす
 export type ClaudeWith = "running" | "stopped" | "unreadable";
 
-// hostGet の JSON が、前面で <prompt> を渡された claude が動いている terminal か。_lib.sh の claude_with_in と同じ判定で、
-// 変えるときは両方を直す。state が live、foreground.argv[0] の最後の名前が claude、かつ argv の要素のうち最後の名前が prompt の
-// ファイル名と同じもの（改行を含む要素は claude_with_in が 1 行ずつ読むので除く）の中に、prompt のパスと同じ文字列か、
+// hostGet の JSON が、前面で <prompt> を渡された claude が動いている terminal か。
+// state が live、foreground.argv[0] の最後の名前が claude、かつ argv の要素のうち最後の名前が prompt の
+// ファイル名と同じもの（改行を含む要素は除く。thread の最初のメッセージが最後の要素に入る）の中に、prompt のパスと同じ文字列か、
 // フォルダの実体のパスが prompt のフォルダの実体のパスと同じものがあること。実体で比べるのは、古い置き場（.local/hc-projects。
 // 新しい置き場への symlink）を通したパスで起動した claude も動いているとみなすため。prompt のファイル自体は symlink にしないので、
 // フォルダまでたどる
@@ -44,7 +42,7 @@ function lastName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
-// パスのフォルダの実体のパス（_lib.sh の claude_with_in の cd -P <フォルダ> && pwd -P と同じ）。フォルダが無い・読めない・
+// パスのフォルダの実体のパス（cd -P <フォルダ> && pwd -P と同じ）。フォルダが無い・読めない・
 // フォルダでないときと、相対パス（claude の作業フォルダが分からないので、どこから見たフォルダか決まらない）では作れないので null
 function realDirOf(path: string): string | null {
   if (!path.startsWith("/")) return null;
@@ -59,14 +57,14 @@ function realDirOf(path: string): string | null {
 // hostSend は相手がシェルだと本文をコマンドとして実行させてしまうので、送る前に必ず確かめる。
 // terminal が無い（再起動で消えた）のは普通に起きる状態なので、「動いていない」に数える
 export function isClaudeWith(terminal: string, prompt: string): ClaudeWith {
-  // _lib.sh の is_claude_with と同じく hc の stderr は捨てる（動いていない terminal の not_found を出さない）
+  // hc の stderr は捨てる（動いていない terminal の not_found を出さない）
   const got = hostGet(terminal, "ignore");
   if (!got.ok) return got.code === 3 ? "stopped" : "unreadable";
   let parsed: unknown;
   try {
     parsed = JSON.parse(got.json);
   } catch {
-    // _lib.sh の claude_with_in と同じく、読めない JSON は前面で claude が動いている terminal とはみなさない
+    // 読めない JSON は前面で claude が動いている terminal とはみなさない
     return "stopped";
   }
   return claudeWithIn(parsed, prompt) ? "running" : "stopped";
