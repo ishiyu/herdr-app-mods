@@ -11,7 +11,9 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { reject, usage } from "../lib/cli.ts";
 import { otelResourceAttributes } from "../lib/otel.ts";
+import { isFileOrThrow } from "../lib/project-config.ts";
 
 // 1 回の実行の打ち切り（秒）。local-projects の実測で 1〜2 分
 const TIMEOUT = 600;
@@ -54,28 +56,6 @@ type Action = {
   command: string;
 };
 type StructuredOutput = { actions: Action[]; report: string };
-
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(`usage: ${process.argv[1]} <project のフォルダ>`);
-  process.exit(1);
-}
-
-function reject(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
-
-// 前の bash の版の [[ -f ]] と同じく、無い・途中がフォルダでないものはファイルでないとみなす
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return false;
-    throw e;
-  }
-}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -187,7 +167,7 @@ function runClaude(
 }
 
 async function main(args: string[]): Promise<void> {
-  if (args.length !== 1 || !isFile(`${args[0]}/project.json`)) usage();
+  if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ>"]);
   const projectDir = resolve(args[0]);
   // project は open が <repo>/.local/<置き場>/<name> に作る（置き場は _lib.sh の data_dir_of）
   const repoRoot = resolve(projectDir, "../../..");
@@ -228,7 +208,7 @@ async function main(args: string[]): Promise<void> {
     );
   }
   const scan = `${devflowRoot}/scripts/scan.sh`;
-  if (!isFile(scan)) reject(`devflow@agent-plugins の走査のスクリプト（${scan}）がありません`);
+  if (!isFileOrThrow(scan)) reject(`devflow@agent-plugins の走査のスクリプト（${scan}）がありません`);
   // plugin devflow は既定で無効なので、project を置いた repo の設定に頼らずここで有効にする。
   // テレメトリの属性は、この実行の費用を coordinator・thread の会話と分けて引けるように付ける
   const settings = JSON.stringify({

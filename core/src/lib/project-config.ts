@@ -1,10 +1,12 @@
-// project のフォルダの project.json を読む関数。bash から移したコマンド（describe・umbrella・connectors・umbrella-status・overview）が使う
+// project のフォルダの project.json を読む関数と、引数の検査・決まった置き場のファイルの有無を調べる関数。TS のコマンドが使う
 import { readFileSync, statSync } from "node:fs";
 
 export type ProjectConfig = Record<string, unknown>;
 
-// 前の bash の版の [[ -f ]] と同じく、無い・途中がフォルダでないものはファイルでないとみなす
-export function isFile(path: string): boolean {
+// 無い・途中がフォルダでないものだけをファイルでないとみなし、ほかの失敗（権限が無いなど）は投げる。有無を確かめられないものを
+// 「無い」と読んで usage や別の扱いに進まず、理由を出して止めるため。ほかの repo の project を探して回る所は、読めないものを
+// 黙って飛ばす find-projects.ts の isReachableFile を使う
+export function isFileOrThrow(path: string): boolean {
   try {
     return statSync(path).isFile();
   } catch (e) {

@@ -4,14 +4,15 @@
 //
 // usage: umbrella-status <project のフォルダ>
 import { resolve } from "node:path";
-import { isFile } from "../lib/project-config.ts";
+import { reject, usage } from "../lib/cli.ts";
+import { isFileOrThrow } from "../lib/project-config.ts";
 import { refetchUmbrellaStatus } from "../lib/umbrella-fetch.ts";
 
 const args = process.argv.slice(2);
-if (args.length !== 1 || !isFile(`${args[0]}/project.json`)) {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(`usage: ${process.argv[1]} <project のフォルダ>`);
-  process.exit(1);
+try {
+  if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ>"]);
+} catch (e) {
+  reject(`umbrella-status: ${(e as Error).message}`);
 }
 try {
   await refetchUmbrellaStatus(resolve(args[0]));

@@ -24,8 +24,8 @@ export function visibleNames(dir: string): string[] {
   }
 }
 
-// bash の [[ -f ]] と同じく、symlink の先がファイルでよい
-export function isFile(path: string): boolean {
+// bash の [[ -f ]] と同じく、symlink の先がファイルでよい。調べられないもの（UNREACHABLE）は黙ってファイルでないとみなす
+export function isReachableFile(path: string): boolean {
   try {
     return statSync(path).isFile();
   } catch (e) {
@@ -78,7 +78,7 @@ export function findProjects(ownDir: string, roots: string[]): string[] {
         const placeDir = `${repo}/.local/${place}`;
         for (const name of visibleNames(placeDir)) {
           const config = `${placeDir}/${name}/project.json`;
-          if (isFile(config)) configs.push(config);
+          if (isReachableFile(config)) configs.push(config);
         }
       }
       configs.sort(compareCodePoints);

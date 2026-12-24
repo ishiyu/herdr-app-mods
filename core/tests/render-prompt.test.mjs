@@ -185,6 +185,15 @@ test("写す決まりと索引が無ければ、{thread_rules} と {auto_memory}
   assert.deepEqual(readFileSync(join(t, "outside.out")), lines("a", "b", "c"));
 });
 
+test("決まりのフォルダや repo のパスの途中がファイルでも、決まりのファイルは無いものとして扱い、失敗にしない", () => {
+  const t = tempDir();
+  const src = join(t, "a.md");
+  writeFileSync(src, lines("a", "{thread_rules}", "b"));
+  writeFileSync(join(t, "file"), "");
+  rendered(t, join(t, "config"), ["/b", join(t, "p"), join(t, "file"), "1", join(t, "file"), src, join(t, "out.md")]);
+  assert.deepEqual(readFileSync(join(t, "out.md")), lines("a", "b"));
+});
+
 test("決まりのファイルは、コメントと題名を除き、本文のある欄だけを見出しを 2 段下げて写す", () => {
   const content = [
     "前置き",

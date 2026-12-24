@@ -11,30 +11,10 @@
 // stdout (成功時): THREAD_ID=<id> の行と、置いた質問のパス
 import { copyFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import { reject, usage } from "../lib/cli.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { newThreadDir } from "../lib/new-thread-dir.ts";
-
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(`usage: ${process.argv[1]} <project のフォルダ> <題名> <質問のファイル>`);
-  process.exit(1);
-}
-
-function reject(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
-
-// 前の bash の版の [[ -f ]] と同じく、無い・途中がフォルダでないものはファイルでないとみなす
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return false;
-    throw e;
-  }
-}
+import { isFileOrThrow } from "../lib/project-config.ts";
 
 // 前の bash の版の [[ -s ]] と同じく、有って大きさが 0 でない
 function isNonEmpty(path: string): boolean {
@@ -48,7 +28,9 @@ function isNonEmpty(path: string): boolean {
 }
 
 function main(args: string[]): void {
-  if (args.length !== 3 || !isFile(`${args[0]}/project.json`) || args[1] === "") usage();
+  if (args.length !== 3 || !isFileOrThrow(`${args[0]}/project.json`) || args[1] === "") {
+    usage(["<project のフォルダ> <題名> <質問のファイル>"]);
+  }
   const [dir, title, questionFile] = args;
   const projectDir = resolve(dir);
   if (!isNonEmpty(questionFile)) reject(`質問のファイル ${questionFile} が無いか空です`);

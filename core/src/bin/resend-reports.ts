@@ -16,23 +16,18 @@
 import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
+import { usage } from "../lib/cli.ts";
 import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
 import { compareCodePoints, visibleNames } from "../lib/find-projects.ts";
 import { hostSendUnsigned } from "../lib/host.ts";
-import { isFile, readProjectConfig } from "../lib/project-config.ts";
+import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 
 const PENDING_NAME = "report-pending";
 
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(`usage: ${process.argv[1]} <project のフォルダ> [<thread の id>]`);
-  process.exit(2);
-}
-
 // 報告が今の報告（status.json の at）か。引き継いだ thread と、読めない status.json では今の報告は無い
 function currentAt(dir: string): string {
-  if (!isFile(`${dir}/status.json`)) return "";
+  if (!isFileOrThrow(`${dir}/status.json`)) return "";
   try {
     const status = readProjectConfig(`${dir}/status.json`);
     return status.status === "superseded" ? "" : jqRawOrEmpty(status.at);
@@ -54,19 +49,19 @@ function pendingLines(file: string): string[] {
 }
 
 function main(args: string[]): number {
-  if (args.length < 1 || args.length > 2 || !isFile(`${args[0]}/project.json`)) usage();
+  if (args.length < 1 || args.length > 2 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ> [<thread の id>]"], { exitCode: 2 });
   const projectDir = resolve(args[0]);
   let files: string[];
   if (args.length === 2) {
     const file = `${projectDir}/threads/${args[1]}/${PENDING_NAME}`;
-    files = isFile(file) ? [file] : [];
+    files = isFileOrThrow(file) ? [file] : [];
   } else {
     // bash の glob（threads/t*/report-pending）と同じく名前の順
     files = visibleNames(`${projectDir}/threads`)
       .filter((name) => name.startsWith("t"))
       .sort(compareCodePoints)
       .map((name) => `${projectDir}/threads/${name}/${PENDING_NAME}`)
-      .filter(isFile);
+      .filter(isFileOrThrow);
   }
   if (files.length === 0) return 0;
 

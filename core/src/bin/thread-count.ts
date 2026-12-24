@@ -9,14 +9,16 @@
 //   日数  表に出す直近の日数（今日を含む。既定 14、1〜366。行の日付は月日だけなので 1 年までにする）
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
+import { usage } from "../lib/cli.ts";
 import {
   compareCodePoints,
   findProjects,
   ghqRoots,
   isDirectory,
-  isFile,
+  isReachableFile,
   visibleNames,
 } from "../lib/find-projects.ts";
+import { isFileOrThrow } from "../lib/project-config.ts";
 
 const DAY = 86400;
 // JST は UTC+9 で夏時間が無い。UTC の秒に 9 時間を足して UTC として読めば JST の暦になる
@@ -28,12 +30,6 @@ type Thread = { startedAt: unknown; model: unknown; supersededBy: unknown };
 type ProjectRecord =
   | { dir: string; name: string; threads: Map<string, Thread> }
   | { dir: string; name: string; error: string };
-
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(`usage: ${process.argv[1]} <自分の project のフォルダ> [日数（1〜366。既定 14）]`);
-  process.exit(1);
-}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -64,7 +60,7 @@ function readProject(dir: string): ProjectRecord {
       .filter((id) => id.startsWith("t"))
       .sort(compareCodePoints)
       .map((id) => `.deleted/${id}/thread.json`),
-  ].filter((rel) => isFile(`${threadsDir}/${rel}`));
+  ].filter((rel) => isReachableFile(`${threadsDir}/${rel}`));
   const threads = new Map<string, Thread>();
   for (const rel of files) {
     const thread = readJson(threadsDir, rel);
@@ -211,10 +207,10 @@ function main(args: string[]): void {
   if (
     args.length < 1 ||
     args.length > 2 ||
-    !isFile(`${args[0]}/project.json`) ||
+    !isFileOrThrow(`${args[0]}/project.json`) ||
     (args.length === 2 && !(/^[1-9][0-9]{0,2}$/.test(args[1]) && Number(args[1]) <= 366))
   ) {
-    usage();
+    usage(["<自分の project のフォルダ> [日数（1〜366。既定 14）]"]);
   }
   const ownDir = realpathSync(args[0]);
   const days = args.length === 2 ? Number(args[1]) : 14;

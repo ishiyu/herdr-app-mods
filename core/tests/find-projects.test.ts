@@ -2,7 +2,7 @@
 // 一覧の出力と ghq の root の読み方は tests/run.sh の test_projects_* と test_thread_count_*
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findProjects } from "../src/lib/find-projects.ts";
@@ -79,4 +79,18 @@ test("<root>/<host>/<owner>/<repo> の深さの置き場だけを見る", () => 
   project(join(root, "h", "o", ".local", "local-projects", "shallow"));
   project(join(root, "h", "o", "r", "sub", ".local", "local-projects", "deep"));
   assert.deepEqual(findProjects(own, [root]), [own]);
+});
+
+test("権限が無くて project.json を調べられない project のフォルダは、失敗にせず飛ばす", () => {
+  const root = tempDir();
+  const own = project(join(tempDir(), "own"));
+  const place = join(root, "h", "o", "r", ".local", "local-projects");
+  const kept = project(join(place, "a"));
+  const locked = project(join(place, "b"));
+  chmodSync(locked, 0o000);
+  try {
+    assert.deepEqual(findProjects(own, [root]), [own, kept]);
+  } finally {
+    chmodSync(locked, 0o755);
+  }
 });

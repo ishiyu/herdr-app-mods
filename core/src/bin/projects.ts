@@ -10,18 +10,14 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { isClaudeWith } from "../lib/claude-terminal.ts";
-import { compareCodePoints, findProjects, ghqRoots, isFile, visibleNames } from "../lib/find-projects.ts";
+import { usage } from "../lib/cli.ts";
+import { compareCodePoints, findProjects, ghqRoots, isReachableFile, visibleNames } from "../lib/find-projects.ts";
+import { isFileOrThrow } from "../lib/project-config.ts";
 
 // 説明が空のときに代わりに出す、最近の thread の題名の数
 const RECENT_THREADS = 3;
 
 type JsonObject = Record<string, unknown>;
-
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(`usage: ${process.argv[1]} <自分の project のフォルダ>`);
-  process.exit(1);
-}
 
 // 前の bash の版は欄ごとの jq の失敗を無視していた。読めない・JSON のオブジェクトでないファイルは、どの欄も無いとみなす
 function readObject(path: string): JsonObject | null {
@@ -51,7 +47,7 @@ function recentTitles(dir: string): string[] {
   for (const parent of [`${dir}/threads`, `${dir}/threads/.deleted`]) {
     for (const id of visibleNames(parent)) {
       const path = `${parent}/${id}/thread.json`;
-      if (!/^t[0-9]+$/.test(id) || !isFile(path)) continue;
+      if (!/^t[0-9]+$/.test(id) || !isReachableFile(path)) continue;
       entries.push({ n: BigInt(id.slice(1)), line: `${id.slice(1)} ${path}`, path });
     }
   }
@@ -134,7 +130,7 @@ function repoLabel(repoDir: string, roots: string[]): string {
 }
 
 function main(args: string[]): void {
-  if (args.length !== 1 || !isFile(`${args[0]}/project.json`)) usage();
+  if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<自分の project のフォルダ>"]);
   const ownDir = realpathSync(args[0]);
   const roots = ghqRoots();
   // 自分の project を先頭に置く。ghq の外にあっても載せる

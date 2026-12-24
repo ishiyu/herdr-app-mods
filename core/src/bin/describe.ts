@@ -5,25 +5,15 @@
 // usage: describe <project のフォルダ> <何を扱う project かを 1 行で>
 //        describe <project のフォルダ> --clear
 import { resolve } from "node:path";
+import { reject, usage } from "../lib/cli.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
-import { isFile, readProjectConfig } from "../lib/project-config.ts";
+import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { isBlank } from "../lib/text.ts";
 
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  const self = process.argv[1];
-  console.error(`usage: ${self} <project のフォルダ> <何を扱う project かを 1 行で>`);
-  console.error(`       ${self} <project のフォルダ> --clear`);
-  process.exit(1);
-}
-
-function reject(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
+const USAGE = ["<project のフォルダ> <何を扱う project かを 1 行で>", "<project のフォルダ> --clear"];
 
 function main(args: string[]): void {
-  if (args.length !== 2 || !isFile(`${args[0]}/project.json`)) usage();
+  if (args.length !== 2 || !isFileOrThrow(`${args[0]}/project.json`)) usage(USAGE);
   const [dir, text] = args;
   const path = resolve(dir, "project.json");
 

@@ -4,7 +4,7 @@
 // 記録には 1 行が数 MB の行（api-request-blob・user）があるので、bash の版（grep で拾ってから jq）と同じく、見る種類の行だけを
 // 取り出してから JSON として読む。書きかけの行は JSON として読めないので飛ばす（jq の fromjson? と同じ）
 import { readFileSync } from "node:fs";
-import { compareCodePoints, isFile, visibleNames } from "./find-projects.ts";
+import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
 import { jqField } from "./jq.ts";
 
 type Line = Record<string, unknown>;
@@ -17,7 +17,7 @@ export function transcriptOf(session: string): string | null {
   // bash の glob と同じく名前の順に見る
   for (const name of visibleNames(`${config}/projects`).sort(compareCodePoints)) {
     const file = `${config}/projects/${name}/${session}.jsonl`;
-    if (isFile(file)) return file;
+    if (isReachableFile(file)) return file;
   }
   return null;
 }

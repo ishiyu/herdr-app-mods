@@ -7,41 +7,23 @@
 //
 // usage: close-question <project のフォルダ> <thread の id> <結末>
 //        close-question <project のフォルダ> <thread の id> --answer <thread に送った本文>
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
+import { reject, usage } from "../lib/cli.ts";
+import { isFileOrThrow } from "../lib/project-config.ts";
 
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(`usage: ${process.argv[1]} <project のフォルダ> <thread の id> (<結末> | --answer <thread に送った本文>)`);
-  process.exit(1);
-}
-
-function reject(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
-
-// 前の bash の版の [[ -f ]] と同じく、無い・途中がフォルダでないものはファイルでないとみなす
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return false;
-    throw e;
-  }
-}
+const USAGE = ["<project のフォルダ> <thread の id> (<結末> | --answer <thread に送った本文>)"];
 
 function main(args: string[]): void {
   // 本文を付け忘れた --answer を、結末の文として受けない
   const answered = args.length === 4 && args[2] === "--answer";
-  if (!((args.length === 3 && args[2] !== "--answer") || answered)) usage();
-  if (!isFile(`${args[0]}/project.json`)) usage();
+  if (!((args.length === 3 && args[2] !== "--answer") || answered)) usage(USAGE);
+  if (!isFileOrThrow(`${args[0]}/project.json`)) usage(USAGE);
   const projectDir = resolve(args[0]);
   const threadId = args[1];
   const dir = `${projectDir}/threads/${threadId}`;
-  if (!/^t[0-9]+$/.test(threadId) || !isFile(`${dir}/thread.json`)) {
+  if (!/^t[0-9]+$/.test(threadId) || !isFileOrThrow(`${dir}/thread.json`)) {
     reject(`thread ${threadId} がありません（${dir}/thread.json が無い）`);
   }
   const heading = answered ? "回答" : "結末";
@@ -50,7 +32,7 @@ function main(args: string[]): void {
 
   const question = `${dir}/question.md`;
   // 同じ件で 2 回呼ばれても（message の後に coordinator が手で呼んだ、など）失敗にしない
-  if (!isFile(question)) {
+  if (!isFileOrThrow(question)) {
     console.log(`thread ${threadId} に未回答の質問はありません（${question} が無い）`);
     return;
   }

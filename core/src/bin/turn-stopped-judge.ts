@@ -20,7 +20,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { hostSelf, hostShowReport, type HostDone } from "../lib/host.ts";
 import { claudeProjectDir, hookField, readHookInput } from "../lib/hook-input.ts";
-import { isFile } from "../lib/project-config.ts";
+import { isFileOrThrow } from "../lib/project-config.ts";
 import {
   clearCurrentReport,
   currentReportOf,
@@ -121,11 +121,11 @@ function main(): number {
   if (currentReportOf(dir) !== "") return 0;
   // 報告がまだ無ければ付け直すものも無い
   const statusPath = `${dir}/status.json`;
-  if (!isFile(statusPath)) return 0;
+  if (!isFileOrThrow(statusPath)) return 0;
   if (readStatusJson(statusPath).status !== "done") return 0;
   // 返事の文の無いターン（取り消した・ツールだけで終えた）は、返事だけのターンと言えないので付け直さない
   if (lastMessage === "") return 0;
-  if (transcript === "" || !isFile(transcript)) {
+  if (transcript === "" || !isFileOrThrow(transcript)) {
     console.error(`会話の記録（${transcript || "hook の入力に transcript_path が無い"}）を読めないので、done の報告の印を付け直していません`);
     return 1;
   }

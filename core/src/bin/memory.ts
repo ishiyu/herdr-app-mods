@@ -19,8 +19,9 @@
 //   1. `<名前>` — <外す理由>
 //   ## 要約を直す
 //   2. `<名前>` — <新しい要約>
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { reject, usage } from "../lib/cli.ts";
 import {
   countChars,
   indexEntry,
@@ -31,6 +32,7 @@ import {
   SUMMARY_MAX_CHARS,
   summaryOf,
 } from "../lib/memory-index.ts";
+import { isFileOrThrow } from "../lib/project-config.ts";
 
 type Kind = "archive" | "summary";
 // label は失敗の出力で件を示す呼び名
@@ -42,29 +44,9 @@ const CANDIDATE_ITEM = /^(?<n>[0-9]+)\. `(?<name>[^`]+)` — (?<text>.*)$/s;
 const LEADING_SPACE = /^\p{White_Space}+/u;
 const TRAILING_SPACE = /\p{White_Space}+$/u;
 
-function usage(): never {
-  // 前の bash の版の $0 と同じく、呼ばれた入口のパスを出す
-  console.error(
-    `usage: ${process.argv[1]} <project のフォルダ> (archive <名前>... | summary <名前> <新しい要約>... | apply (all | <番号> | <番号>-<番号>)... [--except <番号>...] | apply none | check | long)`,
-  );
-  process.exit(1);
-}
-
-function reject(message: string): never {
-  console.error(message);
-  process.exit(1);
-}
-
-// 前の bash の版の [[ -f ]] と同じく、無い・途中がフォルダでないものはファイルでないとみなす
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return false;
-    throw e;
-  }
-}
+const USAGE = [
+  "<project のフォルダ> (archive <名前>... | summary <名前> <新しい要約>... | apply (all | <番号> | <番号>-<番号>)... [--except <番号>...] | apply none | check | long)",
+];
 
 // 要約は前後の空白を除いて使う
 function trimmed(text: string): string {
@@ -96,7 +78,7 @@ function addOp(ops: Op[], problems: string[], kind: Kind, given: string, text: s
 function validate(paths: Paths, ops: Op[], problems: string[]): void {
   for (const op of ops) {
     if (op.kind !== "archive") continue;
-    if (!isFile(`${paths.memory}/${op.name}.md`)) {
+    if (!isFileOrThrow(`${paths.memory}/${op.name}.md`)) {
       problems.push(`${op.label}: memory/${op.name}.md がありません`);
     } else if (existsSync(`${paths.memory}/archive/${op.name}.md`)) {
       problems.push(`${op.label}: memory/archive/${op.name}.md が既にあります（前に外した同じ名前の memory）`);
@@ -173,7 +155,7 @@ function rejectWithoutCandidates(paths: Paths): never {
 
 // 候補のファイルを読む。読めない行は problems に足す
 function readCandidates(paths: Paths, problems: string[]): Candidate[] {
-  if (!isFile(paths.candidates)) rejectWithoutCandidates(paths);
+  if (!isFileOrThrow(paths.candidates)) rejectWithoutCandidates(paths);
   const candidates: Candidate[] = [];
   const seen = new Set<number>();
   let kind: Kind | null = null;
@@ -263,7 +245,7 @@ function selectNumbers(specs: string[], candidates: Candidate[]): Set<number> {
 }
 
 function main(args: string[]): void {
-  if (args.length < 2 || !isFile(`${args[0]}/project.json`)) usage();
+  if (args.length < 2 || !isFileOrThrow(`${args[0]}/project.json`)) usage(USAGE);
   const project = resolve(args[0]);
   const action = args[1];
   const rest = args.slice(2);
@@ -273,13 +255,13 @@ function main(args: string[]): void {
     index: `${project}/memory/MEMORY.md`,
     candidates: `${project}/${MEMORY_CANDIDATES_FILE}`,
   };
-  if (!isFile(paths.index)) reject(`${paths.index} がありません`);
+  if (!isFileOrThrow(paths.index)) reject(`${paths.index} がありません`);
 
   const ops: Op[] = [];
   const problems: string[] = [];
   switch (action) {
     case "archive": {
-      if (rest.length < 1) usage();
+      if (rest.length < 1) usage(USAGE);
       for (const name of rest) addOp(ops, problems, "archive", name, "", `\`${name}\``);
       validate(paths, ops, problems);
       stopIfProblems(
@@ -291,7 +273,7 @@ function main(args: string[]): void {
       return;
     }
     case "summary": {
-      if (rest.length < 2 || rest.length % 2 !== 0) usage();
+      if (rest.length < 2 || rest.length % 2 !== 0) usage(USAGE);
       for (let i = 0; i < rest.length; i += 2) addOp(ops, problems, "summary", rest[i], rest[i + 1], `\`${rest[i]}\``);
       validate(paths, ops, problems);
       stopIfProblems(
@@ -303,10 +285,10 @@ function main(args: string[]): void {
       return;
     }
     case "apply": {
-      if (rest.length < 1) usage();
+      if (rest.length < 1) usage(USAGE);
       if (rest[0] === "none") {
-        if (rest.length !== 1) usage();
-        if (!isFile(paths.candidates)) rejectWithoutCandidates(paths);
+        if (rest.length !== 1) usage(USAGE);
+        if (!isFileOrThrow(paths.candidates)) rejectWithoutCandidates(paths);
         unlinkSync(paths.candidates);
         markTidied(paths);
         console.log("候補をどれも行わず、候補のファイルを消しました");
@@ -338,7 +320,7 @@ function main(args: string[]): void {
       return;
     }
     case "check": {
-      if (rest.length !== 0) usage();
+      if (rest.length !== 0) usage(USAGE);
       const candidates = readCandidates(paths, problems);
       stopIfProblems(problems, "候補のファイルを直してから、もう一度 check を呼んでください");
       for (const c of candidates) addOp(ops, problems, c.kind, c.name, c.text, `${c.no} 番 \`${c.name}\``);
@@ -353,7 +335,7 @@ function main(args: string[]): void {
       return;
     }
     case "long": {
-      if (rest.length !== 0) usage();
+      if (rest.length !== 0) usage(USAGE);
       const long = splitLines(readFileSync(paths.index, "utf8")).flatMap((line) => {
         const entry = indexEntry(line);
         if (entry === null) return [];
@@ -369,7 +351,7 @@ function main(args: string[]): void {
       return;
     }
     default:
-      usage();
+      usage(USAGE);
   }
 }
 

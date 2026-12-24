@@ -9614,6 +9614,55 @@ test_ts_calls_hc_only_through_host() {
   eq "" "$found" "hc を直接起動する TS"
 }
 
+# --- TS のコマンドの共通の部品（lib/cli.ts の usage・reject と、lib/project-config.ts の isFileOrThrow）
+
+# 引数なしで呼んだときの usage の文字と終了コードは、部品を lib/cli.ts にまとめる前（6320be5）と同じ。
+# resend-reports だけは終了コードが 2（呼び出し元の watch・report は終了コードを見ない）
+test_ts_commands_keep_usage_text_and_exit_code() {
+  local name expected code
+  while IFS="@" read -r name code expected; do
+    "$BIN/$name" 2> "$T/err" > /dev/null
+    eq "$code" "$?" "$name の usage の終了コード"
+    eq "$(printf '%b' "$expected")" "$(cat "$T/err")" "$name の usage"
+  done <<EOF
+describe@1@usage: $BIN/describe <project のフォルダ> <何を扱う project かを 1 行で>\n       $BIN/describe <project のフォルダ> --clear
+umbrella@1@usage: $BIN/umbrella <project のフォルダ> <owner/repo#番号 | issue の URL>\n       $BIN/umbrella <project のフォルダ> --clear
+connectors@1@usage: $BIN/connectors <project のフォルダ> [on | off]
+ask@1@usage: $BIN/ask <project のフォルダ> <題名> <質問のファイル>
+close-question@1@usage: $BIN/close-question <project のフォルダ> <thread の id> (<結末> | --answer <thread に送った本文>)
+memory@1@usage: $BIN/memory <project のフォルダ> (archive <名前>... | summary <名前> <新しい要約>... | apply (all | <番号> | <番号>-<番号>)... [--except <番号>...] | apply none | check | long)
+next-actions@1@usage: $BIN/next-actions <project のフォルダ>
+report@1@usage: $BIN/report <done|blocked|needs-you|waiting> <要約> [--within <分>] [--detail-file <Markdown のファイル>]\n  --within は waiting のときだけ必須（完了見込みまでの分数）\n  --detail-file は done のときは必須（見出し「確認した根拠」「前提との食い違い」の欄が要る）
+projects@1@usage: $BIN/projects <自分の project のフォルダ>
+thread-count@1@usage: $BIN/thread-count <自分の project のフォルダ> [日数（1〜366。既定 14）]
+resend-reports@2@usage: $BIN/resend-reports <project のフォルダ> [<thread の id>]
+overview@1@usage: $BIN/overview <project のフォルダ>
+umbrella-status@1@usage: $BIN/umbrella-status <project のフォルダ>
+EOF
+}
+
+# 引数のフォルダの project.json の有無を調べられない（フォルダに権限が無い）ときは、usage やスタックトレースではなく、
+# <コマンド名>: <理由> の 1 行と終了コード 1 で止まる
+test_ts_commands_report_unreadable_project_json_in_one_line() {
+  local locked="$T/locked"
+  mkdir -p "$locked"
+  echo '{"name":"locked"}' > "$locked/project.json"
+  chmod 000 "$locked"
+  # 権限を戻さないと、setup の後始末（rm -rf）がフォルダの中を消せない
+  trap 'chmod 755 "$T/locked"; rm -rf "$T"' EXIT
+  local args argv name lines
+  for args in "describe|説明" "umbrella|me/demo#1" "connectors" "ask|題名|$T/question.md" "close-question|t001|結末" \
+    "memory|check" "next-actions" "overview" "umbrella-status" "projects" "thread-count" "resend-reports"; do
+    IFS='|' read -ra argv <<< "$args"
+    name="${argv[0]}"
+    "$BIN/$name" "$locked" "${argv[@]:1}" 2> "$T/err" > /dev/null
+    eq 1 "$?" "$name の終了コード"
+    lines="$(wc -l < "$T/err" | tr -d ' ')"
+    eq 1 "$lines" "$name の stderr の行数（$(cat "$T/err")）"
+    [[ "$(cat "$T/err")" == "$name: EACCES: "*"$locked/project.json"* ]] || ng "$name の理由: $(cat "$T/err")"
+  done
+}
+
 # --- herdr-mod/src/bin/（Herdr アプリの画面の側）
 
 test_herdr_open_list_closes_old_pane_and_prints_new_pane() {
