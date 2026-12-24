@@ -6246,6 +6246,45 @@ test_describe_rejects_bad_input() {
   eq '{"name":"demo","coordinator":{}}' "$(jq -c . "$PROJECT/project.json")" "失敗では書かない"
 }
 
+# bun の版の出力の文・終了コード・project.json の書き方は、前の bash の版（jq で書き換えて write_line で書く）と同じ
+test_describe_keeps_messages_and_format_of_bash_version() {
+  mkdir -p "$PROJECT"
+  printf '%s\n' '{"name":"demo","description":"前の説明","coordinator":{"terminal":"t100","ids":[1,2]},"empty":{},"list":[],"umbrella":"me/demo#1"}' > "$PROJECT/project.json"
+  cp "$PROJECT/project.json" "$T/orig"
+  local out
+  out="$("$BIN/describe" "$PROJECT" "新しい説明")" || ng "describe が失敗"
+  eq "説明: 新しい説明" "$out" "書いたときの出力"
+  jq --arg description "新しい説明" '.description = $description' "$T/orig" > "$T/expected"
+  cmp -s "$T/expected" "$PROJECT/project.json" || ng "書いた project.json が jq の出力と違う: $(cat "$PROJECT/project.json")"
+  cp "$T/orig" "$PROJECT/project.json"
+  out="$("$BIN/describe" "$PROJECT" --clear)" || ng "--clear が失敗"
+  eq "説明を外しました" "$out" "外したときの出力"
+  jq 'del(.description)' "$T/orig" > "$T/expected"
+  cmp -s "$T/expected" "$PROJECT/project.json" || ng "外した project.json が jq の出力と違う: $(cat "$PROJECT/project.json")"
+
+  # 全角の空白 1 字と改行 1 字（bash 3.2 の $'…' は \u を読まないので字をそのまま書く）
+  local text
+  for text in "　" $'\n'; do
+    "$BIN/describe" "$PROJECT" "$text" 2> "$T/err" > /dev/null
+    eq 1 "$?" "空白だけの説明の終了コード"
+    eq "説明が空です" "$(cat "$T/err")" "空白だけの説明の理由"
+  done
+  "$BIN/describe" "$PROJECT" $'1 行目\n2 行目' 2> "$T/err" > /dev/null
+  eq 1 "$?" "改行を含む説明の終了コード"
+  eq "説明は 1 行で書いてください（改行があります）" "$(cat "$T/err")" "改行を含む説明の理由"
+  local usage="usage: $BIN/describe <project のフォルダ> <何を扱う project かを 1 行で>
+       $BIN/describe <project のフォルダ> --clear"
+  echo '{}' > "$T/file"
+  local args argv
+  for args in "$PROJECT" "$PROJECT|説明|余り" "$T/nowhere|説明" "$T/file|説明"; do
+    IFS='|' read -ra argv <<< "$args"
+    "$BIN/describe" "${argv[@]}" 2> "$T/err" > /dev/null
+    eq 1 "$?" "引数 [$args] の終了コード"
+    eq "$usage" "$(cat "$T/err")" "引数 [$args] の usage"
+  done
+  eq "$(jq -c 'del(.description)' "$T/orig")" "$(jq -c . "$PROJECT/project.json")" "拒んだときは書かない"
+}
+
 # --- connectors
 
 # 欄の無い既存の project（読み込む）から off・on と変える
@@ -9015,12 +9054,17 @@ test_project_json_kept_when_write_fails() {
     | .umbrella = "ishiyu/demo#4" | .umbrellaTitle = "前の題名"' "$PROJECT/project.json" > "$T/keep"
   cp "$T/keep" "$PROJECT/project.json"
   replace_fails_for project.json
+  # describe は bun で動き mv を呼ばないので、一時ファイルを置くフォルダに書けなくして失敗させる。project.json 自体は書けるので、
+  # 直接上書きする実装は失敗せずに書き換える。置き換えだけが失敗したときに一時ファイルを消すことは tests/json-file.test.ts
+  chmod u-w "$PROJECT"
   fails "$BIN/describe" "$PROJECT" "新しい説明"
-  [[ "$ERR" == *"No space left on device"* ]] || ng "失敗の理由が出ていない: $ERR"
+  [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$PROJECT/project.json" "$T/keep" "describe"
   fails "$BIN/describe" "$PROJECT" --clear
   kept_original "$PROJECT/project.json" "$T/keep" "describe --clear"
+  chmod u+w "$PROJECT"
   fails "$BIN/connectors" "$PROJECT" off
+  [[ "$ERR" == *"No space left on device"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$PROJECT/project.json" "$T/keep" "connectors off"
   fails "$BIN/connectors" "$PROJECT" on
   kept_original "$PROJECT/project.json" "$T/keep" "connectors on"
