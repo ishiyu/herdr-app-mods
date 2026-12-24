@@ -428,6 +428,90 @@ test_open_rejects_bad_name() {
   fails open_project --config-dir
 }
 
+# 別の terminal（t101）から open を打つ
+open_from_other_terminal() {
+  (cd "$REPO" && HC_TERMINAL_ID=t101 HERDR_SESSION=s1 HOME="$T/home" "$BIN/open" demo "$@")
+}
+# t100 で coordinator を開いた後の、断ったときに変わっていないはずの写しを取る。coordinator の plugin と prompt は、開けば
+# 雛形から書き直されて印が消える。skill の一覧のファイルは、開けば雛形から作り直される
+snapshot_opened_project() {
+  open_project 2>/dev/null || ng "open が失敗"
+  echo "書き換えた" >> "$PROJECT/coordinator-plugin/commands/umbrella.md"
+  echo "書き換えた" >> "$PROJECT/coordinator-prompt.md"
+  echo 4242 > "$PROJECT/watch.pid"
+  rm "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt"
+  cp "$PROJECT/project.json" "$T/project-before.json"
+  rm "$STUB_STATE/claude-args.json"
+  : > "$STUB_LOG"
+}
+# 断った open が何も書き換えず、claude も見張りも起動していない
+refused_open_kept_project() {
+  cmp -s "$T/project-before.json" "$PROJECT/project.json" || ng "project.json を書き換えた: $(cat "$PROJECT/project.json")"
+  grep -q '書き換えた' "$PROJECT/coordinator-plugin/commands/umbrella.md" || ng "coordinator の plugin を書き直した"
+  grep -q '書き換えた' "$PROJECT/coordinator-prompt.md" || ng "coordinator の prompt を書き直した"
+  eq 4242 "$(cat "$PROJECT/watch.pid")" "watch.pid"
+  [[ ! -e "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt" ]] || ng "skill の一覧のファイルを作った"
+  [[ -z "$(find "$PROJECT" -maxdepth 1 -name '.coordinator-plugin.*')" ]] || ng "展開の途中のフォルダを作った"
+  [[ ! -e "$STUB_STATE/claude-args.json" ]] || ng "claude を起動した"
+  not_logged '["hc","run"'
+  not_logged '"pane.split"'
+}
+
+# 同じ project の coordinator が別の terminal で動いていれば、2 つ目を起動せずに断り、動いている terminal を示す（#102）。
+# 開くと coordinator.terminal と見張りが新しい方に付け替わり、前の方に知らせが届かなくなる
+test_open_refuses_while_coordinator_runs_in_other_terminal() {
+  snapshot_opened_project
+  coordinator_alive
+  fails open_from_other_terminal
+  refused_open_kept_project
+  [[ "$ERR" == *"terminal t100 で動いている"* ]] || ng "動いている terminal を示していない: $ERR"
+  [[ "$ERR" == *"/pj:exit"* ]] || ng "続け方を示していない: $ERR"
+}
+
+# --new は新しい会話で開くのであって、2 つ目を開くのではない
+test_open_new_refuses_while_coordinator_runs_in_other_terminal() {
+  snapshot_opened_project
+  coordinator_alive
+  fails open_from_other_terminal --new
+  refused_open_kept_project
+  [[ "$ERR" == *"terminal t100 で動いている"* ]] || ng "動いている terminal を示していない: $ERR"
+}
+
+# hc から読めないときに動いていないとみなすと、2 つ目を起こしうる
+test_open_refuses_when_coordinator_terminal_unreadable() {
+  snapshot_opened_project
+  coordinator_alive
+  touch "$STUB_STATE/get-error"
+  fails open_from_other_terminal
+  refused_open_kept_project
+  [[ "$ERR" == *"terminal t100 の状態を読めなかった"* ]] || ng "読めなかった旨と terminal を示していない: $ERR"
+}
+
+# 記録された terminal で claude が終わり、open を打ったシェルだけが残っていれば、別の terminal から開ける
+test_open_from_other_terminal_after_coordinator_exited() {
+  open_project 2>/dev/null || ng "open が失敗"
+  coordinator_alive
+  local exited
+  exited="$(jq '.foreground.argv = ["zsh"]' "$STUB_STATE/get-t100.json")"
+  printf '%s\n' "$exited" > "$STUB_STATE/get-t100.json"
+  rm "$STUB_STATE/claude-args.json"
+  open_from_other_terminal 2>/dev/null || ng "claude の終わった terminal が記録されていると開けない"
+  eq "t101" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "coordinator の terminal"
+  [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
+}
+
+# 記録された terminal そのもので打ったなら、その前面はこの open で、coordinator は動いていない。hc の記録が前の claude の
+# ままでも確かめずに開く
+test_open_in_recorded_terminal_skips_running_check() {
+  open_project 2>/dev/null || ng "open が失敗"
+  coordinator_alive
+  rm "$STUB_STATE/claude-args.json"
+  : > "$STUB_LOG"
+  open_project 2>/dev/null || ng "記録された terminal で開き直せない"
+  not_logged '["hc","get","t100"'
+  [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
+}
+
 # --- Claude の設定フォルダ（アカウント）
 
 # 設定フォルダを持たない project の coordinator は、open を打った terminal に CLAUDE_CONFIG_DIR があっても外して起動する
