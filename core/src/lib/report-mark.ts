@@ -1,6 +1,6 @@
 // 報告の印と、入力の hook が残すファイルの読み書き。_lib.sh の CURRENT_REPORT_FILE・INPUT_ID_FILE・INPUT_SIZE_FILE・
 // current_report_of・set_current_report・clear_current_report・show_report_or_warn・write_line・append_kept_line の写しで、
-// bash のコマンド（cleanup・message など）が使うので bash の側も残る。変えるときは両方を直す。
+// bash のコマンド（cleanup・launch_thread など）が使うので bash の側も残る。変えるときは両方を直す。
 // 印とファイルの意味（誰が置き、誰が読むか）は _lib.sh の説明のとおり
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { localStampWithOffset } from "./clock.ts";
