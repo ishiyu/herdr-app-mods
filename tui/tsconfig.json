@@ -7,7 +7,8 @@
     "module": "nodenext",
     "target": "esnext",
     "types": ["node"],
-    // screen.ts・markdown.ts が import する中核の state.js・answer.js・question-view.js の型を JS から読むため。JS 自体は include に入れず、検査もしない（checkJs は既定の false）
+    // screen.ts・markdown.ts が import する中核の state.js・answer.js・question-view.js の型を JS から読むため。JS 自体は include に入れない（include は core/tsconfig.json）。
+    // checkJs は既定の false だが、先頭に // @ts-check を置いた state.js・answer.js は、import したこの検査でも中身まで検査される
     "allowJs": true
   },
   "include": ["src/**/*.ts", "tests/*.test.ts"]

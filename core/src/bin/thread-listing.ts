@@ -9,8 +9,8 @@ import { type Thread, ThreadFiles } from "./thread-files.ts";
 // hostTerminals の待ちの上限。host の一覧と、動いている thread の terminal の数だけの様子の読み取りにかかる時間より十分長くする
 const HOST_TIMEOUT_MS = 10000;
 
-// state.js の rowsOf の 1 行。terminal は動いている terminal の様子（無ければ null）
-export type Row = { thread: Thread; terminal: { address: string; status?: unknown } | null; group: string; summary: string };
+// state.js の rowsOf の 1 行（型は state.js の JSDoc が持つ）。pj-ls.ts・status.ts はここから import する
+export type { Row } from "../state.js";
 
 // thread が持つ terminal の番号（重なりを除く）
 function addressesOf(threads: Thread[]): string[] {

@@ -188,8 +188,9 @@ test("引数の数が違う・project.json が無いときは usage で 1。読�
 
 // --- 出力を組み立てる関数に、rowsOf の行を直接渡す
 
+// thread.json の中身を渡すので threadOf は null を返さない
 function thread(id: string, terminal: string, status: Record<string, unknown> | null, current: string | null = null) {
-  return threadOf({ thread: JSON.stringify({ id, title: `題 ${id}`, terminal }), status: status === null ? null : JSON.stringify(status), question: null, current });
+  return threadOf({ thread: JSON.stringify({ id, title: `題 ${id}`, terminal }), status: status === null ? null : JSON.stringify(status), question: null, current })!;
 }
 
 function input(rows: Row[], now: Date, extra: Partial<StatusInput> = {}): StatusInput {
