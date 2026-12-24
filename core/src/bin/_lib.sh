@@ -1,4 +1,4 @@
-# answer / cleanup / pj / turn-stopped など、bash のコマンドが source する共通の関数。単体では実行しない。
+# answer / pj / turn-stopped など、bash のコマンドが source する共通の関数。単体では実行しない。
 # shellcheck shell=bash
 
 # shellcheck source=SCRIPTDIR/_host.sh
@@ -14,7 +14,7 @@ claude_config_dir_of() { # <project のフォルダ>
 }
 
 # project が設定フォルダを持つなら、このスクリプトと子の環境の CLAUDE_CONFIG_DIR にする。会話の記録（transcript_of）・
-# auto-memory の索引・skill の一覧を、project の claude が書くフォルダで引き、子の claude -p（cleanup の要約など）を同じ
+# auto-memory の索引・skill の一覧を、project の claude が書くフォルダで引き、子の claude -p を同じ
 # アカウントで動かすため。hc run で起動されたもの（見張りなど）は、呼び出し元の環境変数を受け取らない。
 # 持たない project では環境に触れない（coordinator の環境は open が外し、hc run の子にはもともと無い）
 use_claude_config_of() { # <project のフォルダ>

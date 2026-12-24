@@ -2,7 +2,7 @@
 // 読み替えを確かめる。bin のコマンドを通した呼ばれ方は tests/run.sh の偽物の hc（stubs/hc）で確かめる
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -128,6 +128,29 @@ test("hostKill は stdout に ignore を渡すと hc の出力を捨て、渡さ
   };
   assert.equal(killOutput('"t1", "ignore"'), "");
   assert.equal(killOutput('"t1"'), '{"ok":true}\n');
+});
+
+test("hostKillCaptured・hostRemoveCaptured は hc の出力を呼び出し元の stdout に流さず、失敗したときだけ stdout と stderr を返す", () => {
+  put("out-kill", '{"address":"t1","state":"finished"}\n');
+  put("out-rm", '{"error":{"kind":"still_running"}}\n');
+  put("exit-rm", "1");
+  const host = fileURLToPath(new URL("../src/lib/host.ts", import.meta.url));
+  // 子のプロセスで呼び、子の stdout に hc の出力が出ていないことと、返した値を見る
+  writeFileSync(
+    join(fake, "captured.ts"),
+    `import { hostKillCaptured, hostRemoveCaptured } from ${JSON.stringify(host)};\n` +
+      `process.stderr.write(JSON.stringify([hostKillCaptured("t1"), hostRemoveCaptured("t1")]));\n`,
+  );
+  const child = spawnSync(process.execPath, [join(fake, "captured.ts")], { encoding: "utf8" });
+  assert.equal(child.stdout, "");
+  assert.deepEqual(JSON.parse(child.stderr), [
+    { ok: true },
+    { ok: false, code: 1, output: '{"error":{"kind":"still_running"}}\nhc rm failed' },
+  ]);
+  assert.deepEqual(calls().slice(-2), [
+    ["kill", "t1"],
+    ["rm", "t1"],
+  ]);
 });
 
 test("hostGet は terminal が無ければ終了コード 3 を返し、ほかの失敗はその終了コードを返す", () => {

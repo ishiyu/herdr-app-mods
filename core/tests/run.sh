@@ -4891,6 +4891,62 @@ test_cleanup_keeps_reports_when_summary_fails() {
   done
 }
 
+# 要約を待つ間に止められても、lock と要約の一時フォルダを残さない。lock が残ると、持ち主の PID が使い回されるまで、
+# 見張りの --pr-merged が 75 で断り続ける
+test_cleanup_releases_lock_and_temp_files_when_terminated() {
+  open_project 2>/dev/null
+  done_thread t900
+  put_report t001 20260101T000100Z-needs-you.md "$STAGE1"
+  put_report t001 20260101T000200Z-done.md "$STAGE2"
+  # 要約の claude -p が終わらない形。偽物の claude は関数でなくスクリプトなので、PATH の先に置いて差し替える
+  mkdir -p "$T/slow-bin" "$T/cleanup-tmp"
+  cat > "$T/slow-bin/claude" <<'EOF'
+#!/usr/bin/env bash
+touch "$STUB_STATE/claude-started"
+while [[ ! -e "$STUB_STATE/claude-release" ]]; do /bin/sleep 0.1; done
+EOF
+  chmod +x "$T/slow-bin/claude"
+  cleanup >/dev/null
+  TMPDIR="$T/cleanup-tmp" PATH="$T/slow-bin:$PATH" "$BIN/cleanup" "$PROJECT" t001 >/dev/null 2>&1 &
+  local pid=$! code=0 i
+  for ((i = 0; i < 100; i++)); do
+    [[ -e "$STUB_STATE/claude-started" ]] && break
+    /bin/sleep 0.1
+  done
+  [[ -e "$STUB_STATE/claude-started" ]] || ng "要約の claude -p を起動していない"
+  [[ -d "$PROJECT/cleanup.lock" && -n "$(ls -A "$T/cleanup-tmp")" ]] || ng "lock か要約の一時フォルダが無い"
+  kill -TERM "$pid"
+  wait "$pid" || code=$?
+  touch "$STUB_STATE/claude-release"
+  eq 143 "$code" "止められたときの終了コード"
+  [[ ! -e "$PROJECT/cleanup.lock" ]] || ng "lock が残っている"
+  eq "" "$(ls -A "$T/cleanup-tmp")" "要約の一時フォルダ"
+}
+
+# lock を待つ 1 秒は本物の時間で待ち、PATH の sleep を使わない。テストの偽物の sleep（すぐ返る）を通ると、待つ間ずっと
+# 空回りして CPU を使い続ける。待っている間に lock が外れたら、取って片付ける
+test_cleanup_waits_for_lock_in_real_time() {
+  open_project 2>/dev/null
+  done_thread t900
+  cleanup >/dev/null
+  mkdir "$PROJECT/cleanup.lock"
+  echo $$ > "$PROJECT/cleanup.lock/pid"
+  mkdir -p "$T/count-bin"
+  cat > "$T/count-bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$STUB_STATE/path-sleep-calls"
+EOF
+  chmod +x "$T/count-bin/sleep"
+  PATH="$T/count-bin:$PATH" "$BIN/cleanup" "$PROJECT" t001 > "$T/out" 2>&1 &
+  local pid=$! code=0
+  /bin/sleep 2
+  rm -rf "$PROJECT/cleanup.lock"
+  wait "$pid" || code=$?
+  eq 0 "$code" "lock が外れた後の片付けの終了コード（$(cat "$T/out")）"
+  [[ -d "$PROJECT/threads/.deleted/t001" ]] || ng "lock が外れた後に片付けていない"
+  [[ ! -e "$STUB_STATE/path-sleep-calls" ]] || ng "PATH の sleep で待った（$(wc -l < "$STUB_STATE/path-sleep-calls") 回）"
+}
+
 # 片付け済みの thread（写しを減らす処理ができる前に .deleted へ移したもの）を作る
 deleted_thread() { # <thread の id>
   local dir="$PROJECT/threads/.deleted/$1"
@@ -7618,7 +7674,7 @@ test_handoff_prompt_leaves_finished_threads_to_handoff() {
     # 残った thread は引き継いだ後の会話が status.json で読むので、progress には書かせない
     ! grep -qF '片付けていない thread' "$command" || ng "${command##*/} で progress に片付けていない thread を書かせている"
   done
-  grep -qF '## 動いている thread' "$BIN/cleanup" || ng "cleanup が「動いている thread」の節を読んでいない"
+  grep -qF '## 動いている thread' "$BIN/cleanup.ts" || ng "cleanup が「動いている thread」の節を読んでいない"
   grep -qF '終わった thread は引き継ぎで `handoff` が片付ける。会話の途中では user に頼まれたときだけ片付け' "$prompt" ||
     ng "prompt に、会話の途中で片付けない決まりが無い"
 }
@@ -9977,6 +10033,7 @@ message@1@usage: $BIN/message <project のフォルダ> <thread の id> [--chrom
 relay@1@usage: $BIN/relay <送り元の project のフォルダ> <送り先の project のフォルダ> (<本文> | --file <本文のファイル>) [--attach <ファイルかフォルダの絶対パス>]...
 relay-received@1@usage: $BIN/relay-received <自分の project のフォルダ> <送り元の project のフォルダ> <回送 id> <何の依頼として受け取り、どう進めるかを 1 行で>
 cloud-notice@2@usage: $BIN/cloud-notice <project のフォルダ> [<知らせの 1 件>...]
+cleanup@1@usage: $BIN/cleanup <project のフォルダ> [<thread の id>...]\n       $BIN/cleanup <project のフォルダ> --verbose\n       $BIN/cleanup <project のフォルダ> --merged\n       $BIN/cleanup <project のフォルダ> --discard-unmerged <thread の id>...\n       $BIN/cleanup <project のフォルダ> --deleted [<thread の id>...]
 EOF
 }
 
