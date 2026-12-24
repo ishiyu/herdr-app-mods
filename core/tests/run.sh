@@ -2569,7 +2569,7 @@ test_thread_count_skips_question_only_rows() {
   count_thread me/tools pj threads t2 "{\"kind\":\"question\",\"startedAt\":\"$(jst_started_at 0 10 0 0)\"}"
   count_thread me/tools pj threads/.deleted t3 "{\"kind\":\"question\",\"startedAt\":\"$(jst_started_at 0 11 0 0)\"}"
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj" 1)" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj" 1)" || ng "thread-count が失敗: $out"
   [[ "$out" == *"| $(jst_label 0) | 1 | 1 |"* ]] || ng "質問だけの行を数えた: $out"
   [[ "$out" == *"- model の内数: opus 1
 "* ]] || ng "model の内数: $out"
@@ -2584,7 +2584,7 @@ test_projects_recent_threads_skip_question_only_rows() {
   count_thread me/tools pj threads t4 '{"title":"自動実装の順序","kind":"question"}'
   count_thread me/tools pj threads/.deleted t5 '{"title":"回送の範囲","kind":"question"}'
   local out
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
   [[ "$out" == *"最近の thread: 通知を足す / README を直す / 最初の調査"* ]] || ng "最近の題名: $out"
 }
 
@@ -5958,7 +5958,7 @@ test_projects_lists_projects_across_repos() {
   # notify の terminal には、coordinator が終わった後のシェルが残っている
   echo '{"address":"t300","state":"live","foreground":{"argv":["/bin/zsh","-l"]}}' > "$STUB_STATE/get-t300.json"
   local out own="$T/ghq/github.com/me/tools/.local/local-projects/pj"
-  out="$("$BIN/projects" "$own")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$own")" || ng "projects が失敗"
   # 自分の project を先頭に置き、印を付ける
   [[ "$out" == "- pj（自分）
   フォルダ: $own
@@ -5987,7 +5987,7 @@ test_projects_falls_back_to_umbrella_and_recent_threads() {
   ghq_thread acme/app notify threads t11 "購読の表を作る"
   ghq_thread acme/app notify threads t2 "最初の調査"
   local out
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
   [[ "$out" == *"- notify"*"  説明: （未設定。umbrella と最近の thread の題名で代える）
   umbrella: acme/app#12 通知を届ける
   最近の thread: 購読の表を作る / メールの文面を決める / 古い調査"* ]] || ng "代わりの説明が違う: $out"
@@ -6006,7 +6006,7 @@ test_projects_skips_symlinked_worktree_and_keeps_own_outside_ghq() {
   mkdir -p "$PROJECT"
   echo '{"name":"demo","coordinator":{}}' > "$PROJECT/project.json"
   local out
-  out="$("$BIN/projects" "$PROJECT")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$PROJECT")" || ng "projects が失敗"
   [[ "$out" == "- demo（自分）
   フォルダ: $PROJECT
   repo: repo
@@ -6028,7 +6028,7 @@ test_projects_lists_projects_under_both_place_names() {
   echo '{"name":"shop","coordinator":{}}' > "$T/ghq/github.com/acme/web/.local/local-projects/shop/project.json"
   ln -s local-projects "$T/ghq/github.com/acme/web/.local/hc-projects"
   local out rest
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "projects が失敗"
   [[ "$out" == *"- search
   フォルダ: $T/ghq/github.com/acme/app/.local/local-projects/search
   repo: acme/app
@@ -6043,6 +6043,27 @@ test_projects_lists_projects_under_both_place_names() {
   フォルダ: $T/ghq/github.com/me/tools/.local/hc-projects/pj
   repo: me/tools
 "* ]] || ng "古い名前の下の自分の project: $out"
+}
+
+# ほかの repo の project.json が壊れている・オブジェクトでない・欄の型が違っても一覧は止めず、その欄が無いとみなして出す
+test_projects_tolerates_broken_project_json() {
+  echo "$T/ghq" > "$STUB_STATE/ghq-roots"
+  ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
+  ghq_project acme/app broken '{"name":'
+  ghq_project acme/app list '[]'
+  ghq_project acme/app typed '{"name":null,"coordinator":"t1","description":3}'
+  local out
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗: $out"
+  local name
+  for name in broken list typed; do
+    [[ "$out" == *"- $name
+  フォルダ: $T/ghq/github.com/acme/app/.local/local-projects/$name
+  repo: acme/app
+  coordinator: 動いていない（terminal の記録なし）
+  説明: （未設定。umbrella と最近の thread の題名で代える）"* ]] || ng "$name の出力: $out"
+  done
+  # coordinator がオブジェクトでなければ terminal の記録なしで、hc に聞かない
+  not_logged '"get"'
 }
 
 test_projects_rejects_bad_input() {
@@ -6077,7 +6098,7 @@ test_migrate_data_dir_moves_old_place_and_links_it() {
     eq "user が書いた決まり" "$(cat "$path/repo-thread-rules.md")" "$path の下の決まり"
   done
   ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
   eq 1 "$(grep -c '^- search$' <<<"$out")" "一覧に出た search の数"
   out="$("$BIN/migrate-data-dir")" || ng "2 回目の migrate-data-dir が失敗"
   eq "" "$out" "2 回目に移したもの"
@@ -6182,7 +6203,7 @@ test_thread_count_counts_by_jst_day_and_project() {
   count_thread acme/app search threads t2 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 20 8 0 0)\"}"
   count_thread acme/infra iac threads/.deleted t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 30 8 0 0)\"}"
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
   [[ "$out" == "thread の起動本数（JST の日ごと。"*"の 14 日。全 4 project のうち、期間に起動のあった 2 project を列に出す）
 
 | 日付 | pj | search | 合計 |
@@ -6213,7 +6234,7 @@ test_thread_count_takes_days_and_keeps_empty_days() {
   count_thread me/tools pj threads t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 1 12 0 0)\"}"
   count_thread me/tools pj threads t2 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 5 12 0 0)\"}"
   local own="$T/ghq/github.com/me/tools/.local/local-projects/pj" out
-  out="$("$BIN/thread-count" "$own" 3)" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$own" 3)" || ng "thread-count が失敗: $out"
   [[ "$out" == *"の 3 日。全 1 project のうち、期間に起動のあった 1 project を列に出す）
 
 | 日付 | pj | 合計 |
@@ -6224,7 +6245,7 @@ test_thread_count_takes_days_and_keeps_empty_days() {
 | 合計 | 1 | 1 |
 "* ]] || ng "3 日の表: $out"
   [[ "$out" == *"今日を含む 0.3 本"*"今日を除く 0.3 本"* ]] || ng "期間の外の日も平均に入れる: $out"
-  out="$("$BIN/thread-count" "$own" 1)" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$own" 1)" || ng "thread-count が失敗: $out"
   [[ "$out" == *"期間に起動のあった 0 project を列に出す）
 
 | 日付 | 合計 |
@@ -6245,10 +6266,10 @@ test_thread_count_reports_unreadable_project() {
   count_thread me/tools pj threads t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 0 1 0 0)\"}"
   count_thread acme/app search threads t1 '{"startedAt":'
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
   [[ "$out" == *"| $(jst_label 0) | 1 | 1 |"* ]] || ng "読める project を数えていない: $out"
   [[ "$out" == *"
-- thread.json を読めないので数えていない project: search（jq: "*"）。数えた分だけを表にしています。このことを user に伝えてください" ]] ||
+- thread.json を読めないので数えていない project: search（t1/thread.json: "*"）。数えた分だけを表にしています。このことを user に伝えてください" ]] ||
     ng "読めない project の理由: $out"
 }
 
@@ -6368,6 +6389,56 @@ test_connectors_rejects_bad_input() {
   fails "$BIN/connectors" "$T/nowhere" off
   fails "$BIN/connectors"
   eq '{"name":"demo","coordinator":{}}' "$(jq -c . "$PROJECT/project.json")" "失敗では書かない"
+}
+
+# bun の版の出力の文・終了コード・project.json の書き方は、前の bash の版（jq で書き換えて write_line で書く）と同じ
+test_connectors_keeps_messages_and_format_of_bash_version() {
+  mkdir -p "$PROJECT"
+  printf '%s\n' '{"name":"demo","coordinator":{"terminal":"t100","ids":[1,2]},"empty":{},"list":[],"count":3,"umbrella":"me/demo#1"}' > "$PROJECT/project.json"
+  cp "$PROJECT/project.json" "$T/orig"
+  local unset_text="thread の claude.ai の connector: 読み込む（on。設定が無い。この設定ができる前に作った project で、新しく作る project は off から始まる）"
+  local on_text="thread の claude.ai の connector: 読み込む（on）"
+  local out
+  out="$("$BIN/connectors" "$PROJECT")" || ng "いまの値を出せない"
+  eq "$unset_text" "$out" "欄の無い project の値"
+  # 2 つ目が空の文字列でも、いまの値を出す
+  out="$("$BIN/connectors" "$PROJECT" "")" || ng "空の値でいまの値を出せない"
+  eq "$unset_text" "$out" "空の値で出す値"
+  out="$("$BIN/connectors" "$PROJECT" off)" || ng "off が失敗"
+  eq "thread の claude.ai の connector を切るようにしました。次に起動・再開する thread から効きます（動いている thread はそのまま）。入力が減るのは新しく起動した thread からです" "$out" "off の出力"
+  jq '.threadConnectors = false' "$T/orig" > "$T/off"
+  cmp -s "$T/off" "$PROJECT/project.json" || ng "off の project.json が jq の出力と違う: $(cat "$PROJECT/project.json")"
+  out="$("$BIN/connectors" "$PROJECT")" || ng "いまの値を出せない"
+  eq "thread の claude.ai の connector: 切る（off）" "$out" "off の後の値"
+  out="$("$BIN/connectors" "$PROJECT" on)" || ng "on が失敗"
+  eq "thread の claude.ai の connector を読み込むようにしました。次に起動・再開する thread から効きます（動いている thread はそのまま）" "$out" "on の出力"
+  jq '.threadConnectors = true' "$T/off" > "$T/on"
+  cmp -s "$T/on" "$PROJECT/project.json" || ng "on の project.json が jq の出力と違う: $(cat "$PROJECT/project.json")"
+  out="$("$BIN/connectors" "$PROJECT")" || ng "いまの値を出せない"
+  eq "$on_text" "$out" "on の後の値"
+  # null は欄が無いのと同じ。false のほかの値は読み込む
+  echo '{"name":"demo","threadConnectors":null}' > "$PROJECT/project.json"
+  eq "$unset_text" "$("$BIN/connectors" "$PROJECT")" "null の値"
+  echo '{"name":"demo","threadConnectors":"yes"}' > "$PROJECT/project.json"
+  eq "$on_text" "$("$BIN/connectors" "$PROJECT")" "文字列の値"
+
+  cp "$T/orig" "$PROJECT/project.json"
+  "$BIN/connectors" "$PROJECT" false 2> "$T/err" > /dev/null
+  eq 1 "$?" "on・off のほかの値の終了コード"
+  eq "値は on か off で渡してください（受け取った値: false）。省くといまの値を出します" "$(cat "$T/err")" "on・off のほかの値の理由"
+  local usage="usage: $BIN/connectors <project のフォルダ> [on | off]"
+  echo '{}' > "$T/file"
+  local args argv
+  for args in "$PROJECT|off|余り" "$T/nowhere" "$T/nowhere|off" "$T/file" "$T/file|off"; do
+    IFS='|' read -ra argv <<< "$args"
+    "$BIN/connectors" "${argv[@]}" 2> "$T/err" > /dev/null
+    eq 1 "$?" "引数 [$args] の終了コード"
+    eq "$usage" "$(cat "$T/err")" "引数 [$args] の usage"
+  done
+  "$BIN/connectors" 2> "$T/err" > /dev/null
+  eq 1 "$?" "引数なしの終了コード"
+  eq "$usage" "$(cat "$T/err")" "引数なしの usage"
+  cmp -s "$T/orig" "$PROJECT/project.json" || ng "断ったのに project.json を書いた: $(cat "$PROJECT/project.json")"
 }
 
 # --- watch
@@ -8685,6 +8756,11 @@ make_project() { # [project.json に足す jq の式]
   echo "ishiyu/demo" > "$STUB_STATE/gh-repo"
 }
 
+# 偽物の記録の fd 9（setup）は bun の子に届かない。umbrella（bun）が起こす偽の gh には記録のファイルに書かせる
+run_umbrella() {
+  STUB_LOG_FD9='' "$BIN/umbrella" "$@"
+}
+
 # overview: 子の無い umbrella を 1 回の GraphQL で取る応答。make_project の project の名前は demo
 overview_project() {
   make_project
@@ -8774,7 +8850,7 @@ test_umbrella_registers_issue_of_project_repo() {
   make_project
   echo "通知を届ける" > "$STUB_STATE/gh-issue-title"
   local out
-  out="$("$BIN/umbrella" "$PROJECT" ishiyu/demo#5)" || ng "登録に失敗した"
+  out="$(run_umbrella "$PROJECT" ishiyu/demo#5)" || ng "登録に失敗した"
   eq "ishiyu/demo#5" "$(jq -r .umbrella "$PROJECT/project.json")" "umbrella"
   eq "通知を届ける" "$(jq -r .umbrellaTitle "$PROJECT/project.json")" "umbrellaTitle"
   eq "t100" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "ほかのフィールドが残る"
@@ -8788,40 +8864,40 @@ test_umbrella_accepts_issue_url() {
   make_project
   echo "Ishiyu/Demo" > "$STUB_STATE/gh-repo"
   echo "題名" > "$STUB_STATE/gh-issue-title"
-  "$BIN/umbrella" "$PROJECT" https://github.com/ishiyu/demo/issues/7/ >/dev/null || ng "URL で登録できない"
+  run_umbrella "$PROJECT" https://github.com/ishiyu/demo/issues/7/ >/dev/null || ng "URL で登録できない"
   eq "ishiyu/demo#7" "$(jq -r .umbrella "$PROJECT/project.json")" "umbrella"
 }
 
 test_umbrella_refuses_issue_of_other_repo() {
   make_project
   echo "題名" > "$STUB_STATE/gh-issue-title"
-  fails "$BIN/umbrella" "$PROJECT" ishiyu/other#5
+  fails run_umbrella "$PROJECT" ishiyu/other#5
   [[ "$ERR" == *"ishiyu/other"*"ishiyu/demo"* ]] || ng "理由に 2 つの repo が無い: $ERR"
   eq "null" "$(jq -r .umbrella "$PROJECT/project.json")" "umbrella を書かない"
 }
 
 test_umbrella_refuses_unreadable_issue() {
   make_project
-  fails "$BIN/umbrella" "$PROJECT" ishiyu/demo#999
+  fails run_umbrella "$PROJECT" ishiyu/demo#999
   [[ "$ERR" == *"ishiyu/demo#999 の issue を読めません"* ]] || ng "理由が違う: $ERR"
   eq "null" "$(jq -r .umbrella "$PROJECT/project.json")" "umbrella を書かない"
 }
 
 test_umbrella_rejects_bad_input() {
   make_project
-  fails "$BIN/umbrella" "$PROJECT" 5
+  fails run_umbrella "$PROJECT" 5
   [[ "$ERR" == *"owner/repo#123"* ]] || ng "形の案内が無い: $ERR"
-  fails "$BIN/umbrella" "$PROJECT" https://github.com/ishiyu/demo/pull/5
-  fails "$BIN/umbrella" "$PROJECT"
-  fails "$BIN/umbrella" "$T/nowhere" ishiyu/demo#5
-  fails "$BIN/umbrella" "$PROJECT" ishiyu/demo#5 extra
+  fails run_umbrella "$PROJECT" https://github.com/ishiyu/demo/pull/5
+  fails run_umbrella "$PROJECT"
+  fails run_umbrella "$T/nowhere" ishiyu/demo#5
+  fails run_umbrella "$PROJECT" ishiyu/demo#5 extra
   not_logged '"gh"'
 }
 
 test_umbrella_clear_removes_umbrella_and_result() {
   make_project '.umbrella = "ishiyu/demo#5" | .umbrellaTitle = "題名"'
   echo "前の結果" > "$PROJECT/next-actions.md"
-  "$BIN/umbrella" "$PROJECT" --clear >/dev/null || ng "外せない"
+  run_umbrella "$PROJECT" --clear >/dev/null || ng "外せない"
   eq '{"name":"demo","coordinator":{"terminal":"t100"}}' "$(jq -c . "$PROJECT/project.json")" "project.json"
   [[ ! -e "$PROJECT/next-actions.md" ]] || ng "前の umbrella の結果が残っている"
   not_logged '"gh"'
@@ -8831,11 +8907,78 @@ test_umbrella_change_drops_previous_result() {
   make_project '.umbrella = "ishiyu/demo#5" | .umbrellaTitle = "前の題名"'
   echo "題名" > "$STUB_STATE/gh-issue-title"
   echo "前の結果" > "$PROJECT/next-actions.md"
-  "$BIN/umbrella" "$PROJECT" ishiyu/demo#5 >/dev/null || ng "登録し直せない"
+  run_umbrella "$PROJECT" ishiyu/demo#5 >/dev/null || ng "登録し直せない"
   [[ -e "$PROJECT/next-actions.md" ]] || ng "同じ umbrella の登録し直しで結果を消した"
   eq "題名" "$(jq -r .umbrellaTitle "$PROJECT/project.json")" "題名を取り直す"
-  "$BIN/umbrella" "$PROJECT" ishiyu/demo#6 >/dev/null || ng "替えられない"
+  run_umbrella "$PROJECT" ishiyu/demo#6 >/dev/null || ng "替えられない"
   [[ ! -e "$PROJECT/next-actions.md" ]] || ng "前の umbrella の結果が残っている"
+}
+
+# bun の版の出力の文・終了コード・project.json の書き方は、前の bash の版（jq で書き換えて write_line で書く）と同じ
+test_umbrella_keeps_messages_and_format_of_bash_version() {
+  make_project
+  printf '%s\n' '{"name":"demo","umbrella":"ishiyu/demo#4","umbrellaTitle":"前の題名","coordinator":{"terminal":"t100","ids":[1,2]},"empty":{},"list":[],"count":3}' > "$PROJECT/project.json"
+  cp "$PROJECT/project.json" "$T/orig"
+  echo "通知を届ける" > "$STUB_STATE/gh-issue-title"
+  local out
+  out="$(run_umbrella "$PROJECT" ishiyu/demo#5)" || ng "登録が失敗"
+  eq "umbrella を ishiyu/demo#5「通知を届ける」にしました" "$out" "登録したときの出力"
+  jq --arg umbrella "ishiyu/demo#5" --arg title "通知を届ける" '.umbrella = $umbrella | .umbrellaTitle = $title' "$T/orig" > "$T/expected"
+  cmp -s "$T/expected" "$PROJECT/project.json" || ng "登録した project.json が jq の出力と違う: $(cat "$PROJECT/project.json")"
+  out="$(run_umbrella "$PROJECT" --clear)" || ng "--clear が失敗"
+  eq "umbrella を外しました" "$out" "外したときの出力"
+  jq 'del(.umbrella, .umbrellaTitle)' "$T/orig" > "$T/cleared"
+  cmp -s "$T/cleared" "$PROJECT/project.json" || ng "外した project.json が jq の出力と違う: $(cat "$PROJECT/project.json")"
+  # 欄の無い project に足す。gh の答えは bash の $(…) と同じく末尾の改行だけを落とし、頭の空白と途中の改行は残す
+  printf '  題名\n2 行目\n\n' > "$STUB_STATE/gh-issue-title"
+  out="$(run_umbrella "$PROJECT" https://github.com/ishiyu/demo/issues/7)" || ng "URL での登録が失敗"
+  eq "umbrella を ishiyu/demo#7「  題名
+2 行目」にしました" "$out" "題名に改行があるときの出力"
+  jq --arg umbrella "ishiyu/demo#7" --arg title $'  題名\n2 行目' '.umbrella = $umbrella | .umbrellaTitle = $title' "$T/cleared" > "$T/expected"
+  cmp -s "$T/expected" "$PROJECT/project.json" || ng "欄の無い project に足した project.json が jq の出力と違う: $(cat "$PROJECT/project.json")"
+
+  cp "$T/orig" "$PROJECT/project.json"
+  : > "$STUB_LOG"
+  local given
+  for given in 5 https://github.com/ishiyu/demo/pull/5; do
+    run_umbrella "$PROJECT" "$given" 2> "$T/err" > /dev/null
+    eq 1 "$?" "形の違う値 $given の終了コード"
+    eq "umbrella は owner/repo#123 か issue の URL で渡してください（受け取った値: ${given}）。外すときは --clear を渡します" "$(cat "$T/err")" "形の違う値 $given の理由"
+  done
+  not_logged '"gh"'
+  # gh の stderr はそのまま流す
+  touch "$STUB_STATE/gh-fails"
+  run_umbrella "$PROJECT" ishiyu/demo#5 2> "$T/err" > /dev/null
+  eq 1 "$?" "gh repo view が失敗したときの終了コード"
+  eq "gh: not logged in
+project を置いた repo（${REPO}）を gh repo view で読めません" "$(cat "$T/err")" "gh repo view が失敗したときの理由"
+  rm "$STUB_STATE/gh-fails"
+  run_umbrella "$PROJECT" ishiyu/other#5 2> "$T/err" > /dev/null
+  eq 1 "$?" "ほかの repo の issue の終了コード"
+  eq "umbrella の repo（ishiyu/other）が、project を置いた repo（ishiyu/demo）と違います。/next-actions は project を置いた checkout の repo を走査するので、ishiyu/demo の issue を指定してください" "$(cat "$T/err")" "ほかの repo の issue の理由"
+  rm "$STUB_STATE/gh-issue-title"
+  run_umbrella "$PROJECT" ishiyu/demo#999 2> "$T/err" > /dev/null
+  eq 1 "$?" "読めない issue の終了コード"
+  eq "GraphQL: Could not resolve to an issue or pull request
+ishiyu/demo#999 の issue を読めません（gh issue view が失敗）" "$(cat "$T/err")" "読めない issue の理由"
+
+  local usage="usage: $BIN/umbrella <project のフォルダ> <owner/repo#番号 | issue の URL>
+       $BIN/umbrella <project のフォルダ> --clear"
+  echo '{}' > "$T/file"
+  local args argv
+  for args in "$PROJECT" "$PROJECT|ishiyu/demo#5|余り" "$T/nowhere|ishiyu/demo#5" "$T/file|ishiyu/demo#5"; do
+    IFS='|' read -ra argv <<< "$args"
+    run_umbrella "${argv[@]}" 2> "$T/err" > /dev/null
+    eq 1 "$?" "引数 [$args] の終了コード"
+    eq "$usage" "$(cat "$T/err")" "引数 [$args] の usage"
+  done
+  run_umbrella "$PROJECT" "" 2> "$T/err" > /dev/null
+  eq 1 "$?" "空の値の終了コード"
+  eq "$usage" "$(cat "$T/err")" "空の値の usage"
+  run_umbrella 2> "$T/err" > /dev/null
+  eq 1 "$?" "引数なしの終了コード"
+  eq "$usage" "$(cat "$T/err")" "引数なしの usage"
+  cmp -s "$T/orig" "$PROJECT/project.json" || ng "断ったのに project.json を書いた: $(cat "$PROJECT/project.json")"
 }
 
 # --- next-actions
@@ -9098,24 +9241,27 @@ test_project_json_kept_when_write_fails() {
     | .umbrella = "ishiyu/demo#4" | .umbrellaTitle = "前の題名"' "$PROJECT/project.json" > "$T/keep"
   cp "$T/keep" "$PROJECT/project.json"
   replace_fails_for project.json
-  # describe は bun で動き mv を呼ばないので、一時ファイルを置くフォルダに書けなくして失敗させる。project.json 自体は書けるので、
-  # 直接上書きする実装は失敗せずに書き換える。置き換えだけが失敗したときに一時ファイルを消すことは tests/json-file.test.ts
+  # describe・connectors・umbrella は bun で動き mv を呼ばないので、一時ファイルを置くフォルダに書けなくして失敗させる。project.json
+  # 自体は書けるので、直接上書きする実装は失敗せずに書き換える。置き換えだけが失敗したときに一時ファイルを消すことは tests/json-file.test.ts
   chmod u-w "$PROJECT"
+  # 書けない間に ng で終わっても、setup の後片付けが中を消せるように書けるフォルダに戻す
+  trap 'chmod u+w "$PROJECT"; rm -rf "$T"' EXIT
   fails "$BIN/describe" "$PROJECT" "新しい説明"
   [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$PROJECT/project.json" "$T/keep" "describe"
   fails "$BIN/describe" "$PROJECT" --clear
   kept_original "$PROJECT/project.json" "$T/keep" "describe --clear"
-  chmod u+w "$PROJECT"
   fails "$BIN/connectors" "$PROJECT" off
-  [[ "$ERR" == *"No space left on device"* ]] || ng "失敗の理由が出ていない: $ERR"
+  [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$PROJECT/project.json" "$T/keep" "connectors off"
   fails "$BIN/connectors" "$PROJECT" on
   kept_original "$PROJECT/project.json" "$T/keep" "connectors on"
-  fails "$BIN/umbrella" "$PROJECT" ishiyu/demo#5
+  fails run_umbrella "$PROJECT" ishiyu/demo#5
+  [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$PROJECT/project.json" "$T/keep" "umbrella"
-  fails "$BIN/umbrella" "$PROJECT" --clear
+  fails run_umbrella "$PROJECT" --clear
   kept_original "$PROJECT/project.json" "$T/keep" "umbrella --clear"
+  chmod u+w "$PROJECT"
   fails open_project
   kept_original "$PROJECT/project.json" "$T/keep" "open の開き直し"
   # 新しく作る project では、project.json を置かずに失敗する

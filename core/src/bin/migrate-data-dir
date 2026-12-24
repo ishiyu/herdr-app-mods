@@ -4,7 +4,7 @@
 # 古いパスを覚えている会話の記録・memory・prompt（~/.claude*/projects/ の下や system-prompt.md）は書き換えず、symlink で読ませる。
 #
 # usage: migrate-data-dir [--dry-run] [<repo>...]
-#   <repo> を省くと、ghq の root（ghq root --all）の下の <root>/<host>/<owner>/<repo> をすべて見る（_lib.sh の find_projects と同じ）
+#   <repo> を省くと、ghq の root（ghq root --all）の下の <root>/<host>/<owner>/<repo> をすべて見る（lib/find-projects.ts と同じ）
 #   --dry-run  何をするかだけを出し、何も変えない
 # stdout: 移した（--dry-run なら移す）repo の置き場を 1 行ずつ
 # 終了コード: 古い名前と新しい名前の両方が実体の repo、移している間に古い名前が作り直されて symlink にできなかった repo が
