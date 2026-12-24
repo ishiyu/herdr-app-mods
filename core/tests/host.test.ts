@@ -2,9 +2,11 @@
 // 読み替えを確かめる。bin のコマンドを通した呼ばれ方は tests/run.sh の偽物の hc（stubs/hc）で確かめる
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   applyHcMessage,
   hcEventsReader,
@@ -114,6 +116,18 @@ test("各関数は _host.sh の同じ名前の関数と同じ引数で hc を呼
     ["label", "t1", "report=done", "report.at=2026-01-01T00:00:00Z"],
     ["label", "t1", "report=", "report.at="],
   ]);
+});
+
+test("hostKill は stdout に ignore を渡すと hc の出力を捨て、渡さなければ通す", () => {
+  put("out-kill", '{"ok":true}\n');
+  const host = fileURLToPath(new URL("../src/lib/host.ts", import.meta.url));
+  // hc の stdout は呼び出し元の stdout に出るので、子のプロセスで呼んで子の stdout を見る
+  const killOutput = (args: string) => {
+    writeFileSync(join(fake, "kill.ts"), `import { hostKill } from ${JSON.stringify(host)};\nhostKill(${args});\n`);
+    return execFileSync(process.execPath, [join(fake, "kill.ts")], { encoding: "utf8" });
+  };
+  assert.equal(killOutput('"t1", "ignore"'), "");
+  assert.equal(killOutput('"t1"'), '{"ok":true}\n');
 });
 
 test("hostGet は terminal が無ければ終了コード 3 を返し、ほかの失敗はその終了コードを返す", () => {
