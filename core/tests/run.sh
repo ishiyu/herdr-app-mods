@@ -4176,6 +4176,54 @@ pr PR #70（o/r）がマージされた（t001「README の修正」は残って
     "$(jq -r '"\(.kind) \(.text)"' "$PROJECT/notices.jsonl")" "記録した知らせ"
 }
 
+# 改行を含む 1 件（cleanup --pr-merged の stdout と stderr をまとめた片付けの結果）も、pr-notice-pending には 1 行に JSON の文字列で
+# 1 件として残し、送り直しの本文と notices.jsonl で割らない（#138）
+test_pr_watch_keeps_multiline_notice_whole_in_pending() {
+  open_project 2>/dev/null
+  local a note queued
+  a="$(make_worktree a)"
+  push_branch tmp/a
+  done_thread t900 "$a"
+  note=$'PR #40（o/r）がマージされたので、user が --merged で頼んでいた片付けをした: 1 行目\n2 行目'
+  queued="PR #70（o/r）が merge queue に入った（t001「README の修正」）"
+  # 前の呼び出しで送れなかった、改行を含む 1 件
+  jq -nc --arg n "$note" '$n' > "$PROJECT/pr-notice-pending"
+  gh_prs "[$(pr_entry 70 tmp/a OPEN true SUCCESS)]"
+  : > "$STUB_LOG"
+  pr_watch 2>/dev/null
+  not_logged '"send"'
+  eq "$(jq -nc --arg a "$note" --arg b "$queued" '[$a, $b]')" "$(jq -sc . "$PROJECT/pr-notice-pending")" "残した知らせ"
+  eq 2 "$(wc -l < "$PROJECT/pr-notice-pending" | tr -d ' ')" "pr-notice-pending の行数"
+  coordinator_alive
+  pr_watch
+  logged '"send","t100","'"$PR_HEAD"'PR #40（o/r）がマージされたので、user が --merged で頼んでいた片付けをした: 1 行目 2 行目 / '"$queued"'"'
+  [[ ! -e "$PROJECT/pr-notice-pending" ]] || ng "送った後も残っている"
+  eq "$(jq -nc --arg a "$note" --arg b "$queued" '[$a, $b]')" "$(jq -sc 'map(.text)' "$PROJECT/notices.jsonl")" "記録した知らせ"
+}
+
+# 前の形（知らせの文をそのまま 1 行に書き、改行を含む 1 件は行ごとに割れている）の pr-notice-pending も読み、落とさずに送る。
+# 割れた件は割れたまま送る。送れなければ、読んだ行を 1 行ずつ新しい形で書き直す（#138 を取り込んだ時点で残っている控え）
+test_pr_watch_reads_pending_written_in_previous_form() {
+  open_project 2>/dev/null
+  local a
+  a="$(make_worktree a)"
+  done_thread t900 "$a"
+  # 最後の行に改行が無い控えも、最後の行まで読む
+  printf '%s\n%s\n%s' "PR #40（o/r）がマージされたので、user が --merged で頼んでいた片付けをした: 1 行目" "2 行目" "PR #41（o/r）がマージされた" \
+    > "$PROJECT/pr-notice-pending"
+  pr_watch 2>/dev/null
+  eq '["PR #40（o/r）がマージされたので、user が --merged で頼んでいた片付けをした: 1 行目","2 行目","PR #41（o/r）がマージされた"]' \
+    "$(jq -sc . "$PROJECT/pr-notice-pending")" "新しい形で書き直した知らせ"
+  # 書き直す前の控えを、新しい形に直さずに読む
+  printf '%s\n%s\n' "PR #42（o/r）がマージされた: 1 行目" "2 行目" > "$PROJECT/pr-notice-pending"
+  coordinator_alive
+  : > "$STUB_LOG"
+  pr_watch
+  logged '"send","t100","'"$PR_HEAD"'PR #42（o/r）がマージされた: 1 行目 / 2 行目"'
+  [[ ! -e "$PROJECT/pr-notice-pending" ]] || ng "送った後も残っている"
+  eq '["PR #42（o/r）がマージされた: 1 行目","2 行目"]' "$(jq -sc 'map(.text)' "$PROJECT/notices.jsonl")" "記録した知らせ"
+}
+
 # 送った知らせを notices.jsonl に記録できなくても、送ったことに変わりはないので、終了コードと pr-notice-pending の扱いは変えない。
 # 記録できないのは notices.jsonl がフォルダのとき
 test_pr_watch_sends_even_when_notices_cannot_be_recorded() {
