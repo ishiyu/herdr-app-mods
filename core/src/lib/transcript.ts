@@ -1,0 +1,150 @@
+// claude の会話の記録（<設定フォルダ>/projects/<作業フォルダ由来の名前>/<会話の id>.jsonl）の読み方。_lib.sh の transcript_of・
+// context_tokens_of・human_input_after・HUMAN_INPUT_JQ_DEFS（input_text・from_human・human_user_line・human_input）の写しで、
+// bash のコマンド（message・watch など）が使うので bash の側も残る。変えるときは両方を直す。
+// 記録には 1 行が数 MB の行（api-request-blob・user）があるので、bash の版（grep で拾ってから jq）と同じく、見る種類の行だけを
+// 取り出してから JSON として読む。書きかけの行は JSON として読めないので飛ばす（jq の fromjson? と同じ）
+import { readFileSync } from "node:fs";
+import { compareCodePoints, isFile, visibleNames } from "./find-projects.ts";
+import { jqField } from "./jq.ts";
+
+type Line = Record<string, unknown>;
+
+// 会話の記録ファイルのパス。無ければ null。場所は作業フォルダから作る名前の規則に依存させず、会話の id で探す。
+// 設定フォルダは CLAUDE_CONFIG_DIR から引く。project が設定フォルダを持つときは、呼び出すコマンドが先に
+// claude-config.ts の useClaudeConfigOf で入れておく
+export function transcriptOf(session: string): string | null {
+  const config = process.env.CLAUDE_CONFIG_DIR || `${process.env.HOME}/.claude`;
+  // bash の glob と同じく名前の順に見る
+  for (const name of visibleNames(`${config}/projects`).sort(compareCodePoints)) {
+    const file = `${config}/projects/${name}/${session}.jsonl`;
+    if (isFile(file)) return file;
+  }
+  return null;
+}
+
+// <バッファ> の行のうち、<断片> のどれかを含むものを前から順に返す（grep -F -e <断片>… と同じ）。last を渡すと後ろの last 行だけ
+// （| tail -n <last>）。行の区切りを探すのは断片が現れた所の前後だけにし、数 MB の行を文字列にしない
+export function linesContaining(buffer: Buffer, needles: string[], last?: number): string[] {
+  const starts = new Map<number, number>();
+  for (const needle of needles) {
+    const bytes = Buffer.from(needle);
+    for (let at = buffer.indexOf(bytes); at !== -1; ) {
+      const start = buffer.lastIndexOf(0x0a, at) + 1;
+      const newline = buffer.indexOf(0x0a, at);
+      const end = newline === -1 ? buffer.length : newline;
+      starts.set(start, end);
+      if (newline === -1) break;
+      at = buffer.indexOf(bytes, newline + 1);
+    }
+  }
+  let ordered = [...starts.entries()].sort((a, b) => a[0] - b[0]);
+  if (last !== undefined) ordered = ordered.slice(-last);
+  return ordered.map(([start, end]) => buffer.toString("utf8", start, end));
+}
+
+// 1 行を JSON のオブジェクトとして読む。書きかけの行（JSON として読めない）とオブジェクトでない行は null
+function objectLine(text: string): Line | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Line) : null;
+}
+
+// 会話の context の大きさ（トークン数）。本体の会話の最後の assistant の行の usage の入力側の和で、claude の statusline の
+// total_input_tokens・/context と同じ値になる。和が 0 の行は context の大きさを表さないので数えない。取れなければ null
+export function contextTokensOf(session: string): number | null {
+  const file = transcriptOf(session);
+  if (file === null) return null;
+  let buffer: Buffer;
+  try {
+    buffer = readFileSync(file);
+  } catch {
+    // 探した後に消えた・読めない記録は、bash の版（grep が失敗して何も拾わない）と同じく取れないとみなす
+    return null;
+  }
+  let tokens: number | null = null;
+  for (const text of linesContaining(buffer, ['"type":"assistant"'], 50)) {
+    const line = objectLine(text);
+    if (line === null || line.type !== "assistant" || isSidechain(line)) continue;
+    const sum = usageSum(line);
+    if (sum !== null && sum > 0) tokens = sum;
+  }
+  return tokens;
+}
+
+// jq の (.isSidechain | not) が偽になる行（null と false のほかは subagent の行とみなす）
+function isSidechain(line: Line): boolean {
+  return line.isSidechain !== undefined && line.isSidechain !== null && line.isSidechain !== false;
+}
+
+// jq の try (.message.usage | .input_tokens + .cache_creation_input_tokens + .cache_read_input_tokens) catch null | numbers と同じ。
+// jq の + は null を無視するので、3 項目のうちある数だけを足す。数でない値があるか、全部無ければ null
+function usageSum(line: Line): number | null {
+  let usage: unknown;
+  try {
+    usage = jqField(jqField(line, "message"), "usage");
+  } catch {
+    return null;
+  }
+  if (usage !== null && (typeof usage !== "object" || Array.isArray(usage))) return null;
+  const values = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+    .map((key) => (usage as Record<string, unknown> | null)?.[key] ?? null)
+    .filter((value) => value !== null);
+  if (values.length === 0 || values.some((value) => typeof value !== "number")) return null;
+  return (values as number[]).reduce((a, b) => a + b, 0);
+}
+
+// 会話の記録の 1 行の本文（文字列か、text の塊の最初の text）。無ければ null
+export function inputText(content: unknown): unknown {
+  if (typeof content === "string") return content;
+  // jq の .[]? と同じく、配列とオブジェクトのほかは塊が無いとみなす
+  const blocks = Array.isArray(content) ? content : content !== null && typeof content === "object" ? Object.values(content) : [];
+  // jq と同じく全部の塊の type を読んでから最初の text を取る（type を読めない塊があれば、text の塊の後ろでも失敗する）
+  const texts = blocks.filter((block) => jqField(block, "type") === "text").map((block) => jqField(block, "text"));
+  return texts.length > 0 ? texts[0] : null;
+}
+
+// 人の入力か（本文が無い・バックグラウンドの作業の終わりの知らせ・見張りが cache を延ばす入力でない）。
+// どの入力で prompt-submitted が印を消さないかは prompt-submitted.ts とそろえる
+export function fromHuman(text: unknown): boolean {
+  if (text === null) return false;
+  if (typeof text !== "string") throw new Error(`本文が文字列ではありません: ${JSON.stringify(text).slice(0, 100)}`);
+  return !(text.startsWith("<task-notification>") || text.startsWith("[project-threads keepalive]") || text.startsWith("[local-projects keepalive]"));
+}
+
+// user の行のうち、isMeta でなく、本文が人の入力のもの。turn-stopped-judge はこれだけを人の入力に数える
+export function humanUserLine(line: Line): boolean {
+  return line.type === "user" && line.isMeta !== true && fromHuman(inputText(jqField(jqField(line, "message"), "content")));
+}
+
+// 人の入力の行。user の行と、作業中に送られて順番待ちから渡った入力（queued_command の attachment。本文は .attachment.prompt）
+export function humanInput(line: Line): boolean {
+  if (humanUserLine(line)) return true;
+  if (line.type !== "attachment") return false;
+  const attachment = jqField(line, "attachment");
+  return jqField(attachment, "type") === "queued_command" && fromHuman(inputText(jqField(attachment, "prompt")));
+}
+
+// 会話の記録の、先頭から <バイト数> より後ろ（tail -c +<バイト数 + 1> と同じくバイトで数える）に、本体の会話の人の入力が
+// あるか。記録を読めない・形が違って判定できなければ unreadable
+export function humanInputAfter(transcript: string, size: number): "found" | "absent" | "unreadable" {
+  let buffer: Buffer;
+  try {
+    buffer = readFileSync(transcript);
+  } catch {
+    return "unreadable";
+  }
+  try {
+    for (const text of linesContaining(buffer.subarray(size), ['"type":"user"', '"queued_command"'])) {
+      const line = objectLine(text);
+      if (line === null || line.isSidechain === true) continue;
+      if (humanInput(line)) return "found";
+    }
+  } catch {
+    return "unreadable";
+  }
+  return "absent";
+}

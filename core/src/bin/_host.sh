@@ -1,5 +1,6 @@
 # coordinator・thread・見張りのプログラムを動かす terminal の側（host）との境目。_lib.sh が source する。単体では実行しない。
 # bin/ のスクリプトは hc を直接呼ばず、ここの host_* だけを使う。別の host で動かすときは、このファイルと同じ関数を持つ実装に替える。
+# TS の側は core/src/lib/host.ts。関数を変えるときは両方を直す
 # shellcheck shell=bash
 #
 # <terminal> は host が付ける番号（hc なら t7）で、project.json の coordinator.terminal と thread.json の terminal に入る。
@@ -125,10 +126,10 @@ host_terminals() { # <terminal>...
 # host の terminal 全部の様子を、1 件を host_terminals と同じ {address, state, status, cwd} とする JSON の配列で 1 行に出し、
 # 変わるたびに次の 1 行を出す。最初の 1 行は起動した時点の全部。終わらずに流し続け、host から受けられなくなったら失敗して終わる。
 # 状態の変化は host から流れてくるものを受けるので、何も変わらない間は host に問い合わせない（pj ls --watch が使う）。
-# hc の行の形の読み替えは hc-events.mjs（hc-terminals.mjs）にある。終わった理由は hc が stderr に出したものだけにする
+# hc の行の形の読み替えは hc-events.ts（lib/host.ts の hcEventsReader）にある。終わった理由は hc が stderr に出したものだけにする
 # （呼び出し側は stderr の最後の 1 行を理由として読む）。hc events は終わらずに流し続けるものなので、hc が 0 で終わっても失敗にする
 host_events() {
-  (set -o pipefail; hc events --json | node "${BASH_SOURCE[0]%/*}/hc-events.mjs") || return
+  (set -o pipefail; hc events --json | bun "${BASH_SOURCE[0]%/*}/hc-events.ts") || return
   return 1
 }
 

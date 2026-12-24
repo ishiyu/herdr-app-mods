@@ -52,7 +52,8 @@ repo_checkout_of() { # <フォルダ>
 # project の Claude の設定フォルダ（project.json の claudeConfigDir。bin/open の --config-dir が書く）を REPLY に入れる。
 # 欄が無ければ空で、既定のアカウントを表す。既定のアカウントには CLAUDE_CONFIG_DIR を付けない。~/.claude を明示して付けても、
 # Claude Code は Keychain の認証の項目の名前を変え（変数があるとフォルダのパスから作る）、ログインが見えなくなる。
-# project.json を読めなければ失敗する
+# project.json を読めなければ失敗する。
+# ここから use_claude_config_of までは、report（bun）が core/src/lib/claude-config.ts の写しを使うので、変えるときは両方を直す
 claude_config_dir_of() { # <project のフォルダ>
   REPLY="$(jq -r '.claudeConfigDir // empty' "$1/project.json")"
 }
@@ -70,23 +71,50 @@ use_claude_config_of() { # <project のフォルダ>
 # host_send は相手がシェルだと本文をコマンドとして実行させてしまうので、送る前に必ず確かめる。
 # terminal が無い（再起動で消えた）のは普通に起きる状態なので、「動いていない」に数える
 # 終了コードは、動いている 0・動いていない 1（terminal がもう無い not_found を含む）・hc から読めなかった 2。
-# 2 を「動いていない」と同じに扱うと、message が動いている claude の横に同じ会話をもう 1 本起こす（external-data の t083）
+# 2 を「動いていない」と同じに扱うと、message が動いている claude の横に同じ会話をもう 1 本起こす（external-data の t083）。
+# TS の写しは core/src/lib/claude-terminal.ts の isClaudeWith。変えるときは両方を直す
 is_claude_with() { # <terminal> <prompt ファイル>
   local got
   got="$(host_get "$1" 2>/dev/null)" || { if (($? == 3)); then return 1; fi; return 2; }
-  jq -e --arg prompt "$2" "$CLAUDE_WITH_JQ" <<<"$got" >/dev/null
+  claude_with_in "$got" "$2"
 }
-# host_get の JSON が、前面で $prompt を渡された claude が動いている terminal か。is_claude_with と concurrent_threads_section が使う
-# shellcheck disable=SC2016  # $prompt は jq の変数
-CLAUDE_WITH_JQ='
-  .state == "live"
-  and ((.foreground.argv[0] // "") | split("/") | last) == "claude"
-  and ((.foreground.argv // []) | index($prompt) != null)'
+# host_get の JSON が、前面で <prompt ファイル> を渡された claude が動いている terminal か。is_claude_with・concurrent_threads_section・
+# thread-keepalive が使う。state が live、foreground.argv[0] の最後の名前が claude、かつ argv の要素のうち最後の名前が prompt の
+# ファイル名と同じもの（改行を含む要素は 1 行ずつ読めないので除く。thread の最初のメッセージが最後の要素に入る）の中に、prompt の
+# パスと同じ文字列か、フォルダの実体のパスが prompt のフォルダの実体のパスと同じものがあること。実体で比べるのは、古い置き場
+# （.local/hc-projects。新しい置き場への symlink）を通したパスで起動した claude も動いているとみなすため。prompt のファイル自体は
+# symlink にしないので、フォルダまでたどる。フォルダが無い・読めない・相対パス（claude の作業フォルダが分からない）なら実体は
+# 作れず、その比較は成り立たない。外の realpath は BSD と GNU で振る舞いが違うので使わない。
+# TS の写しは core/src/lib/claude-terminal.ts の claudeWithIn。変えるときは両方を直す
+claude_with_in() { # <host_get の JSON> <prompt ファイル>
+  local prompt="$2" candidates candidate dir real prompt_real="" prompt_tried=""
+  candidates="$(jq -r --arg name "${prompt##*/}" '
+    select(.state == "live" and ((.foreground.argv[0] // "") | split("/") | last) == "claude")
+    | .foreground.argv[] | strings | select((split("/") | last) == $name and (contains("\n") | not))' <<<"$1")" || return 1
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] || continue
+    if [[ "$candidate" == "$prompt" ]]; then return 0; fi
+    [[ "$candidate" == /* ]] || continue
+    # prompt のフォルダの実体は、比べる候補が出たときに 1 回だけ作る（作れなければ、残りの候補は文字列の一致だけで見る）
+    if [[ -z "$prompt_tried" ]]; then
+      prompt_tried=1
+      dir="${prompt%/*}"
+      if [[ "$prompt" == /* ]]; then prompt_real="$(cd -P "${dir:-/}" 2>/dev/null && pwd -P)" || prompt_real=""; fi
+    fi
+    [[ -n "$prompt_real" ]] || continue
+    dir="${candidate%/*}"
+    real="$(cd -P "${dir:-/}" 2>/dev/null && pwd -P)" || continue
+    if [[ "$real" == "$prompt_real" ]]; then return 0; fi
+  done <<<"$candidates"
+  return 1
+}
 
 # 報告の印: thread の最後の報告の後に、続きの依頼を受けていないことを表す、thread のフォルダのファイル。中身は
 # 「<status> <報告の時刻（status.json の at）>」の 1 行。report が置き、入力を受けると bin/prompt-submitted が消し、done の後の
 # 入力に返事だけで答えたターンの終わりに bin/turn-stopped が置き直す。status.json は入力を受けても残るので、代わりにならない。
-# 一覧（state.js の groupOf）・cleanup・concurrent_threads_section が読む。名前は state.js の currentReportOf の読み手とそろえる
+# 一覧（state.js の groupOf）・cleanup・concurrent_threads_section が読む。名前は state.js の currentReportOf の読み手とそろえる。
+# ここから INPUT_SIZE_FILE までと、current_report_of から show_report_or_warn までは、report・prompt-submitted・turn-stopped-judge（bun）が
+# core/src/lib/report-mark.ts の写しを使うので、変えるときは両方を直す
 CURRENT_REPORT_FILE=report-current
 # thread が最後に受けた入力の id を書くファイル（bin/prompt-submitted が書く）。bin/turn-stopped が、判定の間に次の入力が来たかを見る。
 # cleanup は、これがあれば入力で印が消える版の hook が動いた thread とみて、terminal が無くても印で続きの依頼を見分ける
@@ -102,7 +130,9 @@ INPUT_SIZE_FILE=input-transcript-size
 # 知らせ（<task-notification>）と、見張りが cache を延ばす入力（[project-threads keepalive] か [local-projects keepalive]。
 # bin/thread-keepalive）は、bin/prompt-submitted が印を消さない入力なので数えない。bin/turn-stopped は user の行だけを
 # 数える（queued_command を数えると、作業中に送った質問に同じターンで返事だけで答えたときに done を付け直すが、そのターンの
-# 前に使ったツールで続きの作業と見分けられない）
+# 前に使ったツールで続きの作業と見分けられない）。
+# report・turn-stopped-judge（bun）は core/src/lib/transcript.ts の写し（inputText・fromHuman・humanUserLine・humanInput）を使うので、
+# 変えるときは両方を直す
 # shellcheck disable=SC2016  # jq の式
 HUMAN_INPUT_JQ_DEFS='
   def input_text:
@@ -190,7 +220,7 @@ concurrent_threads_section() { # <project のフォルダ> [<除く id>...]
     line="- ${id}「${title}」: ${paths:-worktree の記録なし}"
     if [[ $rc -ne 0 ]]; then
       lines+="${line}（hc から状態を読めず、動いているかは分からない）"$'\n'
-    elif jq -e --arg prompt "$dir/system-prompt.md" "$CLAUDE_WITH_JQ" <<<"$got" >/dev/null; then
+    elif claude_with_in "$got" "$dir/system-prompt.md"; then
       current_report_of "$dir"
       if [[ "$REPLY" != "done "* ]]; then lines+="$line"$'\n'; fi
     fi
@@ -234,7 +264,8 @@ data_dir_of() { # <repo>
 
 # hc の draft_wait の既定値（秒）。hc send は、人の書きかけがあると、人がそれを送るか消すまで、最後の打鍵からこの秒数まで待つ。
 # user が ~/.config/herdr-core/config.toml の draft_wait を延ばしたら、ここも合わせる。短いままだと、退避した後も hc send が
-# 待ち続け、その間に人が新しく打って送ると、claude が戻した書きかけに本文がつながる
+# 待ち続け、その間に人が新しく打って送ると、claude が戻した書きかけに本文がつながる。
+# ここから send_keeping_draft までは、report・resend-reports（bun）が core/src/lib/claude-terminal.ts の写しを使うので、変えるときは両方を直す
 DRAFT_WAIT_SEC=60
 # 入力欄を見直す間隔（秒）
 DRAFT_POLL_SEC=2
@@ -358,7 +389,8 @@ send_now_keeping_draft() { # <terminal> <本文>
 # 会話の記録ファイルのパスを返す。無ければ失敗する。
 # 場所は作業フォルダから作る名前の規則に依存させず、会話の id で探す。
 # 設定フォルダは、ここと render-prompt.ts の auto-memory の索引・with_kept_skills のどれも CLAUDE_CONFIG_DIR から引く。
-# project が設定フォルダを持つときは、呼び出すスクリプトが先に use_claude_config_of で入れておく
+# project が設定フォルダを持つときは、呼び出すスクリプトが先に use_claude_config_of で入れておく。
+# TS の写しは core/src/lib/transcript.ts の transcriptOf。変えるときは両方を直す
 transcript_of() { # <会話の id>
   local file
   for file in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do
@@ -385,7 +417,8 @@ turn_ended() { # <会話の id>
 # 会話の context の大きさ（トークン数）。本体の会話の最後の assistant の行の usage の入力側の和で、
 # claude の statusline の total_input_tokens・/context と同じ値になる。上限（context の窓）は記録に無いので返さない。
 # 記録には 1 行が数 MB の行（api-request-blob・user）があるので、末尾の固定バイト数では読まず、assistant の行だけを拾う。
-# 和が 0 の行は context の大きさを表さないので数えない。取れなければ失敗する
+# 和が 0 の行は context の大きさを表さないので数えない。取れなければ失敗する。
+# TS の写しは core/src/lib/transcript.ts の contextTokensOf。変えるときは両方を直す
 context_tokens_of() { # <会話の id>
   local file
   file="$(transcript_of "$1")" || return 1
@@ -428,7 +461,8 @@ last_line_epoch() { # <会話の記録>
     | max | numbers | floor'
 }
 
-# トークン数を claude の statusline と同じ丸めで書く（150k、94.4k、901）。state.js の contextLabel と揃える
+# トークン数を claude の statusline と同じ丸めで書く（150k、94.4k、901）。state.js の contextLabel と揃える。
+# TS の写しは core/src/lib/handoff-proposal.ts の formatTokens。変えるときは両方を直す
 format_tokens() { # <トークン数>
   jq -nr --argjson t "$1" 'if $t >= 100000 then "\($t / 1000 | round)k" elif $t >= 1000 then "\($t / 100 | round / 10)k" else "\($t)" end'
 }
@@ -491,6 +525,7 @@ cloud_watch_source() {
   esac
 }
 
+# TS の写しは core/src/lib/handoff-proposal.ts の coordinatorSessionOf。変えるときは両方を直す
 coordinator_session_of() { # <project のフォルダ>
   REPLY=""
   [[ -f "$1/coordinator-session" ]] || return 1
@@ -499,7 +534,8 @@ coordinator_session_of() { # <project のフォルダ>
 }
 
 # coordinator に引き継ぎを提案させる知らせ（bin/watch）と報告への添え書き（bin/report）が共有する決まり。
-# 同じ会話では、前の提案から context がこれだけ増えるまで次の提案を出さない。断られた提案を、作業が進むまで繰り返さないため
+# 同じ会話では、前の提案から context がこれだけ増えるまで次の提案を出さない。断られた提案を、作業が進むまで繰り返さないため。
+# ここから handoff_proposal_line までは、report（bun）が core/src/lib/handoff-proposal.ts の写しを使うので、変えるときは両方を直す
 HANDOFF_PROPOSE_STEP_TOKENS=50000
 # 引き継いだ直後の coordinator の context。再開のターン（progress と status.json を読む）の後の実測の中央値は 108k（t053）
 HANDOFF_FRESH_TOKENS=110000
@@ -599,7 +635,8 @@ turn_progress_after() { # <会話の id> <バイト数>
 
 # 会話の記録の、そのバイト数より後ろに、本体の会話の人の入力（HUMAN_INPUT_JQ_DEFS の human_input）があれば成功、無ければ 1、
 # 読めなければ 2 で返す。記録には 1 行が数 MB の行（api-request-blob）があるので、見る種類の行だけを grep で拾ってから jq で読む。
-# 書きかけの行は JSON として読めないので飛ばす
+# 書きかけの行は JSON として読めないので飛ばす。
+# TS の写しは core/src/lib/transcript.ts の humanInputAfter。変えるときは両方を直す
 human_input_after() { # <会話の記録> <バイト数>
   local found
   found="$(tail -c "+$(($2 + 1))" "$1" | { grep -E '"type":"user"|"queued_command"' || true; } |
@@ -813,7 +850,7 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   local dir="$1" bin="$2" model="$3" chrome="$4" lean="$5" display="$6" message="$7" session="$8"
   shift 8
   local settings address status notified="" screen transcript offset=0 progress=none received_at="" check_at=0 resent=0 reason="" i effort
-  local running=""
+  local running="" recorded
   local connectors_off chrome_flag=--no-chrome tools_off="$UNUSED_TOOLS" config_env=()
   effort="$(thread_effort "$model")" || return 1
   # project が Claude の設定フォルダ（アカウント）を持つなら、thread の claude に CLAUDE_CONFIG_DIR を渡す。hc run は呼び出し元の
@@ -866,7 +903,13 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
     return 1
   fi
   if [[ -n "$running" ]]; then
-    echo "この thread の会話（${session}）の claude が、thread.json に記録の無い terminal（$(printf '%s' "$running" | tr '\n' ' ')）で動いているので、もう 1 本は起動していません。user に伝えて判断を仰いでください。" >&2
+    # 記録の terminal で動いているのに再開に来たのは、is_claude_with が起動引数の prompt のパスを実体でも一致と見なかったとき
+    recorded="$(jq -r '.terminal // empty' "$dir/thread.json")" || return 1
+    if [[ "$running" == "$recorded" ]]; then
+      echo "この thread の会話（${session}）の claude は thread.json の terminal（${recorded}）で動いていますが、起動引数の prompt のパスがこの thread の prompt（${dir}/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、古い置き場の symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。" >&2
+    else
+      echo "この thread の会話（${session}）の claude が、thread.json に記録の無い terminal（$(printf '%s' "$running" | tr '\n' ' ')）で動いているので、もう 1 本は起動していません。user に伝えて判断を仰いでください。" >&2
+    fi
     return 1
   fi
   # 再開では、前の terminal で受けた入力と報告の印を持ち越さない。最初のメッセージの hook も消すが、hook が動く前の一覧に

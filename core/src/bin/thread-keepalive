@@ -158,7 +158,7 @@ keep_thread_warm() { # <thread のフォルダ>
   fi
   rc=0
   got="$(host_get "$terminal" 2>/dev/null)" || rc=$?
-  if ((rc == 3)) || { ((rc == 0)) && ! jq -e --arg prompt "$dir/system-prompt.md" "$CLAUDE_WITH_JQ" <<<"$got" >/dev/null; }; then
+  if ((rc == 3)) || { ((rc == 0)) && ! claude_with_in "$got" "$dir/system-prompt.md"; }; then
     decided "$dir" "$session" "$last" skipped not-running "$idle" "$tokens"
     return 0
   fi
