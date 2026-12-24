@@ -6020,6 +6020,15 @@ test_relay_attach_problems_send_nothing() {
   [[ "$ERR" == *"多すぎます"* ]] || ng "ファイルの後ろのフォルダで上限を超えたときの理由: $ERR"
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/hundred" --attach "$ok"
   [[ "$ERR" == *"多すぎます"* ]] || ng "フォルダの後ろのファイルで上限を超えたときの理由: $ERR"
+  # 止めたフォルダで、止める前に .env を見つけていても個数の理由を出す。名前の並びはファイルシステム任せなので、
+  # 101 個のサブフォルダのどれにも .env を置き、101 個目のファイルより前に必ず .env を見つけるようにする
+  for i in $(seq 101); do
+    mkdir -p "$T/env-many/d$i"
+    : > "$T/env-many/d$i/f"
+    : > "$T/env-many/d$i/.env.local"
+  done
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/env-many"
+  [[ "$ERR" == *"多すぎます"* ]] || ng "止める前に .env を見つけたときの理由: $ERR"
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$ok" --attach "$ok/"
   [[ "$ERR" == *"2 回"* ]] || ng "重なりの理由: $ERR"
   # 送り先の project を含むフォルダ（$T/other の下に peer がある）
