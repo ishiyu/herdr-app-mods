@@ -9151,7 +9151,7 @@ live_terminal() { # <terminal> <agent の状態>
   jq -n --arg t "$1" --arg s "$2" '{address: $t, state: "live", cwd: "/somewhere", status: {app: "claude-code", state: $s}}' \
     > "$STUB_STATE/get-$1.json"
 }
-# pj ls は node が host_terminals の bash を起こすので、偽物の記録の fd 9 が届かない（overview のテストと同じ）
+# pj ls は bun が host_terminals の bash を起こすので、偽物の記録の fd 9 が届かない（overview のテストと同じ）
 pj_ls() {
   STUB_LOG_FD9='' "$BIN/pj" ls "$@"
 }
@@ -9302,7 +9302,7 @@ test_pj_ls_fails_when_host_hangs() {
   ng "固まった hc ls（$pid）が残った"
 }
 
-# 読めないファイルがあれば、誤った一覧を出さずに、理由を 1 行出して失敗する（node のスタックトレースを出さない）
+# 読めないファイルがあれば、誤った一覧を出さずに、理由を 1 行出して失敗する（bun のスタックトレースを出さない）
 test_pj_ls_fails_with_one_line_on_unreadable_files() {
   make_project
   pj_thread t001 t901
@@ -9549,7 +9549,7 @@ test_pj_attach_fails_without_thread_or_live_terminal() {
 # hc の行の読み替え（hc-terminals.mjs・hc-events.mjs）は host の hc の実装の一部なので除く
 test_pj_does_not_call_hc_directly() {
   local found
-  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.mjs" "$BIN/thread-files.mjs" || true)"
+  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/thread-files.ts" || true)"
   eq "" "$found" "pj の hc の直接の呼び出し"
 }
 
