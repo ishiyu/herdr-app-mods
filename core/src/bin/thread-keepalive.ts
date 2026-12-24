@@ -154,7 +154,7 @@ function keepThreadWarm(projectDir: string, dir: string, hours: KeepaliveHours, 
   try {
     parsed = JSON.parse(got.json);
   } catch {
-    // claude_with_in と同じく、読めない JSON は前面で claude が動いている terminal とはみなさない
+    // isClaudeWith と同じく、読めない JSON は前面で claude が動いている terminal とはみなさない
     parsed = null;
   }
   if (!claudeWithIn(parsed, `${dir}/system-prompt.md`)) return decided("skipped", "not-running");

@@ -273,7 +273,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
       return null;
     }
     if (running.length > 0) {
-      // 記録の terminal で動いているのに再開に来たのは、is_claude_with が起動引数の prompt のパスを実体でも一致と見なかったとき
+      // 記録の terminal で動いているのに再開に来たのは、isClaudeWith が起動引数の prompt のパスを実体でも一致と見なかったとき
       let recorded: string;
       try {
         recorded = jqRawOrEmpty(jqField(JSON.parse(readFileSync(`${o.dir}/thread.json`, "utf8")), "terminal"));

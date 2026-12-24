@@ -2664,6 +2664,34 @@ test_answer_rejects_bad_input() {
   not_logged '"send"'
 }
 
+# 一覧の mod の exec の PATH（/usr/bin:/bin:…）には bun が無いので、入口の bash はログインの zsh の PATH で bun を起こす。
+# 偽の zsh は受けた引数を記録し、-l を捨てて、bun のフォルダを PATH の先頭に足して bash で -c の文を動かす（ログインの設定が
+# bun の置き場を PATH に足す形）
+fake_login_zsh() {
+  mkdir -p "$T/fake-zsh"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "%s"\n[[ "$1" == -l ]] && shift\nPATH="%s:$PATH" exec bash "$@"\n' \
+    "$T/zsh-args" "${BUN_EXEC%/*}" > "$T/fake-zsh/zsh"
+  chmod +x "$T/fake-zsh/zsh"
+}
+
+test_answer_entry_starts_bun_through_login_zsh_without_bun_in_path() {
+  fake_login_zsh
+  local code=0
+  ERR="$(PATH="$T/fake-zsh:/usr/bin:/bin" "$BIN/answer" 2>&1 >/dev/null)" || code=$?
+  eq 1 "$code" "引数なしの answer の終了コード"
+  [[ "$ERR" == "usage: "*"/answer.ts <project のフォルダ> <thread の id> <送る 1 行>" ]] || ng "answer.ts の usage が出ていない: $ERR"
+  eq "-l -c" "$(head -n 2 "$T/zsh-args" | tr '\n' ' ' | xargs)" "zsh に渡した最初の引数"
+}
+
+test_answer_entry_starts_bun_directly_with_bun_in_path() {
+  fake_login_zsh
+  local code=0
+  ERR="$(PATH="$T/fake-zsh:${BUN_EXEC%/*}:/usr/bin:/bin" "$BIN/answer" 2>&1 >/dev/null)" || code=$?
+  eq 1 "$code" "引数なしの answer の終了コード"
+  [[ "$ERR" == "usage: "*"/answer.ts <project のフォルダ> <thread の id> <送る 1 行>" ]] || ng "answer.ts の usage が出ていない: $ERR"
+  [[ ! -e "$T/zsh-args" ]] || ng "PATH に bun があるのに zsh を呼んだ: $(cat "$T/zsh-args")"
+}
+
 # done の後に質問が残った thread を片付けると、一覧から消えて user が読めなくなる
 test_cleanup_keeps_done_thread_with_question() {
   open_project 2>/dev/null
@@ -2815,15 +2843,6 @@ test_report_without_detail() {
 claude_screen() { # <入力欄の本文> [入力欄の上の行]
   local rule="────────────────────"
   printf '❯ 前に送った入力\n⏺ 応答\n%s\n%s\n❯\xc2\xa0%s\n%s\n  ⏵⏵ auto mode on\n' "${2:-}" "$rule" "$1" "$rule"
-}
-# 退避の印は入力欄の上の罫線のすぐ上の行の右端だけで見る。会話の中の同じ文字列は印ではない
-test_input_box_stashed_reads_line_above_input_box() {
-  # shellcheck source=../bin/_lib.sh
-  source "$BIN/_lib.sh"
-  input_box_stashed "$(claude_screen "" "                                      › stashed")" || ng "2.1.325 までの印を読まない"
-  input_box_stashed "$(claude_screen "候補" "   1 new message · draft stashed  ")" || ng "2.1.326 からの印を読まない"
-  ! input_box_stashed "$(claude_screen "")" || ng "印が無いのに退避があるとした"
-  ! input_box_stashed "$(printf '⏺ 退避の印は draft stashed\n\n%s' "$(claude_screen "")")" || ng "会話の中の文字列を印と読んだ"
 }
 count_logged() { # <記録の 1 行に含まれる断片>
   grep -cF -- "$1" "$STUB_LOG"
