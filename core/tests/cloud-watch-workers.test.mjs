@@ -97,6 +97,8 @@ test(
 
       // (e) JSON の null のような形の違う知らせは、ログに出して飛ばし、常駐は続けて次の出来事を受ける（下の (c)(d) で確かめる）
       sockets[0].send("null");
+      // 配列は null と違い .type を読んでも落ちないので、ログに出ることだけで確かめる
+      sockets[0].send("[]");
       // (c)(d) 繋いだ後に届いた出来事のうち、自分の project のセッションのものだけを知らせる
       const send = (event) => sockets[0].send(JSON.stringify({ type: "event", event }));
       send({ seq: LAST_SEQ + 1, session: "session_other", kind: "impl", repo: "o/r", issue: 13, stage: "started" });
@@ -108,7 +110,7 @@ test(
       assert.equal(readOrEmpty(pending), "実装 #12（o/r）のセッションが着手した\n");
       await waitFor(
         () => `形の違う知らせを飛ばしたログ（常駐の stderr: ${stderr}）`,
-        () => stderr.includes("読めない知らせを飛ばしました: null"),
+        () => stderr.includes("読めない知らせを飛ばしました: null") && stderr.includes("読めない知らせを飛ばしました: []"),
       );
     } catch (e) {
       // 上で落ちたときは、下の終わり方の確かめで元の失敗を隠さない
