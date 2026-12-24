@@ -9,11 +9,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { watch as watchFolder } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { hasQuestion, questionTitleOf, rowsOf, tabCountsOf, tabOf, umbrellaLabel, unreadThreadIds } from "../state.js";
-import { type Thread, ThreadFiles } from "./thread-files.ts";
+import { RECHECK_MS, type Thread, ThreadFiles } from "./thread-files.ts";
 
 // 項目を消す・意味を変えるときだけ上げる。足すだけなら上げない
 const VERSION = 1;
@@ -271,7 +272,8 @@ async function listForever(project: string): Promise<void> {
   const watcher = watchFolder(project, { recursive: true }, (_event, filename) => {
     const path = filename === null ? null : String(filename).replace(/\\/g, "/");
     if (path === null || path === "threads") sweep();
-    else if (path === "project.json") projectFile.refresh().then(schedule);
+    // 読めなかったときは stamp を覚えないので、2 回目で読み直す（RECHECK_MS の理由は thread-files.ts）
+    else if (path === "project.json") projectFile.refresh().then(schedule).then(() => delay(RECHECK_MS)).then(() => projectFile.refresh()).then(schedule);
     else if (path.startsWith("threads/")) files.handleWatch(path.slice("threads/".length)).catch((e) => report(`thread のファイルを読めません: ${e.message}`));
   });
   watcher.on("error", (e) => {
