@@ -184,17 +184,15 @@ jobs:
           bash --version | head -n 1
           jq --version; node --version; bun --version; pnpm --version
           locale
+      # #85 の確かめ（使い捨て）: pj ls --watch のテストだけを 30 回くり返し、落ちた回数を数える。bun test は流さない
       - name: テスト
         working-directory: core
-        env:
-          MODE: ${{ needs.select.outputs.mode }}
-          TESTS: ${{ needs.select.outputs.tests }}
-        # node は bin/ のテストを動かさず、最後の単体テスト（bun test）だけを流す。TESTS は空白で区切った ^test_<名前>$ の並び
         run: |
-          # shellcheck disable=SC2086
-          case "$MODE" in
-            all) bash tests/run.sh < /dev/null ;;
-            node) bash tests/run.sh '^$' < /dev/null ;;
-            some) bash tests/run.sh $TESTS < /dev/null ;;
-            *) echo "選んだ結果が読めません: $MODE" >&2; exit 1 ;;
-          esac
+          grep -v '^bun test "\$HERE"' tests/run.sh > tests/run-repeat.sh
+          n=0
+          for i in $(seq 30); do
+            echo "--- $i 回目"
+            bash tests/run-repeat.sh '^test_pj_ls_watch_skips_listing_while_files_are_unreadable$' < /dev/null || n=$((n + 1))
+          done
+          echo "30 回中 $n 回落ちた" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$n" -eq 0 ]]
