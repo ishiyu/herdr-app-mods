@@ -9595,7 +9595,7 @@ live_terminal() { # <terminal> <agent の状態>
   jq -n --arg t "$1" --arg s "$2" '{address: $t, state: "live", cwd: "/somewhere", status: {app: "claude-code", state: $s}}' \
     > "$STUB_STATE/get-$1.json"
 }
-# pj ls は bun が host_terminals の bash を起こすので、偽物の記録の fd 9 が届かない（overview のテストと同じ）
+# pj ls は bun が hc を起こすので、偽物の記録の fd 9 が届かない（overview のテストと同じ）
 pj_ls() {
   STUB_LOG_FD9='' "$BIN/pj" ls "$@"
 }
@@ -9939,27 +9939,6 @@ test_pj_ls_watch_fails_when_host_events_ends() {
   eq "terminal の様子を host から受けられなくなりました（connection reset）" "$(tail -n 1 "$T/watch.err")" "最後の理由"
 }
 
-# host_events は hc の行を host に依らない形（host_terminals と同じ 1 件の形の配列）にして、host の terminal 全部を変わったときだけ出す。
-# heartbeat・一覧に出さない種類の差分・前と同じ結果になる差分では出さない
-test_host_events_prints_terminals_when_changed() {
-  live_terminal t901 working
-  jq -n '{address: "t902", state: "finished", cwd: "/x", status: null}' > "$STUB_STATE/get-t902.json"
-  hc_event t901 status '{"status":{"app":"claude-code","state":"idle"}}'
-  hc_heartbeat
-  hc_event t901 title '{"title":"x"}'
-  hc_event t903 created '{"cwd":"/y","state":"live","status":null}'
-  hc_event t901 status '{"status":{"app":"claude-code","state":"idle"}}'
-  touch "$STUB_STATE/events-ends"
-  local out code=0
-  out="$(STUB_LOG_FD9='' bash -c 'source "$0" && host_events' "$BIN/_host.sh" 2>"$T/err")" || code=$?
-  eq 1 "$code" "流れが終わったときの終了コード"
-  eq '[{"address":"t901","state":"live","status":"working","cwd":"/somewhere"},{"address":"t902","state":"finished","status":null,"cwd":"/x"}]
-[{"address":"t901","state":"live","status":"idle","cwd":"/somewhere"},{"address":"t902","state":"finished","status":null,"cwd":"/x"}]
-[{"address":"t901","state":"live","status":"idle","cwd":"/somewhere"},{"address":"t902","state":"finished","status":null,"cwd":"/x"},{"address":"t903","state":"live","status":null,"cwd":"/y"}]' \
-    "$out" "出した行"
-  eq "connection reset" "$(cat "$T/err")" "理由"
-}
-
 test_pj_attach_opens_live_thread_terminal() {
   make_project
   pj_thread t001 t901
@@ -9989,8 +9968,8 @@ test_pj_attach_fails_without_thread_or_live_terminal() {
   not_logged '"attach"'
 }
 
-# pj ls・pj attach は terminal の様子と開き方を host（bin/_host.sh）から取り、hc を直接呼ばない。
-# hc の行の読み替え（lib/host.ts・hc-events.ts）は host の hc の実装の一部なので除く
+# pj ls・pj attach は terminal の様子と開き方を host（pj ls は lib/host.ts、pj attach は bin/_host.sh）から取り、hc を直接呼ばない。
+# hc の行の読み替え（lib/host.ts）は host の hc の実装の一部なので除く
 test_pj_does_not_call_hc_directly() {
   local found
   found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/thread-files.ts" || true)"

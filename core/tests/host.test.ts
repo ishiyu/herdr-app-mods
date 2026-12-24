@@ -3,9 +3,10 @@
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   applyHcMessage,
@@ -33,19 +34,23 @@ import {
 } from "../src/lib/host.ts";
 
 // 偽の hc。呼ばれた引数をタブ区切りの 1 行で log に足し、HC_TERMINAL_ID を env に足す。応答は $FAKE_HC の下のファイルで決める:
-//   get-<terminal>.json  hc get の stdout。無ければ not_found を出して 3 で終わる
+//   get-<terminal>.json  hc get の stdout。無ければ not_found を出して 3 で終わる（exit-get があれば exit-get に従う）
 //   out-<コマンド>        そのコマンドの stdout。exit-<コマンド> があれば、その中身の終了コードで終わり、stderr に理由を出す
+//   err-<コマンド>        そのコマンドの stderr（exit-<コマンド> の理由の代わりにも出す）
+//   hang-<コマンド>       あれば、子（/bin/sh）を起こして 60 秒待つ（hc が固まった形）。子の番号を hang-pid に書く
 const FAKE_HC = `#!/bin/bash
 for a in "$@"; do printf '%s\\t' "$a"; done >> "$FAKE_HC/log"
 echo >> "$FAKE_HC/log"
 echo "\${HC_TERMINAL_ID-unset}" >> "$FAKE_HC/env"
-if [[ "$1" == get ]]; then
+if [[ -f "$FAKE_HC/hang-$1" ]]; then /bin/sh -c 'echo $$ > "$1"; exec /bin/sleep 60' sh "$FAKE_HC/hang-pid"; fi
+if [[ -f "$FAKE_HC/err-$1" ]]; then cat "$FAKE_HC/err-$1" >&2; elif [[ -f "$FAKE_HC/exit-$1" ]]; then echo "hc $1 failed" >&2; fi
+if [[ "$1" == get && ! -f "$FAKE_HC/exit-get" ]]; then
   if [[ -f "$FAKE_HC/get-$2.json" ]]; then cat "$FAKE_HC/get-$2.json"; exit 0; fi
   echo '{"error":{"kind":"not_found"}}'
   exit 3
 fi
 if [[ -f "$FAKE_HC/out-$1" ]]; then cat "$FAKE_HC/out-$1"; fi
-if [[ -f "$FAKE_HC/exit-$1" ]]; then echo "hc $1 failed" >&2; exit "$(cat "$FAKE_HC/exit-$1")"; fi
+if [[ -f "$FAKE_HC/exit-$1" ]]; then exit "$(cat "$FAKE_HC/exit-$1")"; fi
 exit 0
 `;
 
@@ -78,7 +83,49 @@ function calls(): string[][] {
 
 const put = (name: string, text: string) => writeFileSync(join(fake, name), text);
 
-test("各関数は _host.sh の同じ名前の関数と同じ引数で hc を呼ぶ", () => {
+// 偽の hc が hang-<コマンド> で起こした子の番号。書かれるまで待つ
+async function hangingPid(): Promise<number> {
+  for (let i = 0; i < 50; i++) {
+    if (existsSync(join(fake, "hang-pid"))) {
+      const pid = Number(readFileSync(join(fake, "hang-pid"), "utf8").trim());
+      if (pid > 0) return pid;
+    }
+    await sleep(100);
+  }
+  throw new Error("偽の hc が子を起こしていない");
+}
+
+// プロセスが 2 秒以内に終わったか。残っていれば止めてから false を返す
+async function gone(pid: number): Promise<boolean> {
+  for (let i = 0; i < 20; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await sleep(100);
+  }
+  process.kill(pid, "SIGKILL");
+  return false;
+}
+
+// fn の間に process.stderr に書かれたもの
+async function stderrOf(fn: () => Promise<unknown>): Promise<string> {
+  const write = process.stderr.write;
+  let written = "";
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    written += String(chunk);
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    await fn();
+  } finally {
+    process.stderr.write = write;
+  }
+  return written;
+}
+
+test("各関数は決まった引数で hc を呼ぶ", () => {
   put("out-run", '{"address":"t5"}\n');
   put("out-ls", '{"terminals":[]}\n');
   put("out-read", "画面\n");
@@ -186,18 +233,57 @@ test("hostFind・hostList は動いている terminal を返し、hostList は�
   assert.equal(hostList().ok, false);
 });
 
-test("hostTerminals は渡した terminal のうち一覧にあるものだけを読み、読む間に無くなったもの（3）は飛ばして一覧の形で返す", () => {
+test("hostTerminals は渡した terminal のうち一覧にあるものだけを読み、読む間に無くなったもの（3）は飛ばして一覧の形で返す", async () => {
   put("out-ls", JSON.stringify({ terminals: [{ address: "t1" }, { address: "t2" }, { address: "t3" }] }));
   put("get-t1.json", JSON.stringify({ address: "t1", state: "live", status: { app: "claude-code", state: "idle" }, cwd: "/p/threads/t001", foreground: {} }));
   put("get-t3.json", JSON.stringify({ address: "t3", state: "live" }));
-  assert.deepEqual(hostTerminals(["t1", "t2", "t9"]), {
+  assert.deepEqual(await hostTerminals(["t1", "t2", "t9"], 10000), {
     ok: true,
     terminals: [{ address: "t1", state: "live", status: "idle", cwd: "/p/threads/t001" }],
   });
   assert.deepEqual(calls().map((c) => c.slice(0, 2)), [["ls", "--json"], ["get", "t1"], ["get", "t2"]]);
-  assert.deepEqual(hostTerminals([]), { ok: true, terminals: [] });
+  // 渡した terminal が無ければ hc を呼ばない
+  assert.deepEqual(await hostTerminals([], 10000), { ok: true, terminals: [] });
+  assert.equal(calls().length, 3);
+});
+
+test("hostTerminals は hc が失敗したら、hc の stderr を理由に返す。stderr が空なら終了コードを理由にする", async () => {
+  put("out-ls", JSON.stringify({ terminals: [{ address: "t1" }] }));
+  put("get-t1.json", JSON.stringify({ address: "t1", state: "live" }));
   put("exit-ls", "1");
-  assert.deepEqual(hostTerminals(["t1"]), { ok: false, code: 1 });
+  put("err-ls", "  connection refused\n");
+  assert.deepEqual(await hostTerminals(["t1"], 10000), { ok: false, reason: "connection refused" });
+  put("err-ls", "");
+  put("exit-ls", "2");
+  assert.deepEqual(await hostTerminals(["t1"], 10000), { ok: false, reason: "終了コード 2" });
+  unlinkSync(join(fake, "exit-ls"));
+  unlinkSync(join(fake, "err-ls"));
+  // hc get の 3 でない失敗
+  put("exit-get", "1");
+  put("err-get", "connection reset\n");
+  assert.deepEqual(await hostTerminals(["t1"], 10000), { ok: false, reason: "connection reset" });
+});
+
+test("hostTerminals はうまくいったとき、hc の stderr をどこにも出さない", () => {
+  put("out-ls", JSON.stringify({ terminals: [] }));
+  put("err-ls", "warning: 古い設定\n");
+  const host = fileURLToPath(new URL("../src/lib/host.ts", import.meta.url));
+  // hc の stderr を受け継ぐと子の stderr に出るので、子のプロセスで呼んで子の stderr を見る
+  writeFileSync(
+    join(fake, "terminals.ts"),
+    `import { hostTerminals } from ${JSON.stringify(host)};\nprocess.stdout.write(JSON.stringify(await hostTerminals(["t1"], 10000)));\n`,
+  );
+  const child = spawnSync(process.execPath, [join(fake, "terminals.ts")], { encoding: "utf8" });
+  assert.equal(child.stderr, "");
+  assert.deepEqual(JSON.parse(child.stdout), { ok: true, terminals: [] });
+});
+
+test("hostTerminals は時間切れになったら、固まった hc をその子までまとめて止めて失敗を返す", async () => {
+  put("hang-ls", "");
+  const started = Date.now();
+  assert.deepEqual(await hostTerminals(["t1"], 500), { ok: false, reason: "0.5 秒待っても応答がありませんでした" });
+  assert.ok(Date.now() - started < 5000, "hc が終わるまで待った");
+  assert.equal(await gone(await hangingPid()), true, "固まった hc の子が残った");
 });
 
 test("hostSelf は HC_TERMINAL_ID を返し、無ければ null。hostSendUnsigned の後に起動した hc には HC_TERMINAL_ID が渡らない", () => {
@@ -210,23 +296,51 @@ test("hostSelf は HC_TERMINAL_ID を返し、無ければ null。hostSendUnsign
   assert.deepEqual(readFileSync(join(fake, "env"), "utf8").split("\n").filter(Boolean), ["t7", "unset"]);
 });
 
-test("hostEvents は変わるたびに一覧を渡し、hc が 0 で終わっても失敗の終了コードで終える", async () => {
+test("hostEvents は一覧が変わるたびに渡し、hc が 0 で終わっても失敗の終了コードで終え、hc の stderr を出して最後の行を理由にする", async () => {
+  const hcEvent = (terminal: string, type: string, data: unknown) => JSON.stringify({ jsonrpc: "2.0", method: "event", params: { type, terminal, data } });
   put(
     "out-events",
     [
-      JSON.stringify({ terminals: [{ address: "t1", state: "live", status: null, cwd: "/a" }] }),
+      JSON.stringify({ terminals: [
+        { address: "t901", state: "live", status: { app: "claude-code", state: "working" }, cwd: "/somewhere" },
+        { address: "t902", state: "finished", status: null, cwd: "/x" },
+      ] }),
+      hcEvent("t901", "status", { status: { app: "claude-code", state: "idle" } }),
       JSON.stringify({ jsonrpc: "2.0", method: "heartbeat", params: { seq: 2 } }),
-      JSON.stringify({ jsonrpc: "2.0", method: "event", params: { type: "finished", terminal: "t1", data: {} } }),
+      // 一覧に出さない種類の差分
+      hcEvent("t901", "title", { title: "x" }),
+      hcEvent("t903", "created", { cwd: "/y", state: "live", status: null }),
+      // 前と同じ結果になる差分
+      hcEvent("t901", "status", { status: { app: "claude-code", state: "idle" } }),
     ].join("\n"),
   );
+  put("err-events", "reconnecting\nconnection reset\n");
   const seen: unknown[] = [];
-  assert.equal(await hostEvents((terminals) => seen.push(terminals)), 1);
+  let done: { code: number; reason: string } | undefined;
+  const written = await stderrOf(async () => {
+    done = await hostEvents((terminals) => seen.push(terminals)).done;
+  });
+  assert.deepEqual(done, { code: 1, reason: "connection reset" });
+  assert.equal(written, "reconnecting\nconnection reset\n");
+  const t901 = (status: string) => ({ address: "t901", state: "live", status, cwd: "/somewhere" });
+  const t902 = { address: "t902", state: "finished", status: null, cwd: "/x" };
   assert.deepEqual(seen, [
-    [{ address: "t1", state: "live", status: null, cwd: "/a" }],
-    [{ address: "t1", state: "finished", status: null, cwd: "/a" }],
+    [t901("working"), t902],
+    [t901("idle"), t902],
+    [t901("idle"), t902, { address: "t903", state: "live", status: null, cwd: "/y" }],
   ]);
   put("exit-events", "4");
-  assert.equal(await hostEvents(() => {}), 4);
+  unlinkSync(join(fake, "err-events"));
+  assert.deepEqual(await hostEvents(() => {}).done, { code: 4, reason: "hc events failed" });
+});
+
+test("hostEvents の stop は、流し続ける hc をその子までまとめて止める", async () => {
+  put("hang-events", "");
+  const events = hostEvents(() => {});
+  const pid = await hangingPid();
+  events.stop();
+  assert.equal((await events.done).code, 1);
+  assert.equal(await gone(pid), true, "hc の子が残った");
 });
 
 // --- hc の行の読み替え
