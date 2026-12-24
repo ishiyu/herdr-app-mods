@@ -4962,6 +4962,42 @@ test_cloud_notice_keeps_pending_until_sent() {
   not_logged '"send"'
 }
 
+# 手で書き足すなどして改行で終わらない cloud-notice-pending も、最後の行まで知らせとして読む
+test_cloud_notice_reads_last_pending_line_without_newline() {
+  open_project 2>/dev/null
+  printf '%s\n%s' "実装 #1（o/r）のセッションが着手した" "実装 #2（o/r）のセッションが着手した" > "$PROJECT/cloud-notice-pending"
+  fails "$BIN/cloud-notice" "$PROJECT" "実装 #3（o/r）のセッションが着手した"
+  eq "実装 #1（o/r）のセッションが着手した
+実装 #2（o/r）のセッションが着手した
+実装 #3（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "残した知らせ"
+}
+
+# 送れずに残すこともできなかった（予期しない失敗）ときは 1 ではなく 2 で終える。常駐（cloud-watch/common.mjs の runCloudNotice）は
+# 1 を「残した」と読んで知らせを作り直さないので、1 で終えると残していない知らせを失う。cloud-notice-pending がフォルダだと、
+# 読むときは飛ばし、送れずに書くときの置き換えが失敗する
+test_cloud_notice_exits_2_when_it_cannot_keep_notice() {
+  open_project 2>/dev/null
+  mkdir "$PROJECT/cloud-notice-pending"
+  : > "$STUB_LOG"
+  "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  eq 2 "$?" "残せなかったときの終了コード"
+  [[ "$(cat "$T/err")" == "cloud-notice: "* ]] || ng "理由が出ていない: $(cat "$T/err")"
+  not_logged '"send"'
+}
+
+# 送れた後に cloud-notice-pending を消せなくても、送ったことに数えて 0 で終える。2 で終えると常駐が知らせを作り直し、
+# 同じ知らせがもう 1 回届く。cloud-notice-pending がフォルダだと、読むときは飛ばし、送った後の消すのが失敗する
+test_cloud_notice_counts_as_sent_when_pending_cannot_be_removed() {
+  open_project 2>/dev/null
+  coordinator_alive
+  mkdir "$PROJECT/cloud-notice-pending"
+  : > "$STUB_LOG"
+  "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  eq 0 "$?" "送った後に消せなかったときの終了コード"
+  logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した"'
+  [[ "$(cat "$T/err")" == *"送りましたが"*"消せませんでした"* ]] || ng "理由が出ていない: $(cat "$T/err")"
+}
+
 # thread の外の PR のマージ・close を Workers の issue の表に書く。トークンは引数に載せない。書けなければ残して次に書き直し、
 # 断られた本文は捨てる
 test_pr_watch_writes_merge_and_close_to_cloud_hub() {
@@ -5903,6 +5939,9 @@ test_relay_attach_problems_send_nothing() {
   # 送り先の project を含むフォルダ（$T/other の下に peer がある）
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/other"
   [[ "$ERR" == *"送り先の project を含む"* ]] || ng "送り先を含むフォルダの理由: $ERR"
+  # / はどの送り先も含むので、中を見て回らずに断る
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach /
+  [[ "$ERR" == *"送り先の project を含む"* ]] || ng "/ を添えたときの理由: $ERR"
   not_logged '"send"'
   [[ ! -e "$PEER/relays" ]] || ng "送らないのに写した"
   # 写している途中で失敗したら、写しかけを消す
@@ -5966,6 +6005,7 @@ test_relay_received_fails_when_send_fails() {
   peer_alive
   touch "$STUB_STATE/send-fails"
   fails received_as t100 "$PROJECT" "$PEER" 20261113T053012Z "進めます"
+  [[ "$ERR" == *"送れませんでした"*peer*t200* ]] || ng "理由が出ていない: $ERR"
 }
 
 test_relay_received_rejects_bad_input() {
@@ -8801,7 +8841,7 @@ test_umbrella_keeps_messages_and_format_of_bash_version() {
   run_umbrella "$PROJECT" ishiyu/demo#5 2> "$T/err" > /dev/null
   eq 1 "$?" "gh repo view が失敗したときの終了コード"
   eq "gh: not logged in
-project を置いた repo（${REPO}）を gh repo view で読めません" "$(cat "$T/err")" "gh repo view が失敗したときの理由"
+project を置いた repo（${REPO}）を gh repo view で読めません: 終了コード 1" "$(cat "$T/err")" "gh repo view が失敗したときの理由"
   rm "$STUB_STATE/gh-fails"
   run_umbrella "$PROJECT" ishiyu/other#5 2> "$T/err" > /dev/null
   eq 1 "$?" "ほかの repo の issue の終了コード"
@@ -8810,7 +8850,7 @@ project を置いた repo（${REPO}）を gh repo view で読めません" "$(ca
   run_umbrella "$PROJECT" ishiyu/demo#999 2> "$T/err" > /dev/null
   eq 1 "$?" "読めない issue の終了コード"
   eq "GraphQL: Could not resolve to an issue or pull request
-ishiyu/demo#999 の issue を読めません（gh issue view が失敗）" "$(cat "$T/err")" "読めない issue の理由"
+ishiyu/demo#999 の issue を読めません（gh issue view が失敗）: 終了コード 1" "$(cat "$T/err")" "読めない issue の理由"
 
   local usage="usage: $BIN/umbrella <project のフォルダ> <owner/repo#番号 | issue の URL>
        $BIN/umbrella <project のフォルダ> --clear"
@@ -8900,7 +8940,7 @@ test_next_actions_fails_when_devflow_is_not_found() {
   [[ "$ERR" == *"devflow@agent-plugins）が入っていません"* ]] || ng "入っていないことを伝えていない: $ERR"
   echo 1 > "$STUB_STATE/claude-plugin-list-exit"
   fails "$BIN/next-actions" "$PROJECT"
-  [[ "$ERR" == *"claude plugin list --json が失敗しました"* ]] || ng "plugin list の失敗を伝えていない: $ERR"
+  [[ "$ERR" == *"claude plugin list --json が失敗しました（plugin devflow の場所を引けません）: 終了コード 1"* ]] || ng "plugin list の失敗を終了コードとともに伝えていない: $ERR"
   rm "$STUB_STATE/claude-plugin-list-exit"
   : > "$STUB_STATE/claude-plugin-list.json"
   fails "$BIN/next-actions" "$PROJECT"
@@ -8927,6 +8967,23 @@ test_next_actions_fails_when_devflow_is_not_found() {
   [[ ! -e "$STUB_STATE/claude-print-args.json" ]] || ng "claude -p を動かした"
   eq "前の結果" "$(cat "$PROJECT/next-actions.md")" "前の全文を残す"
   [[ ! -e "$PROJECT/next-actions.lock" ]] || ng "実行中の印が残っている"
+}
+
+test_next_actions_reads_plugin_list_over_default_buffer() {
+  # scope local の登録は会話を起動するたびに増え、plugin list の出力は spawnSync の既定の上限（1 MiB）を超える。
+  # 打ち切らずに全部読み、末尾の devflow の登録を引いて先へ進む
+  make_next_actions_project
+  printf '%s\n' "$NEXT_ACTIONS_OUTPUT" > "$STUB_STATE/claude-print.json"
+  jq --arg dir "$T/$(printf 'thread-%.0s' {1..40})" '
+    [range(4000) as $i | {"id":"glane@agent-tools","installPath":"/x/glane/0.1.0","scope":"local","projectPath":"\($dir)/t\($i)","enabled":false}]
+    + map(select(.id != "glane@agent-tools"))' \
+    <(devflow_plugin_list "$DEVFLOW_ROOT") > "$T/plugin-list.json"
+  mv "$T/plugin-list.json" "$STUB_STATE/claude-plugin-list.json"
+  local bytes
+  bytes="$(wc -c < "$STUB_STATE/claude-plugin-list.json")"
+  (( bytes > 1048576 )) || ng "plugin list の出力が 1 MiB を超えていない: $bytes バイト"
+  "$BIN/next-actions" "$PROJECT" > /dev/null || ng "1 MiB を超える plugin list で失敗した"
+  eq "true" "$(jq --arg cmd "\`bash $DEVFLOW_ROOT/scripts/scan.sh <番号>\`" '.[index("--append-system-prompt") + 1] | contains($cmd)' "$STUB_STATE/claude-print-args.json")" "末尾の devflow の登録の走査を打たせる"
 }
 
 test_next_actions_picks_registration_loaded_in_repo() {
@@ -9679,11 +9736,15 @@ resend-reports@2@usage: $BIN/resend-reports <project のフォルダ> [<thread �
 overview@1@usage: $BIN/overview <project のフォルダ>
 umbrella-status@1@usage: $BIN/umbrella-status <project のフォルダ>
 message@1@usage: $BIN/message <project のフォルダ> <thread の id> [--chrome] (<本文> | --file <本文のファイル>)
+relay@1@usage: $BIN/relay <送り元の project のフォルダ> <送り先の project のフォルダ> (<本文> | --file <本文のファイル>) [--attach <ファイルかフォルダの絶対パス>]...
+relay-received@1@usage: $BIN/relay-received <自分の project のフォルダ> <送り元の project のフォルダ> <回送 id> <何の依頼として受け取り、どう進めるかを 1 行で>
+cloud-notice@2@usage: $BIN/cloud-notice <project のフォルダ> [<知らせの 1 件>...]
 EOF
 }
 
 # 引数のフォルダの project.json の有無を調べられない（フォルダに権限が無い）ときは、usage やスタックトレースではなく、
-# <コマンド名>: <理由> の 1 行と終了コード 1 で止まる
+# <コマンド名>: <理由> の 1 行と予期しない失敗の終了コードで止まる。cloud-notice だけは 2（呼び出し元の常駐が 1 を
+# 「送れずに残した」と読み、知らせを作り直さないため）
 test_ts_commands_report_unreadable_project_json_in_one_line() {
   local locked="$T/locked"
   mkdir -p "$locked"
@@ -9691,13 +9752,15 @@ test_ts_commands_report_unreadable_project_json_in_one_line() {
   chmod 000 "$locked"
   # 権限を戻さないと、setup の後始末（rm -rf）がフォルダの中を消せない
   trap 'chmod 755 "$T/locked"; rm -rf "$T"' EXIT
-  local args argv name lines
-  for args in "describe|説明" "umbrella|me/demo#1" "connectors" "ask|題名|$T/question.md" "close-question|t001|結末" \
-    "memory|check" "next-actions" "overview" "umbrella-status" "projects" "thread-count" "resend-reports" "message|t001|本文"; do
+  local args argv name code lines
+  for args in "describe|1|説明" "umbrella|1|me/demo#1" "connectors|1" "ask|1|題名|$T/question.md" "close-question|1|t001|結末" \
+    "memory|1|check" "next-actions|1" "overview|1" "umbrella-status|1" "projects|1" "thread-count|1" "resend-reports|1" \
+    "message|1|t001|本文" "relay|1|$T|本文" "relay-received|1|$T|20261113T053012Z|進めます" "cloud-notice|2"; do
     IFS='|' read -ra argv <<< "$args"
     name="${argv[0]}"
-    "$BIN/$name" "$locked" "${argv[@]:1}" 2> "$T/err" > /dev/null
-    eq 1 "$?" "$name の終了コード"
+    code="${argv[1]}"
+    "$BIN/$name" "$locked" "${argv[@]:2}" 2> "$T/err" > /dev/null
+    eq "$code" "$?" "$name の終了コード"
     lines="$(wc -l < "$T/err" | tr -d ' ')"
     eq 1 "$lines" "$name の stderr の行数（$(cat "$T/err")）"
     [[ "$(cat "$T/err")" == "$name: EACCES: "*"$locked/project.json"* ]] || ng "$name の理由: $(cat "$T/err")"

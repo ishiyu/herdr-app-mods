@@ -7,6 +7,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { constants } from "node:os";
 import { createInterface } from "node:readline";
+import { CHILD_MAX_BUFFER } from "./child-process.ts";
 import { jqRawOrEmpty } from "./jq.ts";
 
 // 起動した thread の terminal に付ける、会話の id の印の名前。hostLaunch が付け、hostFind が探す
@@ -23,7 +24,7 @@ type Stream = "pipe" | "ignore" | "inherit";
 
 // bash の関数と同じく、stdin は呼び出し元のものを渡す（hostAttach は user の打鍵を読む）
 function hc(args: string[], stdout: Stream, stderr: Exclude<Stream, "pipe"> = "inherit"): { code: number; stdout: string } {
-  const result = spawnSync("hc", args, { stdio: ["inherit", stdout, stderr], encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const result = spawnSync("hc", args, { stdio: ["inherit", stdout, stderr], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER });
   if (result.error) throw result.error;
   // bash と同じく、signal で終わったら 128 + 番号
   const code = result.status ?? 128 + (constants.signals[result.signal as NodeJS.Signals] ?? 0);

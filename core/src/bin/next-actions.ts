@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { otelResourceAttributes } from "../lib/otel.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
@@ -188,9 +189,11 @@ async function main(args: string[]): Promise<void> {
   const listed = spawnSync("claude", ["plugin", "list", "--json"], {
     stdio: ["ignore", "pipe", "inherit"],
     encoding: "utf8",
+    maxBuffer: CHILD_MAX_BUFFER,
   });
-  if (listed.error !== undefined || listed.status !== 0) {
-    reject("claude plugin list --json が失敗しました（plugin devflow の場所を引けません）");
+  const listFailure = spawnFailure(listed);
+  if (listFailure !== null) {
+    reject(`claude plugin list --json が失敗しました（plugin devflow の場所を引けません）: ${listFailure}`);
   }
   let devflow: { installPath: string; registered: number };
   try {
