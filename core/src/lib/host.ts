@@ -191,6 +191,27 @@ export function hostRemove(terminal: string): HostDone {
   return done(hc(["rm", terminal], "inherit").code);
 }
 
+// host のコマンドの stdout と stderr を受け、失敗したときだけ返す（うまくいったときの出力は捨てる）。stdout に流すと、hc kill が
+// stdout に書く止めた terminal の JSON が、呼び出し側（cleanup）の出力に混ざるため。出力は $(… 2>&1) と同じく末尾の改行を落とす。
+// stdout と stderr は別のパイプで受けるので、stdout の後に stderr を並べる（出た順は保たない）
+export type HostCaptured = { ok: true } | { ok: false; code: number; output: string };
+function hcCaptured(args: string[]): HostCaptured {
+  const result = spawnSync("hc", args, { stdio: ["inherit", "pipe", "pipe"], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER });
+  if (result.error) throw result.error;
+  const code = result.status ?? 128 + (constants.signals[result.signal as NodeJS.Signals] ?? 0);
+  return code === 0 ? { ok: true } : { ok: false, code, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.replace(/\n+$/, "") };
+}
+
+// hostKill と同じく中のプログラムを終わらせ、失敗したら host の出力を返す
+export function hostKillCaptured(terminal: string): HostCaptured {
+  return hcCaptured(["kill", terminal]);
+}
+
+// hostRemove と同じく終わった terminal を消し、失敗したら host の出力を返す
+export function hostRemoveCaptured(terminal: string): HostCaptured {
+  return hcCaptured(["rm", terminal]);
+}
+
 // 報告の印（report-mark.ts の setCurrentReport・clearCurrentReport）の写しを、host の画面が読めるように terminal に付ける。
 // status と時刻を省くと消す。正本は thread のフォルダのファイルで、報告済みかの判定には写しを使わない。
 // 読み手と、印のファイルを変えてから呼ぶ理由は _host.sh の host_show_report の説明のとおり
