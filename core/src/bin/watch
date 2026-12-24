@@ -90,6 +90,8 @@ EPOCH_AT_ZERO=$(($(date +%s) - SECONDS))
 MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/_lib.sh
 source "$MOD_DIR/bin/_lib.sh"
+# 見張りの環境に HC_TERMINAL_ID は無いが、ほかから起動されても知らせを <hc from> で囲ませず、目印で始まる入力にする
+host_send_unsigned
 # project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
 use_claude_config_of "$PROJECT_DIR"
 
