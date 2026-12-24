@@ -19,7 +19,7 @@ repo の直下の `project-threads` は `core/src` への symlink。repo の外�
 
 ## 入れ方
 
-- 実行環境: node・Bun・pnpm。版は repo の直下の `package.json` の `devEngines` に 1 か所で書き、CI（`pnpm/setup`）もこの版で入れる。`core/src/bin` の TypeScript（`describe`・`render-prompt.ts` など）は build せずに `bun` で動かす（`bun` を PATH から名前で呼ぶ）。型の検査は `pnpm -C core install` の後に `pnpm -C core typecheck`（`tsc --noEmit`。対象は `core/tsconfig.json`）
+- 実行環境: node・Bun・pnpm。版は repo の直下の `package.json` の `devEngines` に 1 か所で書き、CI（`pnpm/setup`）もこの版で入れる。`core/src/bin` の TypeScript（`describe`・`report` など）は build せずに `bun` で動かす（`bun` を PATH から名前で呼ぶ）。型の検査は `pnpm -C core install` の後に `pnpm -C core typecheck`（`tsc --noEmit`。対象は `core/tsconfig.json`）
 - Herdr の一覧の mod: `herdr-mod/install.sh` で `~/.config/herdr-app/mods/local-projects/` に置き（`herdr-app-config/install.sh` からも呼ばれる）、`herdr-app check ~/.config/herdr-app/mods/local-projects` で確かめる。Herdr の mod は自分のフォルダの外を import できないので、`herdr-mod/src` の `main.js`・`umbrella-view.js`・`mod.json`・`package.json` と、それが import する中核の `core/src` の `state.js`・`answer.js`・`question-view.js`・`umbrella-model.js` を 1 つのフォルダに平らに写す（写すファイルの一覧はスクリプトの中に 1 か所で持つ）。置き先にあって写すものに無いファイルは消す（Herdr が書く `*.d.ts`・`jsconfig.json` は残す）。置き場は `HERDR_APP_HOME`（既定 `~/.config/herdr-app`）で変えられる。中核の一覧の判定を直したら、置き直すまで Herdr の一覧は古い判定のまま動く
 - terminal の一覧（TUI）: `pnpm -C tui install`（下の「local projects の一覧を terminal で開く（tui）」）
 - project を開く入口: `alias pj=<この repo>/core/src/bin/pj`。`pj open <名前>` で開く（`pj open <引数>` は `bin/open <引数>` と同じ）。Claude のアカウント（設定フォルダ。下の「local projects の Claude のアカウント（設定フォルダ）」）ごとに開く関数は、`pj-sub() { pj open "$1" --config-dir <設定フォルダの絶対パス> "${@:2}"; }` の形で `pj-sub`・`pj-team` を作る
