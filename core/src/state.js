@@ -64,7 +64,12 @@ export function threadIdsOf(names) {
  */
 export function threadOf({ thread, status, question, current }) {
   if (thread === null) return null;
-  return { .../** @type {ThreadRecord} */ (JSON.parse(thread)), report: status === null ? null : /** @type {Report} */ (JSON.parse(status)), question, current: currentReportOf(current) };
+  return {
+    .../** @type {ThreadRecord} */ (JSON.parse(thread)),
+    report: status === null ? null : /** @type {Report} */ (JSON.parse(status)),
+    question,
+    current: currentReportOf(current),
+  };
 }
 
 // terminal: thread の claude が動いている terminal（terminals() の 1 件）。動いていなければ null。
@@ -154,6 +159,7 @@ export function tabCountsOf(rows) {
 /**
  * @param {Tab} tab
  * @param {number} count
+ * @returns {string}
  */
 export function tabLabel(tab, count) {
   return `${tab}(${count})`;
@@ -283,7 +289,10 @@ export function questionTitleOf(text) {
   return heading ? heading[1] : (lines[0] ?? "");
 }
 
-/** @param {number} count */
+/**
+ * @param {number} count
+ * @returns {string}
+ */
 export function questionLabel(count) {
   return `質問 ${count}`;
 }
