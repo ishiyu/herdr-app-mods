@@ -9176,20 +9176,20 @@ test_project_json_kept_when_write_fails() {
     | .umbrella = "ishiyu/demo#4" | .umbrellaTitle = "前の題名"' "$PROJECT/project.json" > "$T/keep"
   cp "$T/keep" "$PROJECT/project.json"
   replace_fails_for project.json
-  # describe は bun で動き mv を呼ばないので、一時ファイルを置くフォルダに書けなくして失敗させる。project.json 自体は書けるので、
-  # 直接上書きする実装は失敗せずに書き換える。置き換えだけが失敗したときに一時ファイルを消すことは tests/json-file.test.ts
+  # describe・connectors は bun で動き mv を呼ばないので、一時ファイルを置くフォルダに書けなくして失敗させる。project.json 自体は
+  # 書けるので、直接上書きする実装は失敗せずに書き換える。置き換えだけが失敗したときに一時ファイルを消すことは tests/json-file.test.ts
   chmod u-w "$PROJECT"
   fails "$BIN/describe" "$PROJECT" "新しい説明"
   [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$PROJECT/project.json" "$T/keep" "describe"
   fails "$BIN/describe" "$PROJECT" --clear
   kept_original "$PROJECT/project.json" "$T/keep" "describe --clear"
-  chmod u+w "$PROJECT"
   fails "$BIN/connectors" "$PROJECT" off
-  [[ "$ERR" == *"No space left on device"* ]] || ng "失敗の理由が出ていない: $ERR"
+  [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$PROJECT/project.json" "$T/keep" "connectors off"
   fails "$BIN/connectors" "$PROJECT" on
   kept_original "$PROJECT/project.json" "$T/keep" "connectors on"
+  chmod u+w "$PROJECT"
   fails "$BIN/umbrella" "$PROJECT" ishiyu/demo#5
   kept_original "$PROJECT/project.json" "$T/keep" "umbrella"
   fails "$BIN/umbrella" "$PROJECT" --clear
