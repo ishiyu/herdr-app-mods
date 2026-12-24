@@ -210,14 +210,14 @@ test_open_creates_project_and_starts_coordinator() {
   eq "null" "$(jq -r '.[index("--settings") + 1] | fromjson | .promptSuggestionEnabled' "$args")" "coordinator では次の入力の候補を切らない"
   eq "true" "$(jq -r '.[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$args")" "coordinator で claude.ai の connector を切る"
   # --model opus のまま、opus の指す版を env で 5.5 に固定する（#20）
-  eq '{"OTEL_RESOURCE_ATTRIBUTES":"hc.project=demo,hc.role=coordinator","ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-5-5"}' "$(jq -c '.[index("--settings") + 1] | fromjson | .env' "$args")" "coordinator のテレメトリの属性と Opus の版"
+  eq '{"OTEL_RESOURCE_ATTRIBUTES":"local_projects.project=demo,local_projects.role=coordinator","ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-5-5"}' "$(jq -c '.[index("--settings") + 1] | fromjson | .env' "$args")" "coordinator のテレメトリの属性と Opus の版"
   eq "[\"Bash($BIN/start *)\",\"Bash($BIN/message *)\",\"Bash($BIN/relay *)\",\"Bash($BIN/relay-received *)\",\"Bash($BIN/projects *)\",\"Bash($BIN/describe *)\",\"Bash($BIN/cleanup *)\",\"Bash($BIN/handoff *)\",\"Bash($BIN/umbrella *)\",\"Bash($BIN/next-actions *)\",\"Bash($BIN/close-question *)\",\"Bash($BIN/ask *)\",\"Bash($BIN/connectors *)\",\"Bash($BIN/thread-count *)\",\"Bash($BIN/memory *)\",\"Bash($BIN/overview *)\"]" "$(jq -r '.[index("--settings") + 1] | fromjson | .permissions.allow | tojson' "$args")" "許可リスト"
   eq "null" "$(jq -r 'index("--continue")' "$args")" "初回は --continue を付けない"
   eq "$PROJECT/coordinator-plugin
-$(cd "$BIN/.." && pwd)/defer-artifact" "$(plugin_dirs "$(cat "$args")")" "/pj-threads:clear などの plugin と Artifact を遅延ロードにする plugin"
+$(cd "$BIN/.." && pwd)/defer-artifact" "$(plugin_dirs "$(cat "$args")")" "/pj:clear などの plugin と Artifact を遅延ロードにする plugin"
   # command の本文のパスは許可（Bash(<bin>/handoff *) など）に前方一致する絶対パスでないと、実行のたびに確認が出る
   local plugin="$PROJECT/coordinator-plugin"
-  eq "pj-threads" "$(jq -r .name "$plugin/.claude-plugin/plugin.json")" "展開した plugin の名前（command の名前空間）"
+  eq "pj" "$(jq -r .name "$plugin/.claude-plugin/plugin.json")" "展開した plugin の名前（command の名前空間）"
   eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md umbrella.md" "$(ls "$plugin/commands" | tr '\n' ' ' | xargs)" "展開した command"
   grep -qF "$BIN/thread-count $PROJECT [日数]" "$plugin/commands/dashboard-thread-count.md" ||
     ng "dashboard-thread-count の command の {bin} と {project} が置き換わっていない"
@@ -297,7 +297,7 @@ test_open_again_continues_and_replaces_list_pane() {
   [[ "$(jq -r 'index("--no-chrome")' "$STUB_STATE/claude-args.json")" != "null" ]] || ng "開き直しで Claude in Chrome を切っていない"
   [[ "$(jq -r 'index("--strict-mcp-config")' "$STUB_STATE/claude-args.json")" != "null" ]] || ng "開き直しで MCP を切っていない"
   eq "true" "$(jq -r '.[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$STUB_STATE/claude-args.json")" "開き直しでも claude.ai の connector を切る"
-  eq "hc.project=demo,hc.role=coordinator" "$(jq -r '.[index("--settings") + 1] | fromjson | .env.OTEL_RESOURCE_ATTRIBUTES' "$STUB_STATE/claude-args.json")" "開き直しでもテレメトリの属性を付ける"
+  eq "local_projects.project=demo,local_projects.role=coordinator" "$(jq -r '.[index("--settings") + 1] | fromjson | .env.OTEL_RESOURCE_ATTRIBUTES' "$STUB_STATE/claude-args.json")" "開き直しでもテレメトリの属性を付ける"
   eq "claude-opus-5-5" "$(jq -r '.[index("--settings") + 1] | fromjson | .env.ANTHROPIC_DEFAULT_OPUS_MODEL' "$STUB_STATE/claude-args.json")" "開き直しでも Opus の版を固定する"
 }
 
@@ -338,7 +338,7 @@ test_open_new_does_not_continue() {
   eq "high" "$(jq -r '.[index("--effort") + 1]' "$STUB_STATE/claude-args.json")" "--new の effort"
 }
 
-# claude は全画面で描き、終わると会話の表示が消える。起動の前に出した行は残るので、/pj-threads:exit の後の開き直し方をここで出す
+# claude は全画面で描き、終わると会話の表示が消える。起動の前に出した行は残るので、/pj:exit の後の開き直し方をここで出す
 test_open_tells_reopen_command_before_claude() {
   local err
   err="$(open_project 2>&1 >/dev/null)" || ng "open が失敗"
@@ -519,7 +519,7 @@ DIR=$PROJECT/threads/t001" "$out" "start の出力"
   eq '["autoMemoryEnabled","disableClaudeAiConnectors","env","hooks","permissions","promptSuggestionEnabled"]' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | keys' "$argv")" "settings の欄"
   # テレメトリの event に作業フォルダが付かないので、どの project のどの thread かを resource の属性で付ける
   # --model opus のまま、opus の指す版を env で 5.5 に固定する（#20）
-  eq '{"OTEL_RESOURCE_ATTRIBUTES":"hc.project=demo,hc.thread=t001","ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-5-5"}' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | .env' "$argv")" "thread のテレメトリの属性と Opus の版"
+  eq '{"OTEL_RESOURCE_ATTRIBUTES":"local_projects.project=demo,local_projects.thread=t001","ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-5-5"}' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | .env' "$argv")" "thread のテレメトリの属性と Opus の版"
   # coordinator で切る MCP（repo の .mcp.json など）は、thread では読む
   eq "null" "$(jq -r '.foreground.argv | index("--strict-mcp-config")' "$argv")" "thread では MCP を切らない"
   eq "$(cat "$T/brief.md")" "$(jq -r '.foreground.argv | last' "$argv")" "最初のメッセージは brief"
@@ -1861,7 +1861,7 @@ test_message_resumes_stopped_thread() {
   eq "false" "$(jq -r .chrome "$PROJECT/threads/t001/thread.json")" "thread.json の chrome"
   eq "null" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$argv")" "再開でも claude.ai の connector を切らない"
   eq '["autoMemoryEnabled","env","hooks","permissions","promptSuggestionEnabled"]' "$(jq -c '.foreground.argv | .[index("--settings") + 1] | fromjson | keys' "$argv")" "再開の settings の欄"
-  eq "hc.project=demo,hc.thread=t001" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.OTEL_RESOURCE_ATTRIBUTES' "$argv")" "再開でもテレメトリの属性を付ける"
+  eq "local_projects.project=demo,local_projects.thread=t001" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.OTEL_RESOURCE_ATTRIBUTES' "$argv")" "再開でもテレメトリの属性を付ける"
   eq "claude-opus-5-5" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.ANTHROPIC_DEFAULT_OPUS_MODEL' "$argv")" "再開でも Opus の版を固定する"
 }
 
@@ -2953,7 +2953,7 @@ test_report_rerun_after_send_failure_only_resends() {
   : > "$STUB_LOG"
   report_as t900 done "終わった" > "$T/out" || ng "送れたのに失敗した"
   grep -qF "同じ報告は記録済みなので記録はし直さず、送れていなかった報告を coordinator に送りました" "$T/out" || ng "送ったことが出ていない: $(cat "$T/out")"
-  logged '["hc","send","t100","<hc from=\"t900\">[thread t001 done] 終わった'"$(detail_note)"' [project-threads] この報告は '
+  logged '["hc","send","t100","<hc from=\"t900\">[thread t001 done] 終わった'"$(detail_note)"' [local-projects] この報告は '
   logged '["send-from",""]'
   [[ ! -e "$dir/report-pending" ]] || ng "送れたのに送れなかった報告が残っている"
   reports=("$dir"/reports/*)
@@ -3527,7 +3527,7 @@ merge queue の PR を待つ thread（1 件）: 見張りが動いていない�
   "$T/fake/bin/watch" "$PROJECT" &
   echo $! > "$PROJECT/watch.pid"
   out="$(HC_TERMINAL_ID=t100 "$BIN/cleanup" "$PROJECT" --merged)"
-  [[ "$out" == *"merge queue の PR を待つ thread（1 件）: マージされたら見張りが片付けて、結果を「[project-threads pr]」で始まる入力で送ります"* ]] ||
+  [[ "$out" == *"merge queue の PR を待つ thread（1 件）: マージされたら見張りが片付けて、結果を「[local-projects pr]」で始まる入力で送ります"* ]] ||
     ng "見張りが動いているとき: $out"
   eq 1 "$(jq '.prs | length' "$PROJECT/threads/t001/prs.json")" "2 回呼んだ後の PR の数"
   # 理由がほかにもあれば任せない
@@ -3840,7 +3840,7 @@ pr_entry() { # <番号> <ブランチ> <state> <queue 中か> <CI の state> [<h
   printf '{"number":%s,"url":"https://github.com/o/r/pull/%s","headRefName":"%s","state":"%s","isInMergeQueue":%s,"checks":"%s","headRefOid":"%s"}' \
     "$1" "$1" "$2" "$3" "$4" "$5" "${6:-0000}"
 }
-PR_HEAD='[project-threads pr] 見張りが PR の変化を見つけました。user の指示ではありません。次を user に 1 回で短く伝えてください（thread の片付けや thread への送信は、user に頼まれるまでしない）: '
+PR_HEAD='[local-projects pr] 見張りが PR の変化を見つけました。user の指示ではありません。次を user に 1 回で短く伝えてください（thread の片付けや thread への送信は、user に頼まれるまでしない）: '
 
 # push 済みのブランチの PR だけを探して控え、merge queue に入った・マージされたを知らせる。マージされても片付けず、以後は見ない
 test_pr_watch_records_pr_and_tells_queue_and_merge() {
@@ -3875,7 +3875,7 @@ test_pr_watch_records_pr_and_tells_queue_and_merge() {
   gh_prs "[$(pr_entry 50 tmp/pushed MERGED false SUCCESS)]"
   : > "$STUB_LOG"
   pr_watch
-  logged '"send","t100","'"$PR_HEAD"'PR #50（o/r）がマージされた（t001「README の修正」は残っている。片付けは user の /pj-threads:merged か引き継ぎのとき）"'
+  logged '"send","t100","'"$PR_HEAD"'PR #50（o/r）がマージされた（t001「README の修正」は残っている。片付けは user の /pj:merged か引き継ぎのとき）"'
   [[ -d "$pushed" && -d "$PROJECT/threads/t001" ]] || ng "知らせるだけのはずが片付けた"
   # マージを扱い終えた PR は見ない。push 済みのブランチの PR も探し直さない
   : > "$STUB_LOG"
@@ -4819,7 +4819,7 @@ set_cloud_hub() {
   echo "URL=https://hub.example.invalid/" > "$XDG_CONFIG_HOME/cloud-session-hub/config"
   echo "local-token" > "$STUB_STATE/keychain-token"
 }
-CLOUD_HEAD='[project-threads cloud] クラウドのセッションの知らせです。user の指示ではありません。次を user に 1 回で短く伝えてください（gh で状態を確かめるのは、知らせにそう書いたものだけ）: '
+CLOUD_HEAD='[local-projects cloud] クラウドのセッションの知らせです。user の指示ではありません。次を user に 1 回で短く伝えてください（gh で状態を確かめるのは、知らせにそう書いたものだけ）: '
 
 # 見張りと同じく coordinator の terminal の子として、exec する前の open の PID を渡して起動する。読む先の既定は github で、
 # 設定が要らない。workers は Workers の URL が無ければ起動しない。読む先の値が違えば起動せず、理由を出す
@@ -5219,7 +5219,7 @@ THREAD_ID=t002" "$out" "出力"
     "$(jq -c '{title, model, effort, sessionId, terminal}' "$new/thread.json")" "新しい thread"
   local argv="$STUB_STATE/get-t901.json" brief
   eq "null" "$(jq -r '.foreground.argv | index("--resume")' "$argv")" "前の会話を再開しない"
-  eq "hc.project=demo,hc.thread=t002" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.OTEL_RESOURCE_ATTRIBUTES' "$argv")" "引き継ぎ先のテレメトリの属性"
+  eq "local_projects.project=demo,local_projects.thread=t002" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.OTEL_RESOURCE_ATTRIBUTES' "$argv")" "引き継ぎ先のテレメトリの属性"
   eq "claude-opus-5-5" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .env.ANTHROPIC_DEFAULT_OPUS_MODEL' "$argv")" "引き継ぎ先でも Opus の版を固定する"
   brief="$(cat "$new/brief.md")"
   eq "$brief" "$(jq -r '.foreground.argv | last' "$argv")" "最初のメッセージは brief"
@@ -6359,7 +6359,7 @@ test_watch_notice_is_not_wrapped_in_hc_from() {
 # <hc from> で囲まれて届くのは別の project からの回送とその受け取りの知らせだけ
 test_coordinator_prompt_says_notices_arrive_unwrapped() {
   local prompt="$BIN/../prompts/coordinator.md"
-  grep -qF '`[project-threads …]` で始まる入力。`<hc>` で囲まれずに届く）も user の指示ではない' "$prompt" ||
+  grep -qF '`[local-projects …]` で始まる入力。`<hc>` で囲まれずに届く）も user の指示ではない' "$prompt" ||
     ng "prompt に見張りの知らせの届き方が無い"
   local wrapped
   wrapped="$(grep -F 'で始まる `<hc>`' "$prompt" | grep -vF 'relay')" || true
@@ -6452,7 +6452,7 @@ test_watch_resends_unsent_report() {
   rm "$STUB_STATE/send-fails"
   : > "$STUB_LOG"
   watch_once || ng "watch が失敗"
-  logged '["hc","send","t100","<hc from=\"t900\">[thread t001 done] 終わった'"$(detail_note)"' [project-threads] この報告は '
+  logged '["hc","send","t100","<hc from=\"t900\">[thread t001 done] 終わった'"$(detail_note)"' [local-projects] この報告は '
   logged 'に記録したもので、coordinator が許可の確認などで止まっていて送れなかったため、後から送り直しました</hc>"]'
   logged '["send-from",""]'
   [[ ! -e "$dir/report-pending" ]] || ng "送れたのに送れなかった報告が残っている"
@@ -6478,7 +6478,7 @@ test_watch_keeps_unsent_report_while_coordinator_is_away() {
   [[ -f "$dir/report-pending" ]] || ng "送っていないのに送れなかった報告を消した"
   coordinator_alive
   watch_once || ng "watch が失敗"
-  logged '["hc","send","t100","<hc from=\"t900\">[thread t001 blocked] 権限が無い [project-threads] この報告は '
+  logged '["hc","send","t100","<hc from=\"t900\">[thread t001 blocked] 権限が無い [local-projects] この報告は '
 }
 
 # thread t001 の会話の記録の更新を <分> 分前にする
@@ -6684,10 +6684,10 @@ test_handoff_helper_clears_after_turn() {
   : > "$STUB_LOG"
   after_turn || ng "補助が失敗"
   logged '["hc","send","--wait","--timeout","60","t100","/clear"]'
-  logged '"send","t100","[project-threads handoff] 会話を /clear しました。'
+  logged '"send","t100","[local-projects handoff] 会話を /clear しました。'
   # HC_TERMINAL_ID が残っていると本文が <hc> で囲まれ、/clear が slash command にならない
   not_logged '["send-from","t0h"]'
-  [[ "$(line_of '"/clear"')" -lt "$(line_of '[project-threads handoff]')" ]] || ng "/clear より先に最初の入力を送った"
+  [[ "$(line_of '"/clear"')" -lt "$(line_of '[local-projects handoff]')" ]] || ng "/clear より先に最初の入力を送った"
   # 書きかけがあると /clear がその後ろに付いて slash command にならないので、どちらの送信の前にも退避する
   [[ "$(grep -c '\["hc","keys","t100","ctrl+s"\]' "$STUB_LOG")" -eq 2 ]] || ng "送るたびに退避していない
 $(cat "$STUB_LOG")"
@@ -6723,7 +6723,7 @@ test_handoff_helper_tells_when_clear_fails() {
   : > "$STUB_LOG"
   fails after_turn
   logged '"t100","/clear"]'
-  logged '[project-threads handoff] /clear を打てませんでした（hc send が失敗）'
+  logged '[local-projects handoff] /clear を打てませんでした（hc send が失敗）'
   not_logged '会話を /clear しました'
 }
 
@@ -6866,7 +6866,7 @@ test_handoff_helper_tells_memory_tidy() {
   printf 'done\n' > "$STUB_STATE/wait-states"
   : > "$STUB_LOG"
   after_turn || ng "補助が失敗"
-  logged '[project-threads handoff] 会話を /clear しました。'
+  logged '[local-projects handoff] 会話を /clear しました。'
   logged 'memory の整理候補を洗い出す thread t005 を起動しました'
   # 候補を書き終えて答えを待っているなら、そちらを知らせる
   printf '# memory の整理候補\n' > "$PROJECT/memory-cleanup.md"
@@ -6882,7 +6882,7 @@ test_handoff_helper_tells_memory_tidy() {
   printf 'done\n' > "$STUB_STATE/wait-states"
   : > "$STUB_LOG"
   after_turn || ng "補助が失敗"
-  logged '[project-threads handoff] 会話を /clear しました。'
+  logged '[local-projects handoff] 会話を /clear しました。'
   not_logged 'memory の整理'
 }
 
@@ -6972,7 +6972,7 @@ test_handoff_helper_cleans_up_before_first_input() {
   after_turn || ng "補助が失敗"
   [[ -d "$PROJECT/threads/.deleted/t001" && -d "$PROJECT/threads/t002" ]] || ng "片付けの範囲が違う"
   logged '"t100","/clear"]'
-  logged '[project-threads handoff] 会話を /clear しました。'
+  logged '[local-projects handoff] 会話を /clear しました。'
   logged '行ってください 引き継ぎのときに handoff が終わった thread を片付けました（user が引き継ぎを頼んだことを承認とみなす決まり）。user には片付けた件数を 1 行で伝えてください: 引き継ぎで片付けた thread（1 件。report.md などは threads/.deleted/<id> に残っています）: t001 / 消せないので残した thread（1 件）: 最後の報告が needs-you t002"]'
   eq 1 "$(grep -c '"send","t100"' "$STUB_LOG")" "/clear の後に送った入力の数"
   # 複数行を送ると、Claude Code が貼り付けた文として包む（これまでの 1 行の知らせと扱いが変わる）
@@ -6988,7 +6988,7 @@ test_handoff_helper_clears_even_if_cleanup_fails() {
   : > "$STUB_LOG"
   after_turn || ng "補助が失敗"
   logged '"t100","/clear"]'
-  logged '[project-threads handoff] 会話を /clear しました。'
+  logged '[local-projects handoff] 会話を /clear しました。'
   logged '引き継ぎのときの終わった thread の片付けで失敗がありました（cleanup が exit 1）。次の出力のとおり、片付けたものと失敗を user に 1 行で伝えてください。'
   logged 'progress.md が無いので、残す thread が分からず、何も片付けていません'
   [[ -d "$PROJECT/threads/t001" ]] || ng "progress が無いのに片付けた"
@@ -7009,7 +7009,7 @@ test_handoff_prompt_leaves_finished_threads_to_handoff() {
     ng "prompt に、会話の途中で片付けない決まりが無い"
 }
 
-# --- handoff --exit（/pj-threads:exit。/clear の代わりに /exit で claude を終え、user が open --new で開き直す）
+# --- handoff --exit（/pj:exit。/clear の代わりに /exit で claude を終え、user が open --new で開き直す）
 
 after_turn_exit() {
   handoff_as t0h --after-turn "$PROJECT" t100 --exit
@@ -7055,7 +7055,7 @@ test_handoff_exit_helper_exits_after_cleanup() {
   after_turn_exit || ng "補助が失敗"
   logged '["hc","send","t100","/exit"]'
   not_logged '/clear'
-  not_logged '[project-threads handoff]'
+  not_logged '[local-projects handoff]'
   not_logged '["send-from","t0h"]'
   [[ -d "$PROJECT/threads/.deleted/t001" ]] || ng "終わった thread を片付けていない"
   [[ "$(line_of '"kill","t900"')" -lt "$(line_of '"/exit"')" ]] || ng "片付けより先に /exit を打った"
@@ -7107,7 +7107,7 @@ test_handoff_exit_helper_tells_when_exit_fails() {
   : > "$STUB_LOG"
   fails after_turn_exit
   logged '"t100","/exit"]'
-  logged '[project-threads handoff] /exit を打てませんでした（打った後 30 秒たっても claude が終わらない）。progress は残っているので、user に /exit を打ってもらってください'
+  logged '[local-projects handoff] /exit を打てませんでした（打った後 30 秒たっても claude が終わらない）。progress は残っているので、user に /exit を打ってもらってください'
   rm "$STUB_STATE/exit-ignored"
   write_progress
   printf 'done\n' > "$STUB_STATE/wait-states"
@@ -7115,7 +7115,7 @@ test_handoff_exit_helper_tells_when_exit_fails() {
   : > "$STUB_LOG"
   fails after_turn_exit
   logged '"t100","/exit"]'
-  logged '[project-threads handoff] /exit を打てませんでした（hc send が失敗）'
+  logged '[local-projects handoff] /exit を打てませんでした（hc send が失敗）'
 }
 
 # --- memory
@@ -7354,16 +7354,20 @@ test_memory_long_lists_over_limit_summaries() {
 - a121（121 文字）" "$out" "出力"
 }
 
-# plugin の command は名前空間つきでしか通らないので、user は /pj-threads:clear・/pj-threads:umbrella をそのまま打つ
-test_plugin_commands_are_named_pj_threads() {
+# plugin の command は名前空間つきでしか通らないので、user は /pj:clear・/pj:umbrella をそのまま打つ
+test_plugin_commands_are_named_pj() {
   local plugin="$BIN/../plugin"
-  eq "pj-threads" "$(jq -r .name "$plugin/.claude-plugin/plugin.json")" "plugin の名前"
+  eq "pj" "$(jq -r .name "$plugin/.claude-plugin/plugin.json")" "plugin の名前"
+  # 前の名前（名前の変更の段 2 の前）は残さない。並べて残すと同じ command が 2 つ出る。名前を文字クラスで書くのは、
+  # issue #60 の完了条件の git grep にこのテスト自身が掛からないようにするため
+  ! grep -rqE 'pj-t[h]reads' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../templates" "$BIN/../../../README.md" \
+    "$BIN/../../../herdr-mod/src" || ng "前の plugin の名前が残っている"
   eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md umbrella.md" "$(ls "$BIN/../prompts/commands" | tr '\n' ' ' | xargs)" "command の雛形"
   ! grep -rqE 'pj-(handoff|umb)' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../../../README.md" || ng "古い command の名前が残っている"
   # 引き継ぎの command は clear と exit に分けた。前の名前は別名としても残さない
-  ! grep -rqF 'pj-threads:handoff' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../templates" "$BIN/../../../README.md" || ng "/pj-threads:handoff が残っている"
-  grep -qF '/pj-threads:clear' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj-threads:clear が無い"
-  grep -qF '/pj-threads:exit' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj-threads:exit が無い"
+  ! grep -rqF 'pj:handoff' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../templates" "$BIN/../../../README.md" || ng "/pj:handoff が残っている"
+  grep -qF '/pj:clear' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj:clear が無い"
+  grep -qF '/pj:exit' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj:exit が無い"
 }
 
 # 開く入口は pj open に移したので、前の alias（hc の後ろに -pj）を案内に残さない。
@@ -7407,7 +7411,7 @@ test_handoff_plugin_command_holds_procedure() {
   grep -qF '上の決まりで選んだ方を Skill ツールで読み込み' "$prompt" || ng "prompt に command の読み込み方が無い"
   grep -qF '自分の判断では始めない' "$prompt" || ng "prompt に、自分の判断では引き継がない決まりが無い"
   grep -qF '`memory-cleanup.md`' "$prompt" || ng "prompt に整理候補の扱いが無い"
-  grep -qF '[project-threads cache]' "$prompt" || ng "prompt に引き継ぎの提案の知らせの扱いが無い"
+  grep -qF '[local-projects cache]' "$prompt" || ng "prompt に引き継ぎの提案の知らせの扱いが無い"
   # exit の補助が progress に足す節を、開き直した会話が会話を始めるときに読む
   local note_heading
   note_heading="$(grep '^EXIT_NOTE_HEADING=' "$BIN/handoff" | cut -d"'" -f2)"
@@ -7425,7 +7429,7 @@ test_umbrella_plugin_command_holds_procedure() {
   grep -qF '{project}/project.json' "$command" || ng "command に引数なしの扱いが無い"
   grep -q '「umbrella と次の一手」' "$command" || ng "command が next-actions を回す場面を指していない"
   grep -q '^## umbrella と次の一手$' "$prompt" || ng "prompt に「umbrella と次の一手」の節が無い"
-  grep -qF 'Skill ツールで `pj-threads:umbrella` を読み込み' "$prompt" || ng "prompt に command の読み込み方が無い"
+  grep -qF 'Skill ツールで `pj:umbrella` を読み込み' "$prompt" || ng "prompt に command の読み込み方が無い"
 }
 
 # 回送の手順は command の本文にあり、prompt は読み込む場面と、読み込む前から効く照合の決まりだけを持つ（回送は <hc> で突然届く）
@@ -7439,7 +7443,7 @@ test_relay_plugin_command_holds_procedure() {
   grep -qF '{bin}/projects {project}' "$command" || ng "command に一覧の読み方が無い"
   grep -qF 'user が頼むか承認するまで送らない' "$command" || ng "command に、承認なしに送らない決まりが無い"
   grep -q '^## 別の project との回送$' "$prompt" || ng "prompt に「別の project との回送」の節が無い"
-  grep -qF 'Skill ツールで `pj-threads:relay`' "$prompt" || ng "prompt に command の読み込み方が無い"
+  grep -qF 'Skill ツールで `pj:relay`' "$prompt" || ng "prompt に command の読み込み方が無い"
   # 手順は prompt から外した（読み込む前に要らない）
   ! grep -qF '{bin}/relay {project}' "$prompt" || ng "prompt に relay の手順が残っている"
   ! grep -qF '{bin}/relay-received {project}' "$prompt" || ng "prompt に relay-received の手順が残っている"
@@ -7478,9 +7482,9 @@ test_merged_plugin_command_points_to_prompt() {
   ! grep -q 'disable-model-invocation' "$command" || ng "disable-model-invocation が付いている"
   grep -q '「マージ後の片付け」' "$command" || ng "command が prompt の手順を指していない"
   grep -q '^## マージ後の片付け$' "$prompt" || ng "prompt に「マージ後の片付け」の節が無い"
-  grep -qF '/pj-threads:merged' "$prompt" || ng "prompt に /pj-threads:merged の扱いが無い"
+  grep -qF '/pj:merged' "$prompt" || ng "prompt に /pj:merged の扱いが無い"
   grep -qF '{bin}/cleanup {project} --merged' "$prompt" || ng "prompt に cleanup --merged の呼び方が無い"
-  grep -qF '[project-threads pr]' "$prompt" || ng "prompt に見張りの PR の知らせの目印が無い"
+  grep -qF '[local-projects pr]' "$prompt" || ng "prompt に見張りの PR の知らせの目印が無い"
   ! grep -qF -- '--merged-wait' "$prompt" || ng "prompt に廃止した補助が残っている"
   # 承認を省くのは --merged だけで、一覧→承認の決まりは残す
   grep -qF '承認なしに id を付けて呼ばない（例外は、上の「マージ後の片付け」の `--merged` だけ）' "$prompt" ||
@@ -7538,7 +7542,7 @@ test_handoff_proposal_watch_tells_before_cache_expires() {
   coordinator_answered_ago 51 262000
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
-  logged '"send","t100","[project-threads cache] coordinator の最後の応答から 51 分たち、context は 262k です。あと数分で prompt cache が切れ、次の入力で会話の全体を書き直します。user に次の 1 行だけを返し、ほかの作業はしないでください: '"$PROPOSAL_LINE"'"]'
+  logged '"send","t100","[local-projects cache] coordinator の最後の応答から 51 分たち、context は 262k です。あと数分で prompt cache が切れ、次の入力で会話の全体を書き直します。user に次の 1 行だけを返し、ほかの作業はしないでください: '"$PROPOSAL_LINE"'"]'
   eq "$COORDINATOR_SESSION 262000" "$(cat "$PROJECT/handoff-proposed")" "提案済みの印"
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
@@ -7599,7 +7603,7 @@ test_handoff_proposal_watch_waits_for_idle_coordinator() {
   [[ ! -e "$PROJECT/handoff-proposed" ]] || ng "送っていないのに印を書いた"
   set_status t100 done
   watch_once >/dev/null || ng "watch が失敗"
-  logged '"send","t100","[project-threads cache]'
+  logged '"send","t100","[local-projects cache]'
 }
 
 test_handoff_proposal_watch_retries_when_send_fails() {
@@ -7613,7 +7617,7 @@ test_handoff_proposal_watch_retries_when_send_fails() {
   rm "$STUB_STATE/send-fails"
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
-  logged '"send","t100","[project-threads cache]'
+  logged '"send","t100","[local-projects cache]'
 }
 
 # 同じ会話では、前の提案から context が 50k 以上増えるまで知らせない。/clear で会話が変われば数え直す
@@ -7628,12 +7632,12 @@ test_handoff_proposal_watch_tells_again_after_growth_or_new_conversation() {
   not_logged '"send"'
   coordinator_answered_ago 51 312000
   watch_once >/dev/null || ng "watch が失敗"
-  logged '"send","t100","[project-threads cache] coordinator の最後の応答から 51 分たち、context は 312k です。'
+  logged '"send","t100","[local-projects cache] coordinator の最後の応答から 51 分たち、context は 312k です。'
   eq "$COORDINATOR_SESSION 312000" "$(cat "$PROJECT/handoff-proposed")" "提案済みの印"
   coordinator_answered_ago 51 262000 ffffffff-1111-2222-3333-eeeeeeeeeeee
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
-  logged '"send","t100","[project-threads cache] coordinator の最後の応答から 51 分たち、context は 262k です。'
+  logged '"send","t100","[local-projects cache] coordinator の最後の応答から 51 分たち、context は 262k です。'
 }
 
 # 作業の区切り（waiting でない報告）で coordinator の context が 200k 以上なら、報告の行に提案を添える
@@ -7644,7 +7648,7 @@ test_handoff_proposal_report_adds_proposal_at_break() {
   coordinator_answered_ago 3 262000
   : > "$STUB_LOG"
   report_as t900 done "README を直した" >/dev/null 2>&1 || ng "report が失敗"
-  logged '"send","t100","[thread t001 done] README を直した'"$(detail_note)"' [project-threads cache] coordinator の context は 262k です。この報告をいつもどおり扱い、返事の最後に次の 1 行を添えてください: '"$PROPOSAL_LINE"'"]'
+  logged '"send","t100","[thread t001 done] README を直した'"$(detail_note)"' [local-projects cache] coordinator の context は 262k です。この報告をいつもどおり扱い、返事の最後に次の 1 行を添えてください: '"$PROPOSAL_LINE"'"]'
   eq "$COORDINATOR_SESSION 262000" "$(cat "$PROJECT/handoff-proposed")" "提案済みの印"
   : > "$STUB_LOG"
   report_as t900 needs-you "案を選んでほしい" >/dev/null 2>&1 || ng "report が失敗"
@@ -7658,7 +7662,7 @@ test_handoff_proposal_report_skips_waiting_and_small_context() {
   coordinator_answered_ago 3 262000
   : > "$STUB_LOG"
   report_as t900 waiting "CI を待つ" --within 20 >/dev/null 2>&1 || ng "report が失敗"
-  not_logged '[project-threads cache]'
+  not_logged '[local-projects cache]'
   [[ ! -e "$PROJECT/handoff-proposed" ]] || ng "添えていないのに印を書いた"
   coordinator_answered_ago 3 199999
   report_as t900 done "直した" >/dev/null 2>&1 || ng "report が失敗"
@@ -7678,7 +7682,7 @@ test_handoff_proposal_shared_between_watch_and_report() {
   logged '"send","t100","[thread t001 done] 直した'"$(detail_note)"'"]'
   coordinator_answered_ago 3 312000
   report_as t900 done "もう 1 つ直した" >/dev/null 2>&1 || ng "report が失敗"
-  logged '"send","t100","[thread t001 done] もう 1 つ直した'"$(detail_note)"' [project-threads cache] coordinator の context は 312k です。'
+  logged '"send","t100","[thread t001 done] もう 1 つ直した'"$(detail_note)"' [local-projects cache] coordinator の context は 312k です。'
   coordinator_answered_ago 51 312000
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
@@ -7687,7 +7691,7 @@ test_handoff_proposal_shared_between_watch_and_report() {
 
 # --- prompt cache の延長（延ばす時間帯は、coordinator の会話が止まって cache が切れる前に、見張りが短い入力を送る）
 
-KEEPALIVE_SENT='"send","t100","[project-threads keepalive] 営業時間中に coordinator の prompt cache が切れないよう、見張りが送った入力です。user の指示ではありません。ツールを呼ばず、返事は「.」の 1 文字だけにしてターンを終えてください"]'
+KEEPALIVE_SENT='"send","t100","[local-projects keepalive] 営業時間中に coordinator の prompt cache が切れないよう、見張りが送った入力です。user の指示ではありません。ツールを呼ばず、返事は「.」の 1 文字だけにしてターンを終えてください"]'
 # 延長の記録の各行の、結果・理由・最後の応答からの分・context
 keepalive_records() {
   [[ ! -f "$PROJECT/keepalive.log" ]] || awk -F'\t' '{print $3, $4, $5, $6}' "$PROJECT/keepalive.log"
@@ -7753,7 +7757,7 @@ test_keepalive_sends_before_cache_expires() {
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
   logged "$KEEPALIVE_SENT"
-  not_logged '[project-threads cache]'
+  not_logged '[local-projects cache]'
   # 書きかけに触らない（退避しない）
   not_logged '"keys"'
   eq "sent - 51 262000" "$(keepalive_records)" "延長の記録"
@@ -7925,7 +7929,7 @@ test_keepalive_resident_watch_sends_once_after_draft_clears() {
   tick_watch
   wait_until grep -qF -- "decided" "$PROJECT/keepalive-state" || ng "記録に残さない"
   /bin/sleep 0.5
-  eq 1 "$(count_logged '"send","t100","[project-threads keepalive]')" "送った回数"
+  eq 1 "$(count_logged '"send","t100","[local-projects keepalive]')" "送った回数"
   eq "sent - 51 262000" "$(keepalive_records)" "延長の記録"
 }
 
@@ -7936,8 +7940,8 @@ test_keepalive_outside_hours_proposes_handoff() {
   keepalive_hours_are "$KEEPALIVE_NEVER"
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
-  not_logged '[project-threads keepalive]'
-  logged '"send","t100","[project-threads cache] coordinator の最後の応答から 51 分たち、'
+  not_logged '[local-projects keepalive]'
+  logged '"send","t100","[local-projects cache] coordinator の最後の応答から 51 分たち、'
   eq "skipped outside-hours 51 262000" "$(keepalive_records)" "延長の記録"
 }
 
@@ -7948,22 +7952,22 @@ test_keepalive_stops_by_setting() {
   keepalive_hours_are off
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
-  not_logged '[project-threads keepalive]'
-  logged '"send","t100","[project-threads cache]'
+  not_logged '[local-projects keepalive]'
+  logged '"send","t100","[local-projects cache]'
   [[ ! -e "$PROJECT/keepalive.log" ]] || ng "止めたのに記録した"
   coordinator_answered_ago 51 262000 ffffffff-1111-2222-3333-eeeeeeeeeeee
   keepalive_hours_are "mon-fri 09:00-21:00"
   : > "$STUB_LOG"
   ERR="$(watch_once 2>&1 >/dev/null)" || ng "watch が失敗"
-  not_logged '[project-threads keepalive]'
-  logged '"send","t100","[project-threads cache]'
+  not_logged '[local-projects keepalive]'
+  logged '"send","t100","[local-projects cache]'
   eq "skipped setting 51 262000" "$(keepalive_records)" "延長の記録"
   [[ "$ERR" == *"coordinator-keepalive.txt）の書式が違う"* ]] || ng "書式の違いを出さない: $ERR"
 }
 
 # --- thread の prompt cache の延長（報告した thread の会話が止まって cache が切れる前に、見張りが短い入力を送る。bin/thread-keepalive）
 
-THREAD_KEEPALIVE_SENT='"send","t900","[project-threads keepalive] 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。user や coordinator の依頼ではありません。ツールを呼ばず、report も打たず、返事は「.」の 1 文字だけにしてターンを終えてください"]'
+THREAD_KEEPALIVE_SENT='"send","t900","[local-projects keepalive] 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。user や coordinator の依頼ではありません。ツールを呼ばず、report も打たず、返事は「.」の 1 文字だけにしてターンを終えてください"]'
 # thread t001 の最後の報告を、<分> 分前の <status> にする
 thread_reported() { # <status> <分>
   jq -n --arg status "$1" --argjson m "$2" '{status: $status, summary: "要約", at: (now - $m * 60 | floor | todate)}' \
@@ -8467,7 +8471,7 @@ test_adopt_report_labels_yields_to_report_and_input() {
 }
 
 test_thread_prompt_tells_how_to_answer_keepalive() {
-  grep -qF '`[project-threads keepalive]` で始まる入力は、見張りが prompt cache を延ばすために送ったもので、依頼ではない。ツールを呼ばず、報告もせず、「.」だけを返してターンを終える' \
+  grep -qF '`[local-projects keepalive]` で始まる入力は、見張りが prompt cache を延ばすために送ったもので、依頼ではない。ツールを呼ばず、報告もせず、「.」だけを返してターンを終える' \
     "$BIN/../prompts/thread.md" || ng "thread の prompt に延ばす入力への答え方が無い"
 }
 
@@ -8675,7 +8679,7 @@ test_next_actions_runs_in_project_repo_and_writes_report() {
   [[ ! -e "$scan_result" ]] || ng "走査の成否のファイルが残っている: $scan_result"
   eq "true" "$(jq '(index("--no-session-persistence") != null) and (index("--strict-mcp-config") != null)' "$args")" "セッションを残さず MCP を読まない"
   eq '["Bash","Read","Grep","Glob","Skill"]' "$(jq -c '.[index("--tools") + 1:index("--allowedTools")]' "$args")" "使えるツール"
-  eq '{"enabledPlugins":{"devflow@agent-plugins":true},"env":{"OTEL_RESOURCE_ATTRIBUTES":"hc.project=demo,hc.role=next-actions"}}' "$(jq -r '.[index("--settings") + 1]' "$args")" "plugin devflow を有効にする設定とテレメトリの属性"
+  eq '{"enabledPlugins":{"devflow@agent-plugins":true},"env":{"OTEL_RESOURCE_ATTRIBUTES":"local_projects.project=demo,local_projects.role=next-actions"}}' "$(jq -r '.[index("--settings") + 1]' "$args")" "plugin devflow を有効にする設定とテレメトリの属性"
   # 走査は plugin list の installPath の scan.sh。許可は版のフォルダを * にする。判定の材料は走査が写しに置くので、gh は許さない
   eq "[\"Bash(bash $T/plugins/devflow/*/scripts/scan.sh *)\",\"Read\",\"Grep\",\"Glob\",\"Skill\"]" "$(jq -c '.[index("--allowedTools") + 1:]' "$args")" "許すコマンド"
   eq "true" "$(jq --arg cmd "\`bash $DEVFLOW_ROOT/scripts/scan.sh <番号>\`" '.[index("--append-system-prompt") + 1] | contains("ishiyu/demo#5") and contains($cmd)' "$args")" "追加の指示に umbrella と走査の打ち方"

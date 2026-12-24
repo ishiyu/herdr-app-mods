@@ -279,7 +279,7 @@ if [[ -n "$COORDINATOR" ]] && is_claude_with "$COORDINATOR" "$PROJECT_DIR/coordi
     COORDINATOR_SESSION="$REPLY"
     if COORDINATOR_TOKENS="$(context_tokens_of "$COORDINATOR_SESSION")" &&
       handoff_proposal_due "$PROJECT_DIR" "$COORDINATOR_SESSION" "$COORDINATOR_TOKENS" "$HANDOFF_PROPOSE_MIN_TOKENS"; then
-      LINE+=" [project-threads cache] coordinator の context は $(format_tokens "$COORDINATOR_TOKENS") です。この報告をいつもどおり扱い、返事の最後に次の 1 行を添えてください: $(handoff_proposal_line "$COORDINATOR_TOKENS")"
+      LINE+=" [local-projects cache] coordinator の context は $(format_tokens "$COORDINATOR_TOKENS") です。この報告をいつもどおり扱い、返事の最後に次の 1 行を添えてください: $(handoff_proposal_line "$COORDINATOR_TOKENS")"
       PROPOSED=1
     fi
   fi

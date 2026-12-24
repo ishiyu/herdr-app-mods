@@ -810,8 +810,8 @@ stop_unconfirmed_launch() { # <会話の id> <host_launch の出力>
 # 値の区切りは , と = なので、どちらも入らない名前だけを渡す（project の名前は open が英小文字・数字・ハイフンに限り、
 # thread の id は t<番号>）。Claude Code は OTEL_* を Bash の子に渡さないので、thread が Bash から起動した claude -p には付かない
 # （親子は trace でつながる）
-otel_resource_attributes() { # <project のフォルダ> <hc.thread=<id> などの属性>
-  printf 'hc.project=%s,%s' "${1##*/}" "$2"
+otel_resource_attributes() { # <project のフォルダ> <local_projects.thread=<id> などの属性>
+  printf 'local_projects.project=%s,%s' "${1##*/}" "$2"
 }
 
 # thread の claude を hc の terminal で起動し、terminal の番号を stdout に返す。
@@ -861,7 +861,7 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   settings="$(jq -nc --arg report "Bash($bin/report *)" \
     --arg clear "$(printf '%q' "$bin/prompt-submitted")" --arg restore "$(printf '%q' "$bin/turn-stopped")" \
     --argjson connectorsOff "$connectors_off" \
-    --arg otel "$(otel_resource_attributes "${dir%/threads/*}" "hc.thread=${dir##*/}")" \
+    --arg otel "$(otel_resource_attributes "${dir%/threads/*}" "local_projects.thread=${dir##*/}")" \
     --arg opusModel "$PINNED_OPUS_MODEL" \
     '{permissions: {allow: [$report]},
       hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: $clear}]}], Stop: [{hooks: [{type: "command", command: $restore}]}]},

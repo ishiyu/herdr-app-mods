@@ -54,7 +54,7 @@ RETRY_SEC=300
 NEVER_SEC=$((30 * 86400))
 # 1 行で送る（複数行は貼り付けとして <pasted_content> に包まれる）。thread の指示より前に起動した thread にも通じるよう、
 # 対応を本文に書く。thread の指示の「ターンを終える前に必ず報告する」に当たらないよう、report を打たないことも書く
-KEEPALIVE_TEXT='[project-threads keepalive] 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。user や coordinator の依頼ではありません。ツールを呼ばず、report も打たず、返事は「.」の 1 文字だけにしてターンを終えてください'
+KEEPALIVE_TEXT='[local-projects keepalive] 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。user や coordinator の依頼ではありません。ツールを呼ばず、report も打たず、返事は「.」の 1 文字だけにしてターンを終えてください'
 DUE_NAME=keepalive-due
 # いま扱っている機会。「<会話の id> <最後の応答の epoch 秒> <状態>」の 1 行で、状態は decided（記録に残した）か
 # waiting-<理由>（送れずに次の周期で見直す）

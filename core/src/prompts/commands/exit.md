@@ -34,4 +34,4 @@ user が引き継ぎの資料を残して claude を終えることを頼みま�
 `handoff` が起動した補助が、ターンの終わりと終わった thread の片付けを待ち、片付けの結果を progress の末尾に足してから `/exit` を打つ。開き直した会話は、最初の入力を受けて「会話を始めるとき」の手順で progress と status.json を読む。
 
 - `handoff` を呼んでから claude が終わるまでの間に thread の報告が届いたら、「引き継ぎ中なので、開き直した後の会話で扱います」とだけ返し、ほかには何もしない。報告は status.json に残り、開き直した会話が拾う
-- `[project-threads handoff] /exit を打てませんでした` が届いたら、そのまま user に伝え、`/exit` を打ってもらう（progress は残っている）
+- `[local-projects handoff] /exit を打てませんでした` が届いたら、そのまま user に伝え、`/exit` を打ってもらう（progress は残っている）

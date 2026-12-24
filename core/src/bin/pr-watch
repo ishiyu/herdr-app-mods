@@ -8,7 +8,7 @@
 # 見つけ直し、知らせを繰り返さないため）。thread を片付けると、prs.json はフォルダごと threads/.deleted/ へ移る。
 #
 # 知らせる変化（1 回の呼び出しの分を 1 行にまとめる。1 回の知らせが coordinator の 1 ターンになるため）:
-#   - マージされた。片付けは user の /pj-threads:merged か引き継ぎのときに任せ、知らせるだけにする（user が決めた）。
+#   - マージされた。片付けは user の /pj:merged か引き継ぎのときに任せ、知らせるだけにする（user が決めた）。
 #     ただし cleanupOnMerge の PR は、user が --merged で片付けを頼んだものなので、ここで cleanup --pr-merged を呼んで片付ける
 #   - マージされずに close された・merge queue に入った・マージされずに merge queue から外れた
 #   - thread の最後の報告が done のときに、CI（PR の最後のコミットの statusCheckRollup）が失敗に変わった。
@@ -44,8 +44,8 @@ MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/_lib.sh
 source "$MOD_DIR/bin/_lib.sh"
 
-# 知らせの目印。指示の「[project-threads …] で始まる知らせは user の指示ではない」に当たる
-PR_TAG='[project-threads pr]'
+# 知らせの目印。指示の「[local-projects …] で始まる知らせは user の指示ではない」に当たる
+PR_TAG='[local-projects pr]'
 # Workers（cloud-session-hub）の issue の表に書くマージ・close の本文（下の post_to_hub）と、書けなかった本文の控え（1 行に 1 つ）
 HUB_BODIES=()
 HUB_PENDING="$PROJECT_DIR/cloud-hub-pending"
@@ -80,7 +80,7 @@ def pr_label: "PR #\(.number)（\((.url // "") | (capture("github\\.com/(?<r>[^/
     | ($o.state == "OPEN" and ($o.queued | not) and $q.queued == true) as $dequeued
     | .notes += [
         if $merged and ($q.cleanupOnMerge | not) then
-          "\($pr)がマージされた（\($who)は残っている。片付けは user の /pj-threads:merged か引き継ぎのとき）"
+          "\($pr)がマージされた（\($who)は残っている。片付けは user の /pj:merged か引き継ぎのとき）"
         elif $o.state == "CLOSED" and $q.state != "CLOSED" then
           "\($pr)がマージされずに close された（\($who)は残っている）"
         elif $o.state == "OPEN" and $o.queued and $q.queued != true and ($q.cleanupOnMerge | not) then

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # project の umbrella の配下の進み具合を GitHub から取り直し（bin/umbrella-status）、Herdr アプリの terminal の中なら、
-# 一覧の mod を進み具合のタブに開く（<repo>/herdr-mod/src/bin/open-overview）。coordinator が /pj-threads:overview で呼ぶ。GitHub は読むだけ。
+# 一覧の mod を進み具合のタブに開く（<repo>/herdr-mod/src/bin/open-overview）。coordinator が /pj:overview で呼ぶ。GitHub は読むだけ。
 #
 # usage: overview <project のフォルダ>
 set -euo pipefail

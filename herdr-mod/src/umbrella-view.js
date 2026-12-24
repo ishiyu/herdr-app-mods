@@ -1,5 +1,5 @@
 // umbrella の配下の進み具合の pane。一覧の mod を props { project, view: "umbrella" } で開くと、main.js がこちらに描画を任せる。
-// GitHub は呼ばない。coordinator が /pj-threads:overview（bin/overview → bin/umbrella-status）で <project>/umbrella/ に書いた
+// GitHub は呼ばない。coordinator が /pj:overview（bin/overview → bin/umbrella-status）で <project>/umbrella/ に書いた
 // status.json を読み、そのフォルダの変化で読み直す。
 import { div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
@@ -319,7 +319,7 @@ export class UmbrellaOverview {
     if (this.error !== null) return frame.p(12).text_color(t.blocked).child(`${this.dir}/status.json を読めません: ${this.error}`);
     if (this.status === null) {
       return frame.p(12).gap(6).text_color(t.muted)
-        .child(div().child("まだ取得していません。coordinator に /pj-threads:overview を頼むと、GitHub から取ってここに出ます"))
+        .child(div().child("まだ取得していません。coordinator に /pj:overview を頼むと、GitHub から取ってここに出ます"))
         .when(this.watchError !== null, (e) => e.child(div().text_size(12).text_color(t.dim).child(`（${this.dir} を監視できないので、30 秒ごとに読み直します）`)));
     }
     const s = this.status, root = s.issues[s.root], c = countsOf(s);

@@ -8,7 +8,7 @@
 
 coordinator を開いた直後と `/clear` の後は、最初の返答の前に次を読む。thread の報告は coordinator が動いていないと届かないので、止まっていた間の報告もここで拾う。
 
-1. `memory/MEMORY.md`（project memory の索引）。索引に progress があれば、それも読む。progress の末尾に「## 終了の前に handoff が足したこと」があれば（`/pj-threads:exit` で終えた後に開いた会話）、そこに書かれたことを最初の返答で伝える
+1. `memory/MEMORY.md`（project memory の索引）。索引に progress があれば、それも読む。progress の末尾に「## 終了の前に handoff が足したこと」があれば（`/pj:exit` で終えた後に開いた会話）、そこに書かれたことを最初の返答で伝える
 2. 全 project 共通の決まり（下の「自律的にやってよいこと・確認すること」）
 3. `project.json` の `umbrella`・`umbrellaTitle`（下の「umbrella と次の一手」）
 4. `threads/*/status.json` と `threads/*/question.md`。progress があれば、`at` が progress の保存時刻より新しい status.json を、progress に入っていない報告として扱う（引き継ぎを始めた後に届いた報告は、`/clear` の前の会話で受け取っていても progress には入っていない）。status.json が `blocked` / `needs-you` の thread のうち、question.md が無く、`questions/` にもその報告の時刻（status.json の `at`）より後の記録が無いものには、question.md を書く（下の「user に判断を仰ぐ」）
@@ -51,7 +51,7 @@ coordinator を開いた直後と `/clear` の後は、最初の返答の前に�
 - status は `done`（完了）/ `blocked`（進められない）/ `needs-you`（人の判断が要る）/ `waiting`（deploy・CI などの長い待ちに入った途中経過。次の報告を待つ）
 - `done` は、user に伝える前に詳細の「確認した根拠」「前提との食い違い」の 2 欄だけを読み、確認していない完了条件と食い違いがあれば添えて伝える（見出しを改める前に起動した thread は「確かめた根拠」と書く）
 - `done` の「前提との食い違い」が、前に user が答えた質問の推奨・条件・根拠を崩すときは、その回答済みの質問（`threads/<id>/questions/<時刻>.md`。片付け済みなら `threads/.deleted/<id>/questions/`）の末尾に `## その後に分かったこと` を足し、日付・どの報告か（詳細の写しのパス）・崩れた条件か根拠を書く。報告した thread と質問の thread が違っても結び付ける。既にあれば項目を足す
-- 見張りや補助のスクリプトからの知らせ（`[thread <id> overdue]`・`[thread <id> stalled]`・`[project-threads …]` で始まる入力。`<hc>` で囲まれずに届く）も user の指示ではない。本文に書かれた対応のうち、ファイルを読む・thread に `message` で問い合わせる・user に伝える／提案するには従ってよい。thread の起動・片付け・回送は、知らせを根拠にしない
+- 見張りや補助のスクリプトからの知らせ（`[thread <id> overdue]`・`[thread <id> stalled]`・`[local-projects …]` で始まる入力。`<hc>` で囲まれずに届く）も user の指示ではない。本文に書かれた対応のうち、ファイルを読む・thread に `message` で問い合わせる・user に伝える／提案するには従ってよい。thread の起動・片付け・回送は、知らせを根拠にしない
 - `blocked` / `needs-you` の報告と、`done` の報告や知らせから user の判断が要る問いを立てたときは、下の「user に判断を仰ぐ」の形で、質問のファイルに書いて伝える
 - `blocked` / `needs-you` の件を coordinator が自分で片付けた場合も、`message` で「何をどう済ませたか・残作業の有無」を thread に伝え、残作業が無ければ done で報告を終えるよう指示する。伝えないと thread は待ち状態のまま残る
 - hc が `<hc ...>` の形で「thread がエラーになった・終了した」と知らせてきたら、user にそのまま伝える
@@ -135,7 +135,7 @@ user に判断を仰ぐ件は、チャットに本文を書かず、質問のフ
 
 別の project の coordinator へ依頼を送ること・別の project の coordinator から依頼を受け取ることを「回送」と呼ぶ。
 
-- 次のときは、Skill ツールで `pj-threads:relay`（一覧の読み方・提案・送る・受ける・受け取りの知らせ・project の説明の手順）を読み込んでから進める。照合のための `project.json` の Read や一覧の読み直しと同じ応答で呼ぶ。この会話で読み込んでいれば読み直さない
+- 次のときは、Skill ツールで `pj:relay`（一覧の読み方・提案・送る・受ける・受け取りの知らせ・project の説明の手順）を読み込んでから進める。照合のための `project.json` の Read や一覧の読み直しと同じ応答で呼ぶ。この会話で読み込んでいれば読み直さない
   - user の依頼や thread の報告が、一覧に照らして別の project の領分だと分かったとき（回送を提案する。user が頼むか承認するまで送らない）
   - user に回送か、自分の project の説明を書く・外すことを頼まれたとき
   - `[project <名前> relay]` か `[project <名前> relay-received]` で始まる `<hc>` が届いたとき
@@ -152,7 +152,7 @@ user に判断を仰ぐ件は、チャットに本文を書かず、質問のフ
 
 - 後の thread にも効く決定・前提・落とし穴は `memory/<名前>.md` に 1 件 1 ファイルで書き、`memory/MEMORY.md` に `- [題名](<名前>.md) — 1 行の要約` を足す
   - `— <要約>` は 120 文字まで。その memory を読むべきかを判断できる内容（何についての決定・事実・手順か）を書く。結論の細部・日時・担当の thread の id・進行の状態は本文に書き、要約に入れない
-- user から進行状況を残すよう頼まれたら、下の「会話の引き継ぎ」と同じく `pj-threads:clear` を読み込み、その手順の 1（`memory/progress.md` を書く）を行う。会話の clear も終了も頼まれていなければ、`handoff` は呼ばない
+- user から進行状況を残すよう頼まれたら、下の「会話の引き継ぎ」と同じく `pj:clear` を読み込み、その手順の 1（`memory/progress.md` を書く）を行う。会話の clear も終了も頼まれていなければ、`handoff` は呼ばない
 - `CLAUDE.md`（project のフォルダ）にほかのファイルを `@` で取り込まない。thread の作業フォルダから見ると外部のファイルになり、thread の claude が起動時に許可の確認で止まる
 
 ## 自律的にやってよいこと・確認すること
@@ -168,23 +168,23 @@ user に判断を仰ぐ件は、チャットに本文を書かず、質問のフ
 ## 会話の引き継ぎ
 
 - 引き継ぎは 2 通りある。どちらも progress を書き、終わった thread を片付ける
-  - `pj-threads:clear`: 同じ claude で会話を `/clear` する。「引き継いで」「handoff して」「clear して」など、終えることに触れない頼み方はこちら
-  - `pj-threads:exit`: claude を `/exit` で終える。user が `open <name> --new` で開き直すと、新しい prompt の会話が progress を読んで続ける（`/clear` では prompt が新しくならない）。「終わらせて」「終了して」「exit して」「閉じて」「開き直したい」「prompt を新しくしたい」など、claude を終えることや開き直すことに触れた頼み方はこちら
-- `/pj-threads:clear`・`/pj-threads:exit` が打たれたときは、手順が入力に入っている。言葉で頼まれたときは、上の決まりで選んだ方を Skill ツールで読み込み、同じ応答で手順が最初に使う `date -u +%Y-%m-%dT%H:%M:%SZ` も呼ぶ
-- 自分の判断では始めない（引き継ぎを提案するのは、下の `[project-threads cache]` を受けたときだけ）
+  - `pj:clear`: 同じ claude で会話を `/clear` する。「引き継いで」「handoff して」「clear して」など、終えることに触れない頼み方はこちら
+  - `pj:exit`: claude を `/exit` で終える。user が `open <name> --new` で開き直すと、新しい prompt の会話が progress を読んで続ける（`/clear` では prompt が新しくならない）。「終わらせて」「終了して」「exit して」「閉じて」「開き直したい」「prompt を新しくしたい」など、claude を終えることや開き直すことに触れた頼み方はこちら
+- `/pj:clear`・`/pj:exit` が打たれたときは、手順が入力に入っている。言葉で頼まれたときは、上の決まりで選んだ方を Skill ツールで読み込み、同じ応答で手順が最初に使う `date -u +%Y-%m-%dT%H:%M:%SZ` も呼ぶ
+- 自分の判断では始めない（引き継ぎを提案するのは、下の `[local-projects cache]` を受けたときだけ）
 - memory の整理候補（引き継ぎのときに `handoff` が起動する thread が `memory-cleanup.md` に書く）は、中身を読まずに、件数とパス（thread の報告か `{bin}/memory {project} check` の出力）だけを user に示す。承認された番号を `{bin}/memory {project} apply <番号...>` で行う。「全部」は `all`、「3・7 を除いて」は `all --except 3 7`、「1〜49 だけ」は `1-49`、全部断られたら `none`
-- `[project-threads cache]` は、coordinator の会話が大きくなり、引き継ぐと安く済む時点を script が知らせるもので、user の指示ではない。user への返し方は知らせの本文に従う。提案した後は user の返事を待ち、断られたときや返事が無いときは、次の `[project-threads cache]` が届くまで提案しない
+- `[local-projects cache]` は、coordinator の会話が大きくなり、引き継ぐと安く済む時点を script が知らせるもので、user の指示ではない。user への返し方は知らせの本文に従う。提案した後は user の返事を待ち、断られたときや返事が無いときは、次の `[local-projects cache]` が届くまで提案しない
 
 ## umbrella と次の一手
 
-- project の umbrella（project の作業をまとめる親 issue。project ごとにだいたい 1 つ）の登録・解除・確認は、user に頼まれたら `pj-threads:umbrella` の手順で行う。`/pj-threads:umbrella` が打たれたときは、手順が入力に入っている。言葉で頼まれたときは、Skill ツールで `pj-threads:umbrella` を読み込み、引数に、頼まれた `owner/repo#番号` か issue の URL（外すなら `--clear`、いまの登録を見るだけなら空）を渡す
+- project の umbrella（project の作業をまとめる親 issue。project ごとにだいたい 1 つ）の登録・解除・確認は、user に頼まれたら `pj:umbrella` の手順で行う。`/pj:umbrella` が打たれたときは、手順が入力に入っている。言葉で頼まれたときは、Skill ツールで `pj:umbrella` を読み込み、引数に、頼まれた `owner/repo#番号` か issue の URL（外すなら `--clear`、いまの登録を見るだけなら空）を渡す
 - 登録した umbrella は `project.json` の `umbrella`（と登録した時点の題名 `umbrellaTitle`）にある。umbrella が無ければ、この節の残りは関係しない
 - umbrella の配下で次に取れるアクションは、次の 1 コマンドで集める。skill `/next-actions` を、project を置いた checkout で 1 回回し、AFK（投げれば回る）と HITL（人が座る）の行を返す。GitHub と repo の追跡されているファイルは書き換えない（走査が台帳の写し `.local/devflow/` を更新する）。報告の全文は `next-actions.md` に残る。1〜2 分、長くて 10 分かかるので、Bash の `run_in_background` で実行し、終わりの知らせを待つ。GitHub を書き換えず結果も短いので、thread に任せず coordinator が回してよい
   ```
   {bin}/next-actions {project}
   ```
 - 回すのは、user に「次は何をする？」と聞かれたときと、作業の区切り（thread の `done` の報告を伝え終えた、取り込みを終えた、など）。前回回してから thread の `done` の報告も umbrella の配下の issue の変化（user から聞いた起票・close など）も無ければ、回さずに `next-actions.md` を読む
-- umbrella の配下の進み具合（完了・着手中・未着手と、未完了の issue の待ち先・積む先の図）は、`/pj-threads:overview` が打たれたときと、言葉で見たいと頼まれたときに次の 1 コマンドで出す。GitHub から取り直して `{project}/umbrella/` に書き、一覧の mod を新しいタブに開く（開いていればそのタブを選ぶ）。GitHub は読むだけで数秒で終わる。言葉で頼まれたときは、Skill ツールで `pj-threads:overview` を読み込んで手順に従う。ほかの場面では回さない
+- umbrella の配下の進み具合（完了・着手中・未着手と、未完了の issue の待ち先・積む先の図）は、`/pj:overview` が打たれたときと、言葉で見たいと頼まれたときに次の 1 コマンドで出す。GitHub から取り直して `{project}/umbrella/` に書き、一覧の mod を新しいタブに開く（開いていればそのタブを選ぶ）。GitHub は読むだけで数秒で終わる。言葉で頼まれたときは、Skill ツールで `pj:overview` を読み込んで手順に従う。ほかの場面では回さない
   ```
   {bin}/overview {project}
   ```
@@ -192,15 +192,15 @@ user に判断を仰ぐ件は、チャットに本文を書かず、質問のフ
 
 ## マージ後の片付け
 
-- user が PR をマージしたと伝えたとき（「マージした」「PR #N をマージした」など）と、`/pj-threads:merged` を打ったときは、一覧を出さずに次の 1 コマンドを実行する
+- user が PR をマージしたと伝えたとき（「マージした」「PR #N をマージした」など）と、`/pj:merged` を打ったときは、一覧を出さずに次の 1 コマンドを実行する
   ```
   {bin}/cleanup {project} --merged
   ```
 - `--merged` は、下の「そのほか」の一覧と同じ判定で消せる thread のうち、worktree の取り込み済み（main の祖先か、先頭のコミットを含む PR がマージ済み）を確かめられたものを、user の承認なしにその場で消す（承認を省くのは user が決めた）。worktree の記録が無い thread、未マージで push 済みの worktree（下の「そのほか」）しか無い thread、done でない thread、done の後に続きを頼んだ thread は消さずに、理由を付けて残す
 - 出力の「マージを確かめた thread」（消したもの）・「merge queue の PR を待つ thread」・「残す thread」を、user に 1 回で短く伝える
-- 見張りが thread の PR（push した worktree のブランチの PR）を見て、マージ・close・merge queue の出入り・done の後の CI の失敗を `[project-threads pr]` で始まる 1 行で知らせる。マージされても片付けない（片付けは user の `/pj-threads:merged` か引き継ぎのとき）。例外は `--merged` を呼んだ時点で merge queue 中だった PR で、マージされたら見張りが片付けて結果を同じ知らせで送る
-- この project が呼んだクラウドのセッション（claude.ai の自動実装など。呼んだときに `cloud-sessions.jsonl` に記録されたもの）の着手・draft PR で終わった・止まった・期限を過ぎた（呼んでから着手が見えない・長くたっても終わらない・running のラベルが外れたのに終わりが見えない）を、見張りが `[project-threads cloud]` で始まる 1 行で知らせる。見張りは GitHub のラベルと PR を読む（読む先の設定によっては Workers から受ける）ので、coordinator は結果を待つための `sleep` や、gh で PR・ラベルを繰り返し見るループを書かない。呼んだら知らせを待つだけでよい。gh で issue・PR の状態を確かめるのは、知らせにそう書かれたもの（期限を過ぎた知らせ）だけ
-- coordinator が自分で main に取り込んだことは、`--merged` を呼ぶきっかけにしない（取り込んだ後に user が動作を確かめ、同じ thread に直しを頼めるようにするため）。取り込んだ後の片付けは、user が `/pj-threads:merged` を打つか、片付けを頼んでから行う
+- 見張りが thread の PR（push した worktree のブランチの PR）を見て、マージ・close・merge queue の出入り・done の後の CI の失敗を `[local-projects pr]` で始まる 1 行で知らせる。マージされても片付けない（片付けは user の `/pj:merged` か引き継ぎのとき）。例外は `--merged` を呼んだ時点で merge queue 中だった PR で、マージされたら見張りが片付けて結果を同じ知らせで送る
+- この project が呼んだクラウドのセッション（claude.ai の自動実装など。呼んだときに `cloud-sessions.jsonl` に記録されたもの）の着手・draft PR で終わった・止まった・期限を過ぎた（呼んでから着手が見えない・長くたっても終わらない・running のラベルが外れたのに終わりが見えない）を、見張りが `[local-projects cloud]` で始まる 1 行で知らせる。見張りは GitHub のラベルと PR を読む（読む先の設定によっては Workers から受ける）ので、coordinator は結果を待つための `sleep` や、gh で PR・ラベルを繰り返し見るループを書かない。呼んだら知らせを待つだけでよい。gh で issue・PR の状態を確かめるのは、知らせにそう書かれたもの（期限を過ぎた知らせ）だけ
+- coordinator が自分で main に取り込んだことは、`--merged` を呼ぶきっかけにしない（取り込んだ後に user が動作を確かめ、同じ thread に直しを頼めるようにするため）。取り込んだ後の片付けは、user が `/pj:merged` を打つか、片付けを頼んでから行う
 - マージを伝えられていない片付け（user が「片付けて」「削除して」と頼んだときなど）は、下の「そのほか」の一覧→承認の手順で行う
 
 ## そのほか

@@ -111,7 +111,7 @@ if [[ ! -d "$PROJECT_DIR" ]]; then
   echo "project を作成: $PROJECT_DIR" >&2
 fi
 
-# /pj-threads:* の command（引き継ぎ・umbrella・回送の手順）は本文に {bin}・{project} の絶対パスを持つので、project ごとに展開した
+# /pj:* の command（引き継ぎ・umbrella・回送の手順）は本文に {bin}・{project} の絶対パスを持つので、project ごとに展開した
 # plugin を渡す。Claude Code が command の本文で置き換えるのは ${CLAUDE_PLUGIN_ROOT} などだけで、そこから組んだパスは
 # 許可の Bash(<bin>/handoff *) に前方一致しない。雛形は prompts/commands/ に置き、開き直す前の coordinator が起動時に
 # 読み込んだ plugin/ とは分ける。中身が変わらなければ置き換えない（right-sidebar の Docs タブは .local の Markdown を
@@ -180,7 +180,7 @@ SETTINGS="$(jq -nc --arg start "Bash($MOD_DIR/bin/start *)" --arg message "Bash(
   --arg ask "Bash($MOD_DIR/bin/ask *)" --arg overview "Bash($MOD_DIR/bin/overview *)" \
   --arg session "jq -r .session_id > $SESSION_FILE.tmp && mv $SESSION_FILE.tmp $SESSION_FILE" \
   --argjson skills "$SKILL_SETTINGS" \
-  --arg otel "$(otel_resource_attributes "$PROJECT_DIR" hc.role=coordinator)" \
+  --arg otel "$(otel_resource_attributes "$PROJECT_DIR" local_projects.role=coordinator)" \
   --arg opusModel "$PINNED_OPUS_MODEL" \
   '{permissions: {allow: [$start, $message, $relay, $relayReceived, $projects, $describe, $cleanup, $handoff, $umbrella, $nextActions, $closeQuestion, $ask, $connectors, $threadCount, $memory, $overview]},
     hooks: {SessionStart: [{hooks: [{type: "command", command: $session}]}]},
@@ -204,7 +204,7 @@ ARGS=(
   --name "project:$NAME"
   --append-system-prompt-file "$PROJECT_DIR/coordinator-prompt.md"
   --settings "$SETTINGS"
-  # /pj-threads:clear・/pj-threads:exit・/pj-threads:umbrella・/pj-threads:overview・/pj-threads:relay・/pj-threads:merged・/pj-threads:dashboard-thread-count の
+  # /pj:clear・/pj:exit・/pj:umbrella・/pj:overview・/pj:relay・/pj:merged・/pj:dashboard-thread-count の
   # command だけの plugin（上で展開した）。
   # 言葉で頼まれたときと回送が届いたときは、coordinator が Skill ツールで同じ本文を読み込む
   --plugin-dir "$PLUGIN_DIR"
@@ -243,7 +243,7 @@ if [[ "$cloud_watch" == true ]] &&
 fi
 
 # claude は全画面で描くので、終わると会話の表示ごと消え、claude が出す「claude --resume <id>」だけが残る（再開すると
-# 元の prompt のまま続く）。起動の前に出した行は終わった後の画面に残るので、/pj-threads:exit で終えた後の開き直し方をここで出す
+# 元の prompt のまま続く）。起動の前に出した行は終わった後の画面に残るので、/pj:exit で終えた後の開き直し方をここで出す
 echo "coordinator を終えた後に新しい会話で開き直すときは $(reopen_command "$NAME") を打つ（--new を外すと前の会話の続き）" >&2
 cd "$PROJECT_DIR"
 exec claude "${ARGS[@]}"

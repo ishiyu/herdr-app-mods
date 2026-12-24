@@ -1177,7 +1177,7 @@ fi
 # --- マージ後の片付け（--merged・--pr-merged）
 
 # 見張りの知らせの目印。--merged の出力でも、どの入力で結果が届くかを示すのに使う（bin/pr-watch と同じ）
-PR_TAG="[project-threads pr]"
+PR_TAG="[local-projects pr]"
 
 # この project の見張り（bin/watch）が動いているか。watch.pid の PID が、この project の見張りのプロセスかを ps で確かめる
 # （見張りが止まった後に PID がほかのプロセスに使い回されることがある）
