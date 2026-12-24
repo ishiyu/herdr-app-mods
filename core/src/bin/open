@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# project を開く: 無ければ repo の置き場（_lib.sh の data_dir_of）の <name>/ を作り、この terminal で coordinator の claude を起動する。
-# hc の terminal の中で実行する。Herdr アプリの terminal の中なら、右に thread の一覧の pane も開く（<repo>/herdr-mod/src/bin/open-list）。
+# project を開く: 無ければ repo の置き場の <name>/ を作り、この terminal で coordinator の claude を起動する。
+# hc の terminal の中で実行する。本体は open.ts で、claude の起動のほかの全部（project の作成・prompt と command の書き出し・
+# 一覧の pane・project.json・見張りと常駐の起動）を行い、claude の起動の記録を一時ファイルに書いて返す。
+# 入口を bash に残すのは、最後に exec で claude に置き換わるため（Node・Bun にはプロセスを置き換える exec が無い）。この
+# プロセスの PID が coordinator の claude の PID になり（open.ts が見張りと常駐に渡す）、pj open の exec の連鎖で terminal の
+# 前面のプロセスが claude になる。記録を一時ファイルで受けるのは、claude の引数（--settings の JSON）をそのまま渡すためと
+# （$(…) は NUL を持てない）、open.ts の stdout を子のプロセスと共有しないため
 #
 # usage: open <name> [--new] [--config-dir <絶対パス> | --config-dir default]
 #   --new         前回の coordinator の会話を引き継がず、新しい会話で開く
@@ -9,264 +14,31 @@
 #                 省くと project.json の値のまま開く
 set -euo pipefail
 
-usage() {
-  echo "usage: $0 <name> [--new] [--config-dir <絶対パス> | --config-dir default]  (name は小文字英数字とハイフン)" >&2
-  exit 1
-}
-[[ $# -ge 1 && "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]] || usage
-NAME="$1"
-shift
-FRESH=""
-CONFIG_DIR_GIVEN=false
-CONFIG_DIR_ARG=""
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --new) FRESH=--new; shift ;;
-    --config-dir)
-      [[ $# -ge 2 ]] || usage
-      CONFIG_DIR_GIVEN=true
-      CONFIG_DIR_ARG="$2"
-      shift 2
-      ;;
-    *) usage ;;
-  esac
-done
-
+# 呼ばれたパスのまま（論理のパス）。古いパス <repo>/project-threads/bin/open から呼べば <repo>/project-threads になり、
+# open.ts が project.json の coordinator.bin や許可の規則に書く bin/ も古いパスになる
 MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=SCRIPTDIR/_lib.sh
-source "$MOD_DIR/bin/_lib.sh"
-
-# thread の報告は host がこの terminal に届ける。host の外では届け先が無い
-host_self || exit 1
-OWN_TERMINAL="$REPLY"
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-data_dir_of "$REPO_ROOT"
-DATA_DIR="$REPLY"
-PROJECT_DIR="$DATA_DIR/$NAME"
-
-# 同じ project の coordinator が別の terminal で動いていれば、何も書く前に断る。開くと coordinator.terminal と見張りを
-# この terminal に付け替えるので、報告・マージ・クラウドのセッションの知らせは新しい方にしか届かず、前の方は知らせを
-# 受けないまま動き続ける（2026-12-24 の external-api）。--continue なら同じ会話をもう 1 つのプロセスで開く。--new でも断る
-# （新しい会話で開くのであって、2 つ目を開くのではない）。見るのは記録された terminal だけ。ここで断るので、2 つ目は起動せず、
-# 記録された terminal が動いている coordinator のすべてになる。記録された terminal そのもので打ったなら、その前面は
-# この open なので確かめない。hc から読めないときも断る（動いていないとみなすと 2 つ目を起こしうる）
-if [[ -f "$PROJECT_DIR/project.json" ]]; then
-  RECORDED_TERMINAL="$(jq -r '.coordinator.terminal // empty' "$PROJECT_DIR/project.json")"
-  if [[ -n "$RECORDED_TERMINAL" && "$RECORDED_TERMINAL" != "$OWN_TERMINAL" ]]; then
-    rc=0
-    is_claude_with "$RECORDED_TERMINAL" "$PROJECT_DIR/coordinator-prompt.md" || rc=$?
-    if [[ $rc -eq 0 ]]; then
-      echo "project ${NAME} の coordinator が terminal ${RECORDED_TERMINAL} で動いているので、開いていません（2 つ目を開くと、報告や知らせが新しい方にしか届かなくなります）。続けるなら terminal ${RECORDED_TERMINAL} に移ってください。この terminal で開くなら、terminal ${RECORDED_TERMINAL} の coordinator を /pj:exit で終えてから、open をもう一度実行してください" >&2
-      exit 1
-    elif [[ $rc -ne 1 ]]; then
-      echo "hc から project ${NAME} の coordinator の terminal ${RECORDED_TERMINAL} の状態を読めなかったので、開いていません（動いていれば 2 つ目を開くことになります）。少し待って、open をもう一度実行してください" >&2
-      exit 1
-    fi
-  fi
+RECORD="$(mktemp)"
+rc=0
+bun "$MOD_DIR/bin/open.ts" "$MOD_DIR" "$$" "$RECORD" "$@" || rc=$?
+if ((rc != 0)); then
+  rm -f "$RECORD"
+  exit "$rc"
 fi
 
-# coordinator を動かす Claude の設定フォルダ（アカウント）を、project の値（--config-dir で渡せば、その値）にそろえる。
-# coordinator は open を打った terminal の環境を受け継ぐので、terminal の CLAUDE_CONFIG_DIR に任せると、別のアカウントで
-# 開いたり、--continue で別のアカウントの会話を拾ったりする。値の無い project では外す（既定のアカウント）。~/.claude を
-# 明示して付けると、Claude Code が Keychain の認証の項目の名前を変え、ログインが見えなくなる（claude_config_dir_of）。
-# skill の一覧（with_kept_skills）と prompt の auto-memory の索引も、このフォルダから引くので、先にそろえる
-if [[ "$CONFIG_DIR_GIVEN" == true ]]; then
-  if [[ "$CONFIG_DIR_ARG" == default ]]; then
-    CLAUDE_DIR=""
-  elif [[ "$CONFIG_DIR_ARG" != /* || ! -d "$CONFIG_DIR_ARG" ]]; then
-    echo "--config-dir には、ある Claude の設定フォルダを絶対パスで渡してください: ${CONFIG_DIR_ARG}（まだ無ければ CLAUDE_CONFIG_DIR=<パス> claude auth login でログインすると作られます）" >&2
-    exit 1
-  elif [[ -d "$HOME/.claude" && "$(cd "$CONFIG_DIR_ARG" && pwd -P)" == "$(cd "$HOME/.claude" && pwd -P)" ]]; then
-    echo "--config-dir に既定の設定フォルダ（${HOME}/.claude）は渡せません。既定のアカウントに戻すときは --config-dir default を使ってください（明示して渡すと、Claude Code が Keychain の認証の項目の名前を変え、ログインが見えなくなります）" >&2
-    exit 1
-  else
-    # 値はそのまま書く。Claude Code は Keychain の項目の名前を渡されたパスの文字列から作るので、symlink を解いて書くと
-    # ログインしたときの名前と変わる
-    CLAUDE_DIR="$CONFIG_DIR_ARG"
-  fi
-elif [[ -f "$PROJECT_DIR/project.json" ]]; then
-  claude_config_dir_of "$PROJECT_DIR"
-  CLAUDE_DIR="$REPLY"
-else
-  CLAUDE_DIR=""
+# 記録は順に、coordinator の CLAUDE_CONFIG_DIR（空なら外す）・作業フォルダ（project のフォルダ）・claude の引数
+RECORDED=()
+while IFS= read -r -d '' value; do
+  RECORDED+=("$value")
+done < "$RECORD"
+rm -f "$RECORD"
+if ((${#RECORDED[@]} < 3)); then
+  echo "open.ts が書いた claude の起動の記録が ${#RECORDED[@]} 個で、設定フォルダ・作業フォルダ・claude の引数に足りないので、coordinator を起動していません" >&2
+  exit 1
 fi
-if [[ -n "$CLAUDE_DIR" ]]; then
-  export CLAUDE_CONFIG_DIR="$CLAUDE_DIR"
+if [[ -n "${RECORDED[0]}" ]]; then
+  export CLAUDE_CONFIG_DIR="${RECORDED[0]}"
 else
   unset CLAUDE_CONFIG_DIR
 fi
-
-# coordinator の skill の一覧で説明を残す skill を 1 行に 1 つ書いたファイル（user が手で書く）。載せていない skill は名前だけに
-# する。coordinator は調べる作業を thread に任せ、説明を見て skill を選ぶことがほぼ無いのに、一覧の説明が毎回の入力に載る。
-# user が打つ /<名前> と、名前を指定した Skill ツールの呼び出し（hook が起動させる session-goal など）は名前だけでも動く。
-# thread 用の一覧（THREAD_SKILLS）とは分ける。thread 用は repo の skill の説明を残すので、共有すると coordinator の一覧がほぼ
-# 減らない。project のフォルダを作る前に組み立てる（読めなければ何も作らずに止める）。まだ無いフォルダからも git の最上位まで
-# たどって repo の skill を集められる。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
-COORDINATOR_SKILLS="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/coordinator-skills.txt"
-if [[ ! -e "$COORDINATOR_SKILLS" ]]; then
-  if ! { mkdir -p "${COORDINATOR_SKILLS%/*}" && cp "$MOD_DIR/templates/coordinator-skills.txt" "$COORDINATOR_SKILLS"; }; then
-    echo "coordinator の skill の一覧で説明を残す skill のファイル（${COORDINATOR_SKILLS}）を雛形から作れないので、coordinator を起動していません。作れない理由を直してから、open をもう一度実行してください。" >&2
-    exit 1
-  fi
-  echo "coordinator の skill の一覧で説明を残す skill のファイルが無かったので、雛形から ${COORDINATOR_SKILLS} を作りました（載せていない skill は名前だけになります。説明を残す skill を足したら、open <name> --new で開き直した会話から効きます）。" >&2
-fi
-SKILL_SETTINGS="$(with_kept_skills '{}' "$COORDINATOR_SKILLS" "$PROJECT_DIR" "coordinator の skill の一覧" \
-  "coordinator を起動していません。読めないファイルを直してから、open をもう一度実行してください。")"
-
-CREATED=false
-if [[ ! -d "$PROJECT_DIR" ]]; then
-  mkdir -p "$PROJECT_DIR/memory" "$PROJECT_DIR/threads" "$PROJECT_DIR/drafts"
-  template="$(cat "$MOD_DIR/templates/CLAUDE.md")"
-  printf '%s\n' "${template//\{\{name\}\}/$NAME}" > "$PROJECT_DIR/CLAUDE.md"
-  cp "$MOD_DIR/templates/MEMORY.md" "$PROJECT_DIR/memory/MEMORY.md"
-  # repo 固有の決まりの雛形（coordinator 用と thread 用）。その repo のほかの project と共有するので、既にあれば触らない
-  for rules in repo-coordinator-rules.md repo-thread-rules.md; do
-    if [[ ! -e "$DATA_DIR/$rules" ]]; then
-      cp "$MOD_DIR/templates/$rules" "$DATA_DIR/$rules"
-    fi
-  done
-  # 新しい project の thread は claude.ai の connector を切って始める（使う作業が出たら bin/connectors で on にする）。
-  # 使わない会話でも、遅延ツールの名前の一覧と MCP の指示が thread と subagent の毎回の入力に載る。
-  # 欄の無い既存の project は読み込むまま（開き直しでもこの欄には触れない）
-  initial="$(jq -n --arg name "$NAME" '{name: $name, coordinator: {}, threadConnectors: false}')"
-  write_line "$PROJECT_DIR/project.json" "$initial"
-  CREATED=true
-  echo "project を作成: $PROJECT_DIR" >&2
-fi
-
-# /pj:* の command（引き継ぎ・umbrella・回送の手順）は本文に {bin}・{project} の絶対パスを持つので、project ごとに展開した
-# plugin を渡す。Claude Code が command の本文で置き換えるのは ${CLAUDE_PLUGIN_ROOT} などだけで、そこから組んだパスは
-# 許可の Bash(<bin>/handoff *) に前方一致しない。雛形は prompts/commands/ に置き、開き直す前の coordinator が起動時に
-# 読み込んだ plugin/ とは分ける。中身が変わらなければ置き換えない（right-sidebar の Docs タブは .local の Markdown を
-# 更新の新しい順に並べるので、開くたびに command が上に出ないように）。雛形を消したときに古い展開が残らないよう、丸ごと作り直して比べる
-PLUGIN_DIR="$PROJECT_DIR/coordinator-plugin"
-NEW_PLUGIN_DIR="$(mktemp -d "$PROJECT_DIR/.coordinator-plugin.XXXXXX")"
-mkdir -p "$NEW_PLUGIN_DIR/.claude-plugin" "$NEW_PLUGIN_DIR/commands"
-cp "$MOD_DIR/plugin/.claude-plugin/plugin.json" "$NEW_PLUGIN_DIR/.claude-plugin/plugin.json"
-# coordinator の prompt と command は 1 回の render_prompt で書く（bun の起動を 1 回で済ませる）
-PROMPTS=("$MOD_DIR/prompts/coordinator.md" "$PROJECT_DIR/coordinator-prompt.md")
-for template in "$MOD_DIR/prompts/commands"/*.md; do
-  PROMPTS+=("$template" "$NEW_PLUGIN_DIR/commands/${template##*/}")
-done
-render_prompt "$MOD_DIR/bin" "$PROJECT_DIR" 0 "${PROMPTS[@]}"
-if diff -rq "$NEW_PLUGIN_DIR" "$PLUGIN_DIR" >/dev/null 2>&1; then
-  rm -rf "$NEW_PLUGIN_DIR"
-else
-  rm -rf "$PLUGIN_DIR"
-  mv "$NEW_PLUGIN_DIR" "$PLUGIN_DIR"
-fi
-
-# 一覧の pane を開く処理は Herdr の画面の側（<repo>/herdr-mod/src/bin/）に置く。開いた pane は listPane に記録し、次に開くときに閉じさせる
-# （残っていると 2 枚になる）。開けなくても project は開く（一覧が出ないだけ。理由は open-list が出す）。
-# 一覧を開かなかったとき（Herdr アプリの外・開けなかった）は listPane の記録を消す。古い番号を残すと、Herdr アプリの再起動などで
-# その番号が別の pane に使われた後に、次に開くときに関係の無い pane を閉じうる（前回の一覧の pane が残って 2 枚になることはある）
-# repo は物理のパスで決める。MOD_DIR は論理のパスなので、古いパス（repo の symlink project-threads → core/src）から
-# 呼ぶと <repo>/project-threads になり、MOD_DIR からの .. の数では repo に届かない。cd -P は symlink を解いてから .. をたどる
-REPO_DIR="$(cd -P "$MOD_DIR/../.." && pwd)"
-LIST_PANE=""
-LIST_PANE_UPDATE="del(.listPane)"
-if [[ -n "${HERDR_SESSION:-}" ]]; then
-  if LIST_PANE="$("$REPO_DIR/herdr-mod/src/bin/open-list" "$PROJECT_DIR" "$OWN_TERMINAL" "$(jq -r '.listPane // empty' "$PROJECT_DIR/project.json")")"; then
-    LIST_PANE_UPDATE=".listPane = \$pane"
-  fi
-else
-  echo "Herdr アプリの terminal の外なので、thread の一覧は開きません" >&2
-fi
-
-# coordinator.bin は、この coordinator が使う bin/ のフォルダ。一覧（mod の写しで動く）は回答欄の答えをここの answer で送る。
-# coordinator の prompt と同じ bin/ を使わせ、bin/ の直しを main に入れた時点で効かせる（写しの bin/ は置き直すまで古い）
-# claudeConfigDir は --config-dir を渡したときだけ書き換える。thread の起動（core/src/lib/launch-thread.ts の launchThread）と、hc run で起動される見張りなどが読む
-recorded="$(jq --arg terminal "$OWN_TERMINAL" --arg pane "$LIST_PANE" --arg bin "$MOD_DIR/bin" \
-  --argjson configGiven "$CONFIG_DIR_GIVEN" --arg config "$CLAUDE_DIR" \
-  "$LIST_PANE_UPDATE"' | .coordinator.terminal = $terminal | .coordinator.bin = $bin
-   | if $configGiven | not then . elif $config == "" then del(.claudeConfigDir) else .claudeConfigDir = $config end' "$PROJECT_DIR/project.json")"
-write_line "$PROJECT_DIR/project.json" "$recorded"
-
-# cleanup は auto mode の判定に「取り消せない削除」として拒否される（一覧を出すだけの呼び出しも）ので許可に入れる。
-# 消す前に user の承認を取ることは prompt で決めている。
-# SessionStart hook は coordinator の会話の id を project の coordinator-session に書く。見張りと report が coordinator の会話の
-# 記録から context と最後の応答の時刻を取り、引き継ぎを提案させるのに使う。/clear で会話の id が変わるので、起動・再開・/clear の
-# たびに動く SessionStart で書く。hook の stdout は会話に入るので出さない。パスは単一引用符で囲む（worktree のパスなどに = が入る）
-# bash 3.2 は二重引用符の中の置き換えで \ を残すので、引用符の外で置き換える
-# disableClaudeAiConnectors: coordinator は claude.ai の connector（Slack・Datadog・Claude Docs など）を使わない（thread に
-# 任せる）のに、MCP の指示とツールの名前が毎回の入力に載る。thread は使う project があるので、thread の起動では
-# project の設定（threadConnectors。上で新しく作る project は false）で切ったときだけ切る
-QUOTED_DIR=${PROJECT_DIR//\'/\'\\\'\'}
-SESSION_FILE="'$QUOTED_DIR/coordinator-session'"
-SETTINGS="$(jq -nc --arg start "Bash($MOD_DIR/bin/start *)" --arg message "Bash($MOD_DIR/bin/message *)" \
-  --arg relay "Bash($MOD_DIR/bin/relay *)" --arg relayReceived "Bash($MOD_DIR/bin/relay-received *)" \
-  --arg projects "Bash($MOD_DIR/bin/projects *)" --arg describe "Bash($MOD_DIR/bin/describe *)" \
-  --arg cleanup "Bash($MOD_DIR/bin/cleanup *)" --arg connectors "Bash($MOD_DIR/bin/connectors *)" \
-  --arg handoff "Bash($MOD_DIR/bin/handoff *)" --arg umbrella "Bash($MOD_DIR/bin/umbrella *)" \
-  --arg nextActions "Bash($MOD_DIR/bin/next-actions *)" --arg closeQuestion "Bash($MOD_DIR/bin/close-question *)" \
-  --arg threadCount "Bash($MOD_DIR/bin/thread-count *)" --arg memory "Bash($MOD_DIR/bin/memory *)" \
-  --arg ask "Bash($MOD_DIR/bin/ask *)" --arg overview "Bash($MOD_DIR/bin/overview *)" \
-  --arg session "jq -r .session_id > $SESSION_FILE.tmp && mv $SESSION_FILE.tmp $SESSION_FILE" \
-  --argjson skills "$SKILL_SETTINGS" \
-  --arg otel "$(otel_resource_attributes "$PROJECT_DIR" local_projects.role=coordinator)" \
-  --arg opusModel "$PINNED_OPUS_MODEL" \
-  '{permissions: {allow: [$start, $message, $relay, $relayReceived, $projects, $describe, $cleanup, $handoff, $umbrella, $nextActions, $closeQuestion, $ask, $connectors, $threadCount, $memory, $overview]},
-    hooks: {SessionStart: [{hooks: [{type: "command", command: $session}]}]},
-    disableClaudeAiConnectors: true, env: {OTEL_RESOURCE_ATTRIBUTES: $otel, ANTHROPIC_DEFAULT_OPUS_MODEL: $opusModel}} + $skills')"
-# model と effort は --continue で開き直すときも渡す。claude は --continue で model は引き継ぐが effort は引き継がない
-# （渡さないと既定に戻る）。渡せば前の会話の値より優先される
-ARGS=(
-  --permission-mode auto
-  --model opus
-  --effort high
-  # Agent: coordinator は subagent を起動しない（調べる作業は thread に任せる）のに、ツールの定義と agent の一覧が毎回の
-  # 入力に載る。thread は使うので、UNUSED_TOOLS には入れない
-  --disallowedTools "$UNUSED_TOOLS,Agent"
-  # coordinator はブラウザを操作しない（thread に任せる）のに、Claude in Chrome の指示とツールの名前が毎回の入力に載る
-  --no-chrome
-  # coordinator は MCP のツールを使わない（調べる作業は thread に任せる）のに、MCP の指示と遅延ツールの名前が毎回の入力に載る。
-  # 作業フォルダ（repo の .local/local-projects/<name>）から上へたどって repo の .mcp.json が読まれる（zumen-engine の Datadog・
-  # Terraform）。--strict-mcp-config は --mcp-config で渡したもののほかの MCP を読まない（user・project・plugin の MCP とも）。
-  # thread の起動は coordinator の引数を受け継がないので、thread はこれまでどおり読む
-  --strict-mcp-config
-  --name "project:$NAME"
-  --append-system-prompt-file "$PROJECT_DIR/coordinator-prompt.md"
-  --settings "$SETTINGS"
-  # /pj:clear・/pj:exit・/pj:umbrella・/pj:overview・/pj:relay・/pj:merged・/pj:dashboard-thread-count の
-  # command だけの plugin（上で展開した）。
-  # 言葉で頼まれたときと回送が届いたときは、coordinator が Skill ツールで同じ本文を読み込む
-  --plugin-dir "$PLUGIN_DIR"
-  # Artifact を遅延ロードにする Claude Code の plugin（thread と共有する）
-  --plugin-dir "$MOD_DIR/defer-artifact"
-)
-# project のフォルダを作業フォルダにするのは coordinator だけなので、--continue が拾うのは前回の coordinator の会話。
-# /clear の後に開き直しても、/clear より後の会話を拾う
-if [[ "$CREATED" == false && "$FRESH" != "--new" ]]; then
-  ARGS+=(--continue)
-fi
-
-# 報告の遅れの見張りを、この terminal の子として起動し、このプロセスの PID を渡す。下で claude を exec するので、
-# この PID が coordinator の claude になり、見張りはそれが終わったら終わる。hc の子が親と一緒に終わるのは、この terminal の
-# program（open を打ったシェル）が終わったときなので、hc には任せられない（claude が終わってもシェルが残る）。
-# 前に開いたときの見張りが残っていれば、新しい見張りが止める。
-# 起動できなくても coordinator は開く（遅れを知らせないだけ）ので、理由を出して進む
-if ! host_run_child "$PROJECT_DIR" "$MOD_DIR/bin/watch" "$PROJECT_DIR" "$$"; then
-  echo "報告の遅れの見張りを起動できないので、waiting の見込みを過ぎても coordinator に知らせません" >&2
-fi
-# クラウドのセッション（claude.ai の自動実装など）の知らせの常駐も、見張りと同じ理由でこの terminal の子として起動し、この
-# プロセスの PID を渡す。前に開いたときの常駐が残っていれば、新しい常駐が止める。読む先は手元の設定で選ぶ（_lib.sh の
-# cloud_watch_source。既定の github は設定が要らない）。読む先が workers で Workers の URL が無ければ起動しない。
-# 起動できなくても coordinator は開く（クラウドのセッションの着手・終わりを知らせないだけ）ので、理由を出して進む
-cloud_watch=false
-if ! cloud_watch_source; then
-  echo "クラウドのセッションの知らせの常駐の設定が読めないので、着手・終わりを coordinator に知らせません" >&2
-elif [[ "$REPLY" == workers ]] && ! cloud_hub_url; then
-  echo "読む先が workers だが Workers の URL（${CLOUD_HUB_CONFIG} の URL=）が無いので、クラウドのセッションの着手・終わりを coordinator に知らせません" >&2
-else
-  cloud_watch=true
-fi
-if [[ "$cloud_watch" == true ]] &&
-  ! host_run_child "$PROJECT_DIR" "$MOD_DIR/bin/cloud-watch.mjs" "$PROJECT_DIR" "$$"; then
-  echo "クラウドのセッションの知らせの常駐を起動できないので、着手・終わりを coordinator に知らせません" >&2
-fi
-
-# claude は全画面で描くので、終わると会話の表示ごと消え、claude が出す「claude --resume <id>」だけが残る（再開すると
-# 元の prompt のまま続く）。起動の前に出した行は終わった後の画面に残るので、/pj:exit で終えた後の開き直し方をここで出す
-echo "coordinator を終えた後に新しい会話で開き直すときは $(reopen_command "$NAME") を打つ（--new を外すと前の会話の続き）" >&2
-cd "$PROJECT_DIR"
-exec claude "${ARGS[@]}"
+cd "${RECORDED[1]}"
+exec claude "${RECORDED[@]:2}"

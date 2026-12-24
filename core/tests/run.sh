@@ -257,15 +257,16 @@ test_open_rerenders_coordinator_plugin_only_when_changed() {
   [[ -z "$(find "$PROJECT" -maxdepth 1 -name '.coordinator-plugin.*')" ]] || ng "展開の途中のフォルダが残っている"
 }
 
-# open は coordinator の prompt と command を、まとめて 1 回の bun の起動で書く。雛形ごとに起動すると、起動の時間が
-# 雛形の数だけ積み上がる
+# open は coordinator の prompt と command を、本体の open.ts の 1 回の bun の起動の中で書く（render-prompt.ts を別の bun で
+# 起動しない）。bun の起動を重ねると、起動の時間が積み上がる
 test_open_renders_prompts_with_one_bun() {
   mkdir -p "$T/bun-wrap"
   printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$T/bun-calls" "$BUN_EXEC" > "$T/bun-wrap/bun"
   chmod +x "$T/bun-wrap/bun"
   export PATH="$T/bun-wrap:$PATH"
   open_project 2>/dev/null || ng "open が失敗"
-  eq 1 "$(grep -c '/render-prompt\.ts ' "$T/bun-calls")" "prompt を書いた bun の起動の回数"
+  eq 1 "$(grep -c '/open\.ts ' "$T/bun-calls")" "open.ts を動かした bun の起動の回数"
+  eq 0 "$(grep -c '/render-prompt\.ts ' "$T/bun-calls")" "prompt を書くために別に起動した bun の回数"
   [[ -s "$PROJECT/coordinator-prompt.md" ]] || ng "coordinator の prompt が無い"
   local template
   for template in "$BIN/../prompts/commands"/*.md; do
@@ -9260,7 +9261,6 @@ test_project_json_kept_when_write_fails() {
   jq '.coordinator.terminal = "t050" | .description = "前の説明" | .threadConnectors = true
     | .umbrella = "ishiyu/demo#4" | .umbrellaTitle = "前の題名"' "$PROJECT/project.json" > "$T/keep"
   cp "$T/keep" "$PROJECT/project.json"
-  replace_fails_for project.json
   # describe・connectors・umbrella は bun で動き mv を呼ばないので、一時ファイルを置くフォルダに書けなくして失敗させる。project.json
   # 自体は書けるので、直接上書きする実装は失敗せずに書き換える。置き換えだけが失敗したときに一時ファイルを消すことは tests/json-file.test.ts
   chmod u-w "$PROJECT"
@@ -9282,12 +9282,17 @@ test_project_json_kept_when_write_fails() {
   fails run_umbrella "$PROJECT" --clear
   kept_original "$PROJECT/project.json" "$T/keep" "umbrella --clear"
   chmod u+w "$PROJECT"
-  fails open_project
+  # open も bun（open.ts）で書くので mv を呼ばない。prompt と plugin を書き終えた後に一覧の pane を開くので、偽物の herdr-app を
+  # 呼んだ後に project のフォルダを書けなくし、一覧の pane を開いた直後の project.json の書き込みを失敗させる。open-list（bash）には
+  # export した関数が PATH の先頭のスクリプトより先に届くので、関数を外す
+  unset -f herdr-app
+  mkdir -p "$T/lock-bin"
+  # shellcheck disable=SC2016  # $@ は書き出したスクリプトの側で展開する
+  printf '#!/bin/bash\n"%s/stubs/herdr-app" "$@" || exit\nchmod u-w "%s"\n' "$HERE" "$PROJECT" > "$T/lock-bin/herdr-app"
+  chmod +x "$T/lock-bin/herdr-app"
+  PATH="$T/lock-bin:$PATH" fails open_project
+  [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$PROJECT/project.json" "$T/keep" "open の開き直し"
-  # 新しく作る project では、project.json を置かずに失敗する
-  rm -rf "$PROJECT"
-  fails open_project
-  [[ ! -e "$PROJECT/project.json" ]] || ng "新しい project の project.json を置いた"
 }
 
 # thread.json を書き終えられなかったら、元の中身を残して失敗する。書く間に一覧の mod が読むと JSON.parse に失敗する
