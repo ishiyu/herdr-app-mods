@@ -6168,6 +6168,20 @@ test_relay_attach_problems_send_nothing() {
   done
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/env-many"
   [[ "$ERR" == *"多すぎます"* ]] || ng "止める前に .env を見つけたときの理由: $ERR"
+  # 通常のファイルでないものを見つけたら、101 個目のファイルまで見ずに止めてその理由を出す。並びに依らないよう、
+  # 101 個のサブフォルダのどれにもシンボリックリンクを置く
+  for i in $(seq 101); do
+    mkdir -p "$T/link-many/d$i"
+    : > "$T/link-many/d$i/f"
+    ln -s "$ok" "$T/link-many/d$i/l"
+  done
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/link-many"
+  [[ "$ERR" == *"通常のファイルでないもの"* ]] || ng "通常でないもので止めたときの理由: $ERR"
+  # .env の名前のシンボリックリンクは、見回りを止めた理由の「通常のファイルでないもの」を .env より先に出す
+  mkdir "$T/env-link"
+  ln -s "$T/.env" "$T/env-link/.env.local"
+  fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$T/env-link"
+  [[ "$ERR" == *"通常のファイルでないもの"* ]] || ng ".env の名前のシンボリックリンクの理由: $ERR"
   fails relay_as t100 "$PROJECT" "$PEER" "本文" --attach "$ok" --attach "$ok/"
   [[ "$ERR" == *"2 回"* ]] || ng "重なりの理由: $ERR"
   # 送り先の project を含むフォルダ（$T/other の下に peer がある）
