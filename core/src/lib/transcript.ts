@@ -1,13 +1,14 @@
 // claude の会話の記録（<設定フォルダ>/projects/<作業フォルダ由来の名前>/<会話の id>.jsonl）の読み方。_lib.sh の transcript_of・
-// context_tokens_of・human_input_after・HUMAN_INPUT_JQ_DEFS（input_text・from_human・human_user_line・human_input）の写しで、
-// bash のコマンド（message・watch など）が使うので bash の側も残る。変えるときは両方を直す。
+// context_tokens_of・last_api_call_epoch・human_input_after・HUMAN_INPUT_JQ_DEFS（input_text・from_human・human_user_line・human_input）の
+// 写しで、bash のコマンド（message など）が使うので bash の側も残る。変えるときは両方を直す。
 // 記録には 1 行が数 MB の行（api-request-blob・user）があるので、_lib.sh の関数（grep で拾ってから jq）と同じく、見る種類の行だけを
 // 取り出してから JSON として読む。書きかけの行は JSON として読めないので飛ばす（jq の fromjson? と同じ）
 import { readFileSync } from "node:fs";
+import { parseUtcStamp } from "./clock.ts";
 import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
 import { jqField } from "./jq.ts";
 
-type Line = Record<string, unknown>;
+export type Line = Record<string, unknown>;
 
 // 会話の記録ファイルのパス。無ければ null。場所は作業フォルダから作る名前の規則に依存させず、会話の id で探す。
 // 設定フォルダは CLAUDE_CONFIG_DIR から引く。project が設定フォルダを持つときは、呼び出すコマンドが先に
@@ -78,6 +79,70 @@ export function contextTokensOf(session: string): number | null {
 // jq の (.isSidechain | not) が偽になる行（null と false のほかは subagent の行とみなす）
 function isSidechain(line: Line): boolean {
   return line.isSidechain !== undefined && line.isSidechain !== null && line.isSidechain !== false;
+}
+
+// <バッファ> の、<断片> のどれかを含む後ろの <行数> 行のうち、本体の会話の行（JSON のオブジェクトで、subagent の行でないもの）。
+// grep … | tail -n <行数> | jq -Rn '[inputs | fromjson? | select(type == "object" and (.isSidechain | not))]' と同じ
+export function mainLines(buffer: Buffer, needles: string[], last: number): Line[] {
+  return linesContaining(buffer, needles, last)
+    .map(objectLine)
+    .filter((line): line is Line => line !== null && !isSidechain(line));
+}
+
+// 行の timestamp の epoch 秒。jq の .timestamp | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch empty と同じく、文字列でない・
+// その形でなければ null
+function timestampEpoch(line: Line): number | null {
+  if (typeof line.timestamp !== "string") return null;
+  try {
+    return parseUtcStamp(line.timestamp.replace(/\.[0-9]+Z$/, "Z")).getTime() / 1000;
+  } catch {
+    return null;
+  }
+}
+
+// 記録を読む。探した後に消えた・読めない記録は、_lib.sh の関数（grep が失敗して何も拾わない）と同じく取れないとみなして null
+function readTranscript(file: string): Buffer | null {
+  try {
+    return readFileSync(file);
+  } catch {
+    return null;
+  }
+}
+
+// 会話の prompt cache を最後に使った時刻（epoch 秒）。本体の会話の assistant の行（応答）と system の away_summary の行の
+// 新しいほうの timestamp で、エラーの行（isApiErrorMessage）と合成の行（model が <synthetic>）は数えない。なぜこれらの行で決めるか、
+// 呼び出し側が数分の余裕を持たせる理由は _lib.sh の last_api_call_epoch の説明のとおり。取れなければ null
+export function lastApiCallEpoch(session: string): number | null {
+  const file = transcriptOf(session);
+  if (file === null) return null;
+  const buffer = readTranscript(file);
+  if (buffer === null) return null;
+  let latest: number | null = null;
+  for (const line of mainLines(buffer, ['"type":"assistant"', '"subtype":"away_summary"'], 50)) {
+    const epoch = timestampEpoch(line);
+    if (epoch === null) continue;
+    const answered =
+      line.type === "assistant" &&
+      (line.isApiErrorMessage === undefined || line.isApiErrorMessage === null || line.isApiErrorMessage === false) &&
+      jqField(jqField(line, "message"), "model") !== "<synthetic>";
+    const summarized = line.type === "system" && line.subtype === "away_summary";
+    if ((answered || summarized) && (latest === null || epoch > latest)) latest = epoch;
+  }
+  return latest === null ? null : Math.floor(latest);
+}
+
+// 会話の記録に本体の会話の行が最後に足された時刻（epoch 秒）。timestamp を持つ行の最新の時刻で取る。記録の更新時刻で決めない理由と、
+// 応答の行に限らない理由は watch.ts の stalledThreads の説明のとおり。lastApiCallEpoch と違い、記録のパスを受け取る。
+// 時刻を持つ行が無い・読めなければ null
+export function lastLineEpoch(transcript: string): number | null {
+  const buffer = readTranscript(transcript);
+  if (buffer === null) return null;
+  let latest: number | null = null;
+  for (const line of mainLines(buffer, ['"timestamp":"'], 50)) {
+    const epoch = timestampEpoch(line);
+    if (epoch !== null && (latest === null || epoch > latest)) latest = epoch;
+  }
+  return latest === null ? null : Math.floor(latest);
 }
 
 // jq の try (.message.usage | .input_tokens + .cache_creation_input_tokens + .cache_read_input_tokens) catch null | numbers と同じ。
