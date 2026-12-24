@@ -431,6 +431,20 @@ last_api_call_epoch() { # <会話の id>
     | max | numbers | floor'
 }
 
+# 会話の記録に本体の会話の行が最後に足された時刻（epoch 秒）。timestamp を持つ行（user・assistant・api-request・attachment・
+# system など）の最新の時刻で取る。記録の更新時刻では決めない: Claude Code は止まっている会話の記録も先頭の metadata の行を
+# 書き直し、行が増えないまま更新時刻が進む。subagent（isSidechain）の行は数えない。応答の行に限らないのは、API への送信が
+# 記録に入った後、応答が返る前に取り消された会話（最後の行が api-request かそれより前）も、行が足されなくなった時刻を返すため。
+# last_api_call_epoch と違い、会話の id でなく記録のパスを受け取る（呼び出し側が transcript_of で引いてある）。
+# 記録には 1 行が数 MB の行があるので、末尾の固定バイト数では読まず、timestamp を持つ行だけを grep で拾ってから jq で読む。
+# 時刻を持つ行が無い・読めなければ失敗する
+last_line_epoch() { # <会話の記録>
+  grep -F '"timestamp":"' "$1" | tail -n 50 | jq -Rnre '
+    [inputs | fromjson? | select(type == "object" and (.isSidechain | not) and (.timestamp | type) == "string")
+      | .timestamp | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch empty]
+    | max | numbers | floor'
+}
+
 # トークン数を claude の statusline と同じ丸めで書く（150k、94.4k、901）。state.js の contextLabel と揃える
 format_tokens() { # <トークン数>
   jq -nr --argjson t "$1" 'if $t >= 100000 then "\($t / 1000 | round)k" elif $t >= 1000 then "\($t / 100 | round / 10)k" else "\($t)" end'

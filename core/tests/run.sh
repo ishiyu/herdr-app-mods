@@ -3201,6 +3201,8 @@ cleanup() {
 }
 # 短い一覧と --merged の結果で、残す thread の行の後に出る案内
 KEPT_HINT="（残す thread の題名と理由の全文は、id を付けずに --verbose を付けて呼ぶと出ます。何も消しません）"
+# 一覧に「捨てると失うコミットがある thread」があるときに、最後に出る案内
+DISCARD_HINT="「捨てると失うコミットがある thread」は、id を付けて呼んでも消えません。push していないコミットを失うので、user に見せて捨ててよいと承認された id だけを、--discard-unmerged <id>... で呼んでください。"
 
 # thread.json の番号が別の terminal を指していたら（hc の番号が振り直されたなど）、その terminal を止めず、thread を残す
 test_cleanup_keeps_thread_whose_terminal_is_not_its_own() {
@@ -3273,16 +3275,19 @@ $KEPT_HINT"* ]] || ng "一覧: $out"
 # 残す thread は、理由の種類ごとに id を並べ、1 つの thread で同じ種類を重ねない
 test_cleanup_lists_briefly() {
   open_project 2>/dev/null
-  local a b own out
+  local a b c own out
   a="$(make_worktree a)"
   commit_in "$a"
   b="$(make_worktree b)"
   commit_in "$b"
+  # 未コミットの変更もあるので、「捨てると失うコミットがある thread」には出ない
+  c="$(make_worktree c)"
+  touch "$c/memo.txt"
   done_thread t900
   own="$(make_scratch "$PROJECT/threads/t001" "$SID")"
   put_report t001 20260101T000100Z-needs-you.md "$STAGE1"
   put_report t001 20260101T000200Z-done.md "$STAGE2"
-  done_thread t901 "$a" "$b"
+  done_thread t901 "$a" "$b" "$c"
   local terminal
   for terminal in t902 t903; do
     echo "$terminal" > "$STUB_STATE/next-address"
@@ -3292,14 +3297,14 @@ test_cleanup_lists_briefly() {
   out="$(cleanup)" || ng "一覧が失敗"
   eq "消せる thread（1 件）:
 - t001「README の修正」
-残す thread（3 件）: 未マージ t002 / 最後の報告が needs-you t003・t004
+残す thread（3 件）: 未マージ t002 / 未コミットの変更 t002 / 最後の報告が needs-you t003・t004
 $KEPT_HINT
 
 まだ何も消していません。この一覧を user に見せて承認を得てから、消す id を付けて呼び直してください（除外を頼まれた id は付けない）。" "$out" "短い一覧"
   out="$(cleanup --verbose)"
   [[ "$out" == *"- t001「README の修正」: worktree の記録なし（thread だけ片付ける） / Claude の一時フォルダ ${own}（scratchpad など）を消す / 報告の写し 2 つから haiku で summary.md を作って、最後の 1 つのほかを消す（要約に失敗したら残す） / terminal t900 を終わらせる"* ]] ||
     ng "--verbose の消せる thread: $out"
-  [[ "$out" == *"- t002「README の修正」: ブランチ tmp/a が未マージ / ブランチ tmp/b が未マージ
+  [[ "$out" == *"- t002「README の修正」: ブランチ tmp/a が未マージ / ブランチ tmp/b が未マージ / $c に未コミットの変更がある
 - t003「README の修正」: 最後の報告が needs-you
 - t004「README の修正」: 最後の報告が needs-you"* ]] || ng "--verbose の残す thread: $out"
 }
@@ -3359,14 +3364,22 @@ test_cleanup_keeps_unmerged_and_dirty_worktrees() {
   [[ "$out" == *"- t001「README の修正」: ブランチ tmp/a が未マージ"* ]] || ng "未マージ: $out"
   [[ "$out" == *"- t002「README の修正」: $dirty に未コミットの変更がある"* ]] || ng "未コミット: $out"
   [[ "$out" == *"消せる thread（0 件）"* ]] || ng "消せるものは無い: $out"
-  # 消せる thread が無ければ、短い一覧に「まだ何も消していません」の案内は出さない
+  # 未マージの t001 は残す thread に数え、push していないコミットがあるので「捨てると失うコミットがある thread」にも出す
   out="$(cleanup)"
-  eq "消せる thread（0 件）:
+  [[ "$out" == "消せる thread（0 件）:
 - なし
 残す thread（2 件）: 未マージ t001 / 未コミットの変更 t002
-$KEPT_HINT" "$out" "短い一覧"
+$KEPT_HINT
+捨てると失うコミットがある thread（1 件。"*"
+- t001「README の修正」: ブランチ tmp/a に push していないコミット"* ]] || ng "短い一覧: $out"
+  # 消せる thread が無ければ、消す id を付けて呼び直す案内は出さない
+  [[ "$out" != *"消す id を付けて呼び直して"* ]] || ng "消せるものが無いのに、消す id の案内を出した: $out"
   # 先頭のコミットを含む PR を、1 回の問い合わせで確かめる
   logged "\"-f\",\"oid=$(git -C "$unmerged" rev-parse HEAD)\""
+  # 未コミットの変更もできると、どの欄にも消せるものが無いので、一覧を記録しない
+  touch "$unmerged/memo.txt"
+  out="$(cleanup)"
+  [[ "$out" != *"捨てると失うコミット"* ]] || ng "未コミットの変更もある thread を捨てる欄に出した: $out"
   [[ ! -e "$PROJECT/cleanup-listed" ]] || ng "消せるものが無いのに一覧を記録した"
 }
 
@@ -3524,6 +3537,291 @@ merge queue の PR を待つ thread（1 件）: 見張りが動いていない�
   printf '%s\n' "$queued" "$other" > "$PROJECT/threads/t001/worktrees.txt"
   out="$(HC_TERMINAL_ID=t100 "$BIN/cleanup" "$PROJECT" --merged)"
   [[ "$out" == *"残す thread（1 件）: merge queue 中 t001 / 未マージ t001"* ]] || ng "ほかの理由があるとき: $out"
+}
+
+# 仕事の repo のブランチの先頭を、origin に push した形にする（remote-tracking の参照を作るだけで、どこにも送らない）
+fake_push() { # <ブランチ>
+  git -C "$T/work" update-ref "refs/remotes/origin/$1" "refs/heads/$1"
+}
+
+# 未マージでも、push 済みで GitHub にもあり、open の PR が無いブランチ（試し・閉じた PR）は消せる側に入れ、リモートのブランチは残す。
+# open の PR を含むブランチ、push していないコミットがあるブランチ、手元では push 済みに見えても GitHub に無いブランチは残す
+test_cleanup_deletes_pushed_branch_without_open_pr() {
+  open_project 2>/dev/null
+  local trial closed open partial gone open_sha closed_sha gone_sha out
+  trial="$(make_worktree trial)"
+  commit_in "$trial"
+  fake_push tmp/trial
+  closed="$(make_worktree closed)"
+  commit_in "$closed"
+  closed_sha="$(git -C "$closed" rev-parse HEAD)"
+  fake_push tmp/closed
+  open="$(make_worktree open)"
+  commit_in "$open"
+  open_sha="$(git -C "$open" rev-parse HEAD)"
+  fake_push tmp/open
+  # 1 つ目のコミットだけ push し、2 つ目を push していない
+  partial="$(make_worktree partial)"
+  commit_in "$partial"
+  fake_push tmp/partial
+  commit_in "$partial"
+  # GitHub でブランチを消した後に、手元の remote-tracking の参照だけが残った形
+  gone="$(make_worktree gone)"
+  commit_in "$gone"
+  gone_sha="$(git -C "$gone" rev-parse HEAD)"
+  fake_push tmp/gone
+  echo "$gone_sha" > "$STUB_STATE/gh-missing-commits"
+  gh_prs '[{"number":60,"headRefOid":"'"$closed_sha"'","state":"CLOSED","isInMergeQueue":false},
+    {"number":61,"headRefOid":"'"$open_sha"'","state":"OPEN","isInMergeQueue":false}]'
+  done_thread t900 "$trial"
+  done_thread t901 "$closed"
+  done_thread t902 "$open"
+  done_thread t903 "$partial"
+  done_thread t904 "$gone"
+  out="$(cleanup)" || ng "一覧が失敗"
+  eq "消せる thread（2 件）:
+- t001「README の修正」: worktree work=tmp-trial とブランチ tmp/trial を消す（未マージ・push 済み。リモートのブランチは残る）
+- t002「README の修正」: worktree work=tmp-closed とブランチ tmp/closed を消す（未マージ・push 済み。リモートのブランチは残る）
+残す thread（3 件）: 未マージ t003・t004・t005
+$KEPT_HINT
+捨てると失うコミットがある thread（1 件。残す理由が、未マージで push していないコミットがある worktree だけ）:
+- t004「README の修正」: ブランチ tmp/partial に push していないコミット 1 個（$(git -C "$partial" log -1 --format='%h %s')）
+
+まだ何も消していません。この一覧を user に見せて承認を得てから、消す id を付けて呼び直してください（除外を頼まれた id は付けない）。
+$DISCARD_HINT" "$out" "一覧"
+  out="$(cleanup t001 t002)" || ng "片付けが失敗: $out"
+  [[ ! -e "$trial" && ! -e "$closed" ]] || ng "push 済みの worktree が残っている"
+  ! git -C "$T/work" rev-parse -q --verify refs/heads/tmp/trial >/dev/null || ng "push 済みのローカルブランチが残っている"
+  ! git -C "$T/work" rev-parse -q --verify refs/heads/tmp/closed >/dev/null || ng "閉じた PR のローカルブランチが残っている"
+  git -C "$T/work" rev-parse -q --verify refs/remotes/origin/tmp/trial >/dev/null || ng "リモートのブランチを消した"
+  git -C "$T/work" rev-parse -q --verify refs/remotes/origin/tmp/closed >/dev/null || ng "閉じた PR のリモートのブランチを消した"
+  [[ -d "$open" && -d "$partial" && -d "$gone" ]] || ng "残す worktree を消した"
+  [[ -d "$PROJECT/threads/t003" && -d "$PROJECT/threads/t004" && -d "$PROJECT/threads/t005" ]] || ng "残す thread を消した"
+  # gh が失敗したら、push 済みでもいまと同じく残す
+  touch "$STUB_STATE/gh-fails"
+  fake_push tmp/partial
+  [[ "$(cleanup)" == *"残す thread（3 件）: マージを gh で確かめられない t003・t004・t005"* ]] || ng "gh の失敗: $(cleanup)"
+}
+
+# --merged は、未マージで push 済みの worktree を取り込み済みに数えない。それだけの thread は残し、取り込み済みの worktree と
+# 一緒なら消す。根拠（MERGED_NOTES）でも取り込み済みと見分ける。--handoff はそれだけの thread も消す
+test_cleanup_merged_and_handoff_with_pushed_branch() {
+  open_project 2>/dev/null
+  local only merged pushed sha out rc
+  only="$(make_worktree only)"
+  commit_in "$only"
+  fake_push tmp/only
+  merged="$(make_worktree merged)"
+  commit_in "$merged"
+  sha="$(git -C "$merged" rev-parse HEAD)"
+  pushed="$(make_worktree pushed)"
+  commit_in "$pushed"
+  fake_push tmp/pushed
+  gh_prs '[{"number":70,"headRefOid":"'"$sha"'","state":"MERGED","isInMergeQueue":false}]'
+  done_thread t900 "$only"
+  done_thread t901 "$merged" "$pushed"
+  out="$(HC_TERMINAL_ID=t100 "$BIN/cleanup" "$PROJECT" --merged)" || ng "--merged が失敗: $out"
+  eq "マージを確かめた thread（1 件）:
+- t002「README の修正」: ブランチ tmp/merged は PR #70 がマージ済み / ブランチ tmp/pushed は未マージ・push 済み（リモートのブランチは残る） / 片付けた（report.md などは threads/.deleted/t002 に残っています）
+残す thread（1 件）: 未マージ・push 済みだけでマージを確かめられない（引き継ぎで片付ける） t001
+$KEPT_HINT" "$out" "--merged の結果"
+  [[ ! -e "$merged" && ! -e "$pushed" ]] || ng "取り込み済みの thread の worktree が残っている"
+  [[ -d "$only" && -d "$PROJECT/threads/t001" ]] || ng "push 済みの worktree だけの thread を --merged で消した"
+  # 見張りの --pr-merged も同じく残し、試し直させない（マージの反映の遅れではない）
+  rc=0
+  out="$("$BIN/cleanup" "$PROJECT" --pr-merged t001)" || rc=$?
+  eq 1 "$rc" "--pr-merged の終了コード"
+  [[ "$out" == *"残した: worktree が未マージ・push 済みのものだけで、マージを確かめられない（引き継ぎのときに片付ける）"* ]] || ng "--pr-merged: $out"
+  [[ -d "$only" ]] || ng "--pr-merged で消した"
+  # 引き継ぎの片付けでは消す
+  write_handoff_progress "- なし"
+  touch -t 202001010000 "$PROJECT"/threads/t001/status.json
+  touch -t 202001010001 "$PROJECT/memory/progress.md"
+  out="$("$BIN/cleanup" "$PROJECT" --handoff)" || ng "--handoff が失敗: $out"
+  [[ "$out" == "引き継ぎで片付けた thread（1 件。report.md などは threads/.deleted/<id> に残っています）: t001"* ]] || ng "--handoff: $out"
+  [[ ! -e "$only" && -d "$PROJECT/threads/.deleted/t001" ]] || ng "--handoff で push 済みの worktree だけの thread を消していない"
+  git -C "$T/work" rev-parse -q --verify refs/remotes/origin/tmp/only >/dev/null || ng "--handoff でリモートのブランチを消した"
+}
+
+# 残す理由が、未マージで push していないコミットがある worktree だけの thread は、残す thread に数えたうえで、一覧の
+# 「捨てると失うコミットがある thread」に、ブランチ・失うコミットの数・件名（新しい順に 3 つまで）つきで出し、一覧の記録に
+# 先頭の SHA と一緒に残す。未コミットの変更や open の PR など、ほかの理由もある thread は出さない
+test_cleanup_lists_threads_losing_unpushed_commits() {
+  open_project 2>/dev/null
+  local lone many second extra dirty extra2 opened opened_sha k out shown
+  lone="$(make_worktree lone)"
+  # main は push 済みにし、失うコミットに数えない
+  fake_push main
+  commit_in "$lone"
+  # 本物の GitHub は、push していない先頭のコミットに object を返さない（missing）
+  git -C "$lone" rev-parse HEAD > "$STUB_STATE/gh-missing-commits"
+  many="$(make_worktree many)"
+  for k in 1 2 3 4 5; do git_q -C "$many" commit -q --allow-empty -m "試し $k"; done
+  second="$(make_worktree second)"
+  commit_in "$second"
+  extra="$(make_worktree extra)"
+  commit_in "$extra"
+  dirty="$(make_worktree dirty)"
+  touch "$dirty/memo.txt"
+  extra2="$(make_worktree extra2)"
+  commit_in "$extra2"
+  opened="$(make_worktree opened)"
+  commit_in "$opened"
+  opened_sha="$(git -C "$opened" rev-parse HEAD)"
+  fake_push tmp/opened
+  gh_prs '[{"number":80,"headRefOid":"'"$opened_sha"'","state":"OPEN","isInMergeQueue":false}]'
+  done_thread t900 "$lone"
+  done_thread t901 "$many" "$second"
+  done_thread t902 "$extra" "$dirty"
+  done_thread t903 "$extra2" "$opened"
+  echo t904 > "$STUB_STATE/next-address"
+  start_thread >/dev/null
+  report_as t904 needs-you "案を選んでほしい" >/dev/null
+  out="$(cleanup)" || ng "一覧が失敗"
+  shown="$(git -C "$many" log -3 --format='%h %s' | awk '{printf "%s%s", (NR > 1 ? " / " : ""), $0}')"
+  [[ "$out" == *"残す thread（5 件）: 未マージ t001・t002・t003・t004 / 未コミットの変更 t003 / 最後の報告が needs-you t005
+$KEPT_HINT
+捨てると失うコミットがある thread（2 件。残す理由が、未マージで push していないコミットがある worktree だけ）:
+- t001「README の修正」: ブランチ tmp/lone に push していないコミット 1 個（$(git -C "$lone" log -1 --format='%h %s')）
+- t002「README の修正」: ブランチ tmp/many に push していないコミット 5 個（$shown / ほか 2 個） / ブランチ tmp/second に push していないコミット 1 個（$(git -C "$second" log -1 --format='%h %s')）
+
+まだ何も消していません。
+$DISCARD_HINT" ]] || ng "一覧: $out"
+  eq "discard t001 $(git -C "$lone" rev-parse HEAD)
+discard t002 $(git -C "$many" rev-parse HEAD) $(git -C "$second" rev-parse HEAD)" "$(cat "$PROJECT/cleanup-listed")" "一覧の記録"
+  # --verbose でも同じ欄を出す
+  [[ "$(cleanup --verbose)" == *"捨てると失うコミットがある thread（2 件。"* ]] || ng "--verbose の一覧に捨てる欄が無い"
+  [[ -d "$lone" && -d "$many" && -d "$PROJECT/threads/t001" && -d "$PROJECT/threads/t002" ]] || ng "一覧だけで消した"
+}
+
+# --discard-unmerged は、一覧の「捨てると失うコミットがある thread」に載った thread を worktree・ブランチごと消し、結果に捨てたブランチと
+# 先頭の SHA を出す（git branch で戻せる）。消せる thread の id つきの呼び出しを先にしても、捨てる欄の記録は残る。捨てる欄は 1 回だけ使う
+test_cleanup_discard_unmerged_removes_listed_threads() {
+  open_project 2>/dev/null
+  local first second merged first_sha out
+  first="$(make_worktree first)"
+  fake_push main
+  commit_in "$first"
+  first_sha="$(git -C "$first" rev-parse HEAD)"
+  merged="$(make_worktree merged)"
+  commit_in "$merged"
+  git -C "$T/work" merge -q --ff-only tmp/merged
+  second="$(make_worktree second)"
+  commit_in "$second"
+  done_thread t900 "$first"
+  done_thread t901 "$merged"
+  done_thread t902 "$second"
+  cleanup >/dev/null
+  out="$(cleanup t002)" || ng "消せる thread の片付けが失敗: $out"
+  [[ -d "$PROJECT/threads/.deleted/t002" ]] || ng "消せる thread を片付けていない"
+  [[ -d "$first" && -d "$PROJECT/threads/t001" ]] || ng "id つきの呼び出しで、捨てる欄の thread を消した"
+  : > "$STUB_LOG"
+  out="$(cleanup --discard-unmerged t001)" || ng "捨てる片付けが失敗: $out"
+  eq "- t001「README の修正」: ブランチ tmp/first（先頭 ${first_sha}）を捨てた（gc までは git branch <ブランチ> <SHA> で戻せる） / 片付けた（report.md などは threads/.deleted/t001 に残っています）" "$out" "結果"
+  [[ ! -e "$first" ]] || ng "worktree が残っている"
+  ! git -C "$T/work" rev-parse -q --verify refs/heads/tmp/first >/dev/null || ng "ブランチが残っている"
+  [[ -d "$PROJECT/threads/.deleted/t001" && ! -e "$PROJECT/threads/t001" ]] || ng "thread を片付けていない"
+  logged '["hc","kill","t900"]'
+  # 結果の SHA から、捨てたブランチを戻せる
+  git -C "$T/work" branch tmp/first "$first_sha" || ng "捨てたブランチを SHA から戻せない"
+  # 捨てる欄は 1 回で使い切る
+  fails cleanup --discard-unmerged t003
+  [[ "$ERR" == *"捨てると失うコミットがある thread」に無い id があります: t003"* ]] || ng "使い切った欄の id を断った理由: $ERR"
+  [[ -d "$second" && -d "$PROJECT/threads/t003" ]] || ng "使い切った欄の id で消した"
+  [[ ! -e "$PROJECT/cleanup-listed" ]] || ng "使い切った一覧の記録が残っている"
+}
+
+# --discard-unmerged は、直前の一覧の「捨てると失うコミットがある thread」に無い id（消せる thread・ほかの理由もある thread・
+# 一覧に無い id）を 1 つでも含めば断り、何も消さない。いまの id つきの呼び出しは、捨てる欄の id を断る。断っても一覧の記録は使わない
+test_cleanup_discard_unmerged_refuses_ids_not_in_section() {
+  open_project 2>/dev/null
+  local merged unpushed other dirty
+  merged="$(make_worktree merged)"
+  fake_push main
+  commit_in "$merged"
+  git -C "$T/work" merge -q --ff-only tmp/merged
+  unpushed="$(make_worktree unpushed)"
+  commit_in "$unpushed"
+  other="$(make_worktree other)"
+  commit_in "$other"
+  dirty="$(make_worktree dirty)"
+  touch "$dirty/memo.txt"
+  done_thread t900 "$merged"
+  done_thread t901 "$unpushed"
+  done_thread t902 "$other" "$dirty"
+  cleanup >/dev/null
+  : > "$STUB_LOG"
+  fails cleanup --discard-unmerged t001
+  [[ "$ERR" == *"捨てると失うコミットがある thread」に無い id があります: t001"* ]] || ng "消せる thread の id を断った理由: $ERR"
+  fails cleanup --discard-unmerged t003
+  fails cleanup --discard-unmerged t002 t003
+  [[ "$ERR" == *"無い id があります: t003。"* ]] || ng "欄に無い id が出ていない: $ERR"
+  fails cleanup --discard-unmerged ../t002
+  fails cleanup --discard-unmerged
+  fails cleanup t002
+  [[ "$ERR" == *"直前の一覧の「消せる」に無い id があります: t002"* ]] || ng "id つきの呼び出しが捨てる欄の id を断った理由: $ERR"
+  [[ -d "$merged" && -d "$unpushed" && -d "$other" ]] || ng "断ったのに worktree を消した"
+  git -C "$T/work" rev-parse -q --verify refs/heads/tmp/unpushed >/dev/null || ng "断ったのにブランチを消した"
+  [[ -d "$PROJECT/threads/t001" && -d "$PROJECT/threads/t002" && -d "$PROJECT/threads/t003" ]] || ng "断ったのに thread を片付けた"
+  not_logged '"kill"'
+  # 断った呼び出しは一覧の記録を使っていない。捨てる欄を先に使っても、消せる欄の記録は残る
+  cleanup --discard-unmerged t002 >/dev/null || ng "欄に載った id を捨てられない"
+  cleanup t001 >/dev/null || ng "捨てた後に、消せる thread を消せない"
+  [[ -d "$PROJECT/threads/.deleted/t001" && -d "$PROJECT/threads/.deleted/t002" && -d "$PROJECT/threads/t003" ]] || ng "片付けた thread が違う"
+}
+
+# --discard-unmerged は、捨てる直前に判定し直す。一覧の後に先頭のコミットが変わった thread、ほかの理由ができた thread、
+# push していないコミットが無くなった thread は捨てずに、理由を出す
+test_cleanup_discard_unmerged_rejudges_before_discarding() {
+  open_project 2>/dev/null
+  local moved dirtied pushed listed_sha out
+  moved="$(make_worktree moved)"
+  fake_push main
+  commit_in "$moved"
+  listed_sha="$(git -C "$moved" rev-parse HEAD)"
+  dirtied="$(make_worktree dirtied)"
+  commit_in "$dirtied"
+  pushed="$(make_worktree pushed)"
+  commit_in "$pushed"
+  done_thread t900 "$moved"
+  done_thread t901 "$dirtied"
+  done_thread t902 "$pushed"
+  [[ "$(cleanup)" == *"捨てると失うコミットがある thread（3 件。"* ]] || ng "一覧: $(cleanup)"
+  commit_in "$moved"
+  touch "$dirtied/memo.txt"
+  fake_push tmp/pushed
+  : > "$STUB_LOG"
+  out="$(cleanup --discard-unmerged t001 t002 t003)" && ng "判定し直して残したのに成功した: $out"
+  eq "- t001「README の修正」: 残した: 一覧を出した後に worktree の先頭のコミットが変わった（一覧: ${listed_sha}、いま: $(git -C "$moved" rev-parse HEAD)）。id を付けずに呼んで一覧を出し直し、user の承認を得てから呼び直してください
+- t002「README の修正」: 残した: $dirtied に未コミットの変更がある
+- t003「README の修正」: 残した: 捨てると失うコミットが無い（id を付けずに呼んで一覧を出し直すと、消せる側に出る）" "$out" "結果"
+  [[ -d "$moved" && -d "$dirtied" && -d "$pushed" ]] || ng "判定し直して残す worktree を消した"
+  git -C "$T/work" rev-parse -q --verify refs/heads/tmp/moved >/dev/null || ng "先頭の変わったブランチを消した"
+  [[ -d "$PROJECT/threads/t001" && -d "$PROJECT/threads/t002" && -d "$PROJECT/threads/t003" ]] || ng "判定し直して残す thread を片付けた"
+  not_logged '"kill"'
+}
+
+# 捨てると失うコミットがある thread は、--merged・--pr-merged・--handoff ではいまどおり「未マージ」で残す
+test_cleanup_merged_and_handoff_keep_threads_losing_unpushed_commits() {
+  open_project 2>/dev/null
+  local only out rc
+  only="$(make_worktree only)"
+  fake_push main
+  commit_in "$only"
+  done_thread t900 "$only"
+  out="$(HC_TERMINAL_ID=t100 "$BIN/cleanup" "$PROJECT" --merged)" || ng "--merged が失敗: $out"
+  [[ "$out" == *"マージを確かめた thread（0 件）"* && "$out" == *"残す thread（1 件）: 未マージ t001"* ]] || ng "--merged: $out"
+  rc=0
+  out="$("$BIN/cleanup" "$PROJECT" --pr-merged t001)" || rc=$?
+  eq 3 "$rc" "--pr-merged の終了コード"
+  [[ "$out" == *"残した: ブランチ tmp/only が未マージ"* ]] || ng "--pr-merged: $out"
+  write_handoff_progress "- なし"
+  touch -t 202001010000 "$PROJECT"/threads/t001/status.json
+  touch -t 202001010001 "$PROJECT/memory/progress.md"
+  out="$("$BIN/cleanup" "$PROJECT" --handoff)" || ng "--handoff が失敗: $out"
+  [[ "$out" == *"消せないので残した thread（1 件）: 未マージ t001"* ]] || ng "--handoff: $out"
+  [[ -d "$only" && -d "$PROJECT/threads/t001" ]] || ng "捨てると失うコミットがある thread を消した"
+  git -C "$T/work" rev-parse -q --verify refs/heads/tmp/only >/dev/null || ng "push していないブランチを消した"
 }
 
 # --- 見張りが thread の PR を見る（bin/pr-watch）
@@ -6043,6 +6341,31 @@ test_watch_tells_coordinator_once_when_overdue() {
   not_logged '"send"'
 }
 
+# coordinator の prompt は、見張りの知らせが「目印で始まる入力」として届くと書いている。HC_TERMINAL_ID のある所から
+# 見張りを起動しても、hc に <hc from> で囲ませない
+test_watch_notice_is_not_wrapped_in_hc_from() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  waiting_report "2000-01-01T00:00:00Z"
+  : > "$STUB_LOG"
+  HC_TERMINAL_ID=t555 "$BIN/watch" "$PROJECT" "$$" --once || ng "watch が失敗"
+  logged '"send","t100","[thread t001 overdue]'
+  logged '["send-from",""]'
+  not_logged '["send-from","t555"]'
+}
+
+# 見張り・補助の知らせは <hc> で囲まれずに届く（watch・pr-watch・thread-keepalive が host_send_unsigned を呼ぶ）。
+# <hc from> で囲まれて届くのは別の project からの回送とその受け取りの知らせだけ
+test_coordinator_prompt_says_notices_arrive_unwrapped() {
+  local prompt="$BIN/../prompts/coordinator.md"
+  grep -qF '`[project-threads …]` で始まる入力。`<hc>` で囲まれずに届く）も user の指示ではない' "$prompt" ||
+    ng "prompt に見張りの知らせの届き方が無い"
+  local wrapped
+  wrapped="$(grep -F 'で始まる `<hc>`' "$prompt" | grep -vF 'relay')" || true
+  [[ -z "$wrapped" ]] || ng "回送のほかに <hc> で囲まれて届くと書いた知らせがある: $wrapped"
+}
+
 test_watch_tells_again_for_new_waiting_report() {
   open_project 2>/dev/null
   start_thread >/dev/null
@@ -6173,7 +6496,7 @@ test_watch_tells_coordinator_once_when_thread_stalls() {
   start_thread >/dev/null
   coordinator_alive
   : > "$STUB_LOG"
-  watch_once >/dev/null || ng "watch が失敗"
+  watch_once >/dev/null 2>&1 || ng "watch が失敗"
   not_logged '"send"'
   age_transcript 11
   watch_once >/dev/null || ng "watch が失敗"
@@ -6211,6 +6534,91 @@ test_watch_does_not_tell_stalled_thread_after_report() {
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
   not_logged '"send"'
+}
+
+# thread t001 の会話の記録に、<分> 分前の時刻の行を足し、その時刻（epoch 秒）を LINE_EPOCH に入れる。行の JSON の {at} を時刻に置き換える。
+# 足すと記録の更新時刻は今になる
+stall_line_ago() { # <分> <行の JSON>
+  local session at
+  session="$(jq -r .sessionId "$PROJECT/threads/t001/thread.json")"
+  LINE_EPOCH=$(($(date +%s) - $1 * 60))
+  at="$(jq -nr --argjson t "$LINE_EPOCH" '$t | strftime("%Y-%m-%dT%H:%M:%S.000Z")')"
+  printf '%s\n' "${2//\{at\}/$at}" >> "$CLAUDE_CONFIG_DIR/projects/stub/$session.jsonl"
+}
+stall_user_line='{"type":"user","isSidechain":false,"timestamp":"{at}","message":{"role":"user","content":"brief"}}'
+
+# Claude Code は止まっている会話の記録も書き直し、行が増えないまま更新時刻を進める。更新時刻が新しくても、本体の会話の最後の行から
+# 10 分たっていれば知らせ、知らせの時刻は最後の行の時刻にする。subagent（isSidechain）の行は数えない
+test_watch_tells_stalled_thread_by_last_line_time() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  stall_line_ago 11 "$stall_user_line"
+  local clock
+  clock="$(jq -nr --argjson t "$LINE_EPOCH" '$t | strflocaltime("%H:%M")')"
+  stall_line_ago 1 '{"type":"assistant","isSidechain":true,"timestamp":"{at}","message":{"model":"claude-opus-5-5"}}'
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  logged '"send","t100","[thread t001 stalled] 起動してから一度も報告が無く、会話の記録が 10 分以上更新されていません（最後の更新 '"$clock"'）。'
+  [[ -f "$PROJECT/threads/t001/stall-notified" ]] || ng "知らせ済みの印が無い"
+}
+
+# 最後の行から 10 分たっていなければ知らせず、たつ時刻（最後の行の時刻 + 600 秒）を stall-due に書く。
+# api-request の行も数える（送信が記録に入った後に取り消された thread は、その後 10 分止まっていれば知らせる）
+test_watch_writes_stall_due_while_last_line_is_recent() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  stall_line_ago 11 "$stall_user_line"
+  stall_line_ago 5 '{"type":"api-request","timestamp":"{at}"}'
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  [[ ! -e "$PROJECT/threads/t001/stall-notified" ]] || ng "知らせていないのに印を書いた"
+  eq "$((LINE_EPOCH + 600))" "$(cat "$PROJECT/threads/t001/stall-due")" "stall-due"
+}
+
+# stall-due の時刻が来るまでは記録を読まないので、最後の行から 10 分たっていても知らせない。時刻を過ぎたら読んで知らせる
+test_watch_does_not_read_transcript_before_stall_due() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  stall_line_ago 11 "$stall_user_line"
+  local due=$(($(date +%s) + 300))
+  echo "$due" > "$PROJECT/threads/t001/stall-due"
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  eq "$due" "$(cat "$PROJECT/threads/t001/stall-due")" "stall-due"
+  echo $(($(date +%s) - 1)) > "$PROJECT/threads/t001/stall-due"
+  watch_once >/dev/null || ng "watch が失敗"
+  logged '"send","t100","[thread t001 stalled]'
+}
+
+# 更新時刻が新しく、時刻を持つ行が無い記録は、止まっているとみなさず、理由を stderr に書く。stall-due は書かず、次の周期で読み直す
+test_watch_does_not_tell_stalled_thread_without_line_time() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  : > "$STUB_LOG"
+  watch_once >/dev/null 2>"$T/err" || ng "watch が失敗"
+  not_logged '"send"'
+  [[ ! -e "$PROJECT/threads/t001/stall-due" ]] || ng "読めないのに stall-due を書いた"
+  [[ "$(cat "$T/err")" == *"t001 の会話の記録から最後の行の時刻を読めません（時刻を持つ行が無いか、記録を読めない）"* ]] || ng "理由: $(cat "$T/err")"
+}
+
+# stall-due を書けなくても（片付けが thread のフォルダを移した直後など）、見張りは set -e で終わらずに続け、理由を stderr に書く。
+# 書けない状態は、stall-due と同じ名前のフォルダを置いて作る
+test_watch_keeps_running_when_stall_due_cannot_be_written() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  stall_line_ago 5 "$stall_user_line"
+  mkdir "$PROJECT/threads/t001/stall-due"
+  : > "$STUB_LOG"
+  watch_once >/dev/null 2>"$T/err" || ng "watch が失敗: $(cat "$T/err")"
+  not_logged '"send"'
+  [[ "$(cat "$T/err")" == *"t001 の stall-due を書けません（thread のフォルダが移ったか消えた）"* ]] || ng "理由: $(cat "$T/err")"
 }
 
 # --- handoff
