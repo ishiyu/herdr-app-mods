@@ -1,6 +1,5 @@
-// project の Claude の設定フォルダ（アカウント）。_lib.sh の claude_config_dir_of・use_claude_config_of の写し。bash の側を
-// 呼ぶコマンドはもう無いが、_lib.sh から消すまでは、変えるときは両方を直す。
-// 既定のアカウントに CLAUDE_CONFIG_DIR を付けない理由は _lib.sh の claude_config_dir_of の説明のとおり
+// project の Claude の設定フォルダ（アカウント）。既定のアカウントには CLAUDE_CONFIG_DIR を付けない。~/.claude を明示して付けても、
+// Claude Code は Keychain の認証の項目の名前を変え（変数があるとフォルダのパスから作る）、ログインが見えなくなる
 import { jqRawOrEmpty } from "./jq.ts";
 import { readProjectConfig } from "./project-config.ts";
 

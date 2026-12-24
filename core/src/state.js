@@ -6,7 +6,7 @@ export const GROUPS = ["許可待ち", "エラー", "あなた待ち", "行き�
 
 const BY_REPORT = { "needs-you": "あなた待ち", blocked: "行き詰まり", waiting: "待機中", done: "報告済み" };
 
-// 報告の印（threads/<id>/report-current。bin/_lib.sh の set_current_report が「<status> <報告の時刻>」の 1 行で書く）の中身を
+// 報告の印（threads/<id>/report-current。lib/report-mark.ts の setCurrentReport が「<status> <報告の時刻>」の 1 行で書く）の中身を
 // { status, at } にする。印が無ければ（text が null）null。thread.current に入れて使う
 export function currentReportOf(text) {
   const m = /^(\S+) (\S+)/.exec(text ?? "");
@@ -212,7 +212,7 @@ export function textKey(text) {
 }
 
 // 最後の報告の時点の context の大きさ（status.json の contextTokens）を、claude の statusline と同じ丸めで書く。
-// 上限（context の窓）は会話の記録に無いので、使用率にはしない。bin/_lib.sh の format_tokens と揃える
+// 上限（context の窓）は会話の記録に無いので、使用率にはしない。lib/handoff-proposal.ts の formatTokens と揃える
 export function contextLabel(tokens) {
   if (typeof tokens !== "number") return "";
   if (tokens >= 100000) return `${Math.round(tokens / 1000)}k`;

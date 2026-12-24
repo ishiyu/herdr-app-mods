@@ -18,10 +18,10 @@ import { resolve } from "node:path";
 import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
 import { usage } from "../lib/cli.ts";
 import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
-import { compareCodePoints, visibleNames } from "../lib/find-projects.ts";
+import { visibleNames } from "../lib/fs-glob.ts";
 import { hostSendUnsigned } from "../lib/host.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
-import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
+import { compareCodePoints, jqField, jqRawOrEmpty } from "../lib/jq.ts";
 
 const PENDING_NAME = "report-pending";
 

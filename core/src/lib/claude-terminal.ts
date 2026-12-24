@@ -1,7 +1,7 @@
-// claude が前面で動いている terminal を見分け、その terminal に本文を送る。_lib.sh の claude_with_in・is_claude_with・DRAFT_WAIT_SEC・
-// DRAFT_POLL_SEC・DRAFT_GIVE_UP_SEC・input_box_of・input_box_is_empty・input_box_stashed・draft_to_stash・send_keeping_draft の写しで、
-// bash のコマンド（answer・pj など）が使うので bash の側も残る。変えるときは両方を直す。
-// なぜ送る前に確かめるか・なぜ書きかけを退避するかは _lib.sh の説明のとおり
+// claude が前面で動いている terminal を見分け、その terminal に本文を送る。claudeWithIn・isClaudeWith・inputBoxOf・inputBoxIsEmpty・
+// inputBoxStashed は、bash のコマンド（answer・pj）が使う _lib.sh の claude_with_in・is_claude_with・input_box_of・input_box_is_empty・
+// input_box_stashed と同じ判定で、変えるときは両方を直す。
+// 送る前に相手を確かめる理由は isClaudeWith、書きかけを退避する理由は sendKeepingDraft の説明に書く
 import { spawnSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import { dirname } from "node:path";
@@ -56,7 +56,7 @@ function realDirOf(path: string): string | null {
   }
 }
 
-// host_send は相手がシェルだと本文をコマンドとして実行させてしまうので、送る前に必ず確かめる。
+// hostSend は相手がシェルだと本文をコマンドとして実行させてしまうので、送る前に必ず確かめる。
 // terminal が無い（再起動で消えた）のは普通に起きる状態なので、「動いていない」に数える
 export function isClaudeWith(terminal: string, prompt: string): ClaudeWith {
   // _lib.sh の is_claude_with と同じく hc の stderr は捨てる（動いていない terminal の not_found を出さない）
@@ -72,11 +72,14 @@ export function isClaudeWith(terminal: string, prompt: string): ClaudeWith {
   return claudeWithIn(parsed, prompt) ? "running" : "stopped";
 }
 
-// hc の draft_wait の既定値（秒）。hc send は、人の書きかけがあると、人がそれを送るか消すまで、最後の打鍵からこの秒数まで待つ
+// hc の draft_wait の既定値（秒）。hc send は、人の書きかけがあると、人がそれを送るか消すまで、最後の打鍵からこの秒数まで待つ。
+// user が ~/.config/herdr-core/config.toml の draft_wait を延ばしたら、ここも合わせる。短いままだと、退避した後も hc send が
+// 待ち続け、その間に人が新しく打って送ると、claude が戻した書きかけに本文がつながる
 export const DRAFT_WAIT_SEC = 60;
 // 入力欄を見直す間隔（秒）
 export const DRAFT_POLL_SEC = 2;
-// 入力欄が変わり続けるときに待つ上限（秒）。超えたら退避せずに hc send に任せる
+// 入力欄が変わり続けるときに待つ上限（秒）。画面を読み違えて入力欄が変わり続けて見えても、本文が届かないままにしない。
+// 超えたら退避せずに hc send に任せる（人が打っている間は hc send も待つ）
 export const DRAFT_GIVE_UP_SEC = 600;
 
 // 画面から claude の入力欄を取り出す。入力欄は、画面の最後の「❯」で始まる行から、その下の罫線（「─」で始まる行）の手前まで。
@@ -166,8 +169,19 @@ export function draftToStash(terminal: string): "stash" | "leave" | "failed" {
 }
 
 // claude の terminal に本文を送る。相手の入力欄に user の書きかけがあっても、書きかけと混ぜずに本文だけを送り、user が打っている
-// 途中の入力欄には触らない。相手が claude であることは呼び出し側が isClaudeWith で確かめておく。押さないときと、押した後に
-// hc send が失敗したときに書きかけがどうなるかは _lib.sh の send_keeping_draft の説明のとおり。送れたら true
+// 途中の入力欄には触らない。相手が claude であることは呼び出し側が isClaudeWith で確かめておく。
+// hc send は、人の書きかけがあると、人がそれを送るか消すまで（最後の打鍵から DRAFT_WAIT_SEC 秒まで）待ち、その後は入力欄の
+// 今の中身の後ろに貼り付けて Enter を押す（入力欄が空かは見ない）。だから書きかけを置いたまま人が離れると、書きかけと本文が
+// 1 つの入力として送られる（応答中でも 1 つのキューの入力になる）。
+// claude の Ctrl+S（chat:stash）は入力欄の中身を退避して空にし、次の送信の後に入力欄へ戻すので、この場合は送る前に押す。
+// hc keys は人が 3 秒ほど打たなければ押し、書きかけを待たないので、押す時機は draftToStash が決める。3 秒で押すと、
+// 考えながら打っている途中で入力欄が消え、hc send は人が送るまで待ったうえで、claude が戻した書きかけに本文をつなげる。
+// 押さないとき:
+//   - 退避が既にある（inputBoxStashed）: 入力欄が空だと退避を取り出して本文に混ぜ、書きかけがあると前の退避を上書きして
+//     失う。書きかけと混ざりうるが、hc send の待ちに任せる
+//   - blocked（許可の確認など）: hc send が断るので送らずに失敗する。ダイアログにキーを送らない
+//   - 入力欄が画面に見えない、または DRAFT_GIVE_UP_SEC 秒たっても変わり続ける: hc send の待ちに任せる
+// 押した後に hc send が失敗しても、書きかけは退避に残り、user の次の送信の後に入力欄へ戻る（画面には退避の印が出る）。送れたら true
 export function sendKeepingDraft(terminal: string, text: string, wait?: number): boolean {
   const decision = draftToStash(terminal);
   if (decision === "failed") return false;

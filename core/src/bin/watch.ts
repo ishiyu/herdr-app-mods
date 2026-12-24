@@ -33,10 +33,10 @@ import { inputBoxIsEmpty, inputBoxOf, inputBoxStashed, isClaudeWith, screenOf, s
 import { useClaudeConfigOf } from "../lib/claude-config.ts";
 import { usage } from "../lib/cli.ts";
 import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
-import { compareCodePoints, visibleNames } from "../lib/find-projects.ts";
+import { visibleNames } from "../lib/fs-glob.ts";
 import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposalLine, markHandoffProposed } from "../lib/handoff-proposal.ts";
 import { hostGet, hostKeys, hostSend, hostSendUnsigned, hostStatus } from "../lib/host.ts";
-import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
+import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import {
   IDLE_MIN,
   LATEST_MIN,

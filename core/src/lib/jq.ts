@@ -17,3 +17,9 @@ export function jqRaw(value: unknown): string {
 export function jqRawOrEmpty(value: unknown): string {
   return value === undefined || value === null || value === false ? "" : jqRaw(value);
 }
+
+// 文字列を jq の sort・group_by と同じコードポイント順に比べる。UTF-8 のバイトの順はコードポイントの順と同じ。JavaScript の < は UTF-16 の単位で比べ、
+// U+FFFF より上の字で順が変わる
+export function compareCodePoints(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a), Buffer.from(b));
+}

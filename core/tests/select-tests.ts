@@ -301,7 +301,7 @@ function main(baseRef: string, head: string): { base: string; paths: string[] } 
 // <head の ref> は、過去のブランチで何が選ばれるかを手元で見るためのもの。
 // node は import.meta.url を symlink を解いたパスにし、process.argv[1] は解かない。呼ぶパスに symlink が入っても
 // main を呼ぶよう、実体のパスどうしで比べる（呼ばれないと何も出さずに 0 で終わり、workflow が選んだ結果を読めない）。
-// argv[1] が無い（node -e・REPL から import した）ときは CLI ではないので比べない。同じ判定が bin/render-prompt.ts にある
+// argv[1] が無い（node -e・REPL から import した）ときは CLI ではないので比べない
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.length < 3 || process.argv.length > 4) {
     console.error("usage: node core/tests/select-tests.ts <base の ref> [<head の ref>]");
