@@ -8851,7 +8851,12 @@ test_thread_json_kept_when_write_fails() {
   fails start_thread
   eq "${written[*]}" "$(echo "$PROJECT"/threads/t*/thread.json)" "start が失敗した後の thread.json"
   draft_question
+  # ask は bun で動き mv を呼ばないので、threads/ に書けなくして採番の mkdir を失敗させる。書きかけの一時ファイルを消すことは
+  # tests/json-file.test.ts
+  chmod u-w "$PROJECT/threads"
   fails ask_row
+  chmod u+w "$PROJECT/threads"
+  [[ "$ERR" == *"thread の id を採番できません: $PROJECT/threads"* ]] || ng "失敗の理由が出ていない: $ERR"
   eq "${written[*]}" "$(echo "$PROJECT"/threads/t*/thread.json)" "ask が失敗した後の thread.json"
 }
 
