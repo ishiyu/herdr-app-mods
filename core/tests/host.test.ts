@@ -412,13 +412,12 @@ test("cwd の無い terminal は cwd を null にする（hostTerminals と同�
   assert.deepEqual(listTerminal({ address: "t1", state: "live", status: "idle" }), { address: "t1", state: "live", status: "idle", cwd: null });
 });
 
-test("hcEventsReader は一覧が前と変わったときだけ 1 行を返し、JSON でない行は飛ばす", () => {
+test("hcEventsReader は一覧が前と変わったときだけ一覧を返し、JSON でない行は飛ばす", () => {
   const read = hcEventsReader();
-  const first = read(JSON.stringify({ terminals: [term("t1", "/a")] }));
-  assert.equal(first?.line, '[{"address":"t1","state":"live","status":null,"cwd":"/a"}]');
+  assert.deepEqual(read(JSON.stringify({ terminals: [term("t1", "/a")] })), [{ address: "t1", state: "live", status: null, cwd: "/a" }]);
   // 一覧に出る値が変わらない写しと heartbeat では返さない
   assert.equal(read(JSON.stringify({ terminals: [term("t1", "/a", { labels: { x: "1" } })] })), null);
   assert.equal(read(JSON.stringify({ method: "heartbeat" })), null);
   assert.equal(read("{書きかけ"), null);
-  assert.deepEqual(read(JSON.stringify(event("lost", "t1")))?.terminals, [{ address: "t1", state: "lost", status: null, cwd: "/a" }]);
+  assert.deepEqual(read(JSON.stringify(event("lost", "t1"))), [{ address: "t1", state: "lost", status: null, cwd: "/a" }]);
 });

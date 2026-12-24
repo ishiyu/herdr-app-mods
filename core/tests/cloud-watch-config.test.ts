@@ -1,6 +1,6 @@
-// クラウドのセッションの知らせの常駐の読む先と Workers の URL の設定（src/lib/cloud-watch-config.ts）。読み方は、消した _lib.sh の
-// cloud_watch_source・cloud_hub_url と同じ。open がこれで常駐を起動するかを決める振る舞いは tests/run.sh の
-// test_open_starts_cloud_watch_by_source、pr-watch が Workers に書くかは test_pr_watch_*_cloud_hub*
+// クラウドのセッションの知らせの常駐の読む先と Workers の URL の設定（src/lib/cloud-watch-config.ts）。open がこれで常駐を
+// 起動するかを決める振る舞いは tests/run.sh の test_open_starts_cloud_watch_by_source、pr-watch が Workers に書くかは
+// test_pr_watch_*_cloud_hub*
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

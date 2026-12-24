@@ -236,7 +236,7 @@ export function hostEvents(onChange: (terminals: ListTerminal[]) => void): { don
   const read = hcEventsReader();
   createInterface({ input: child.stdout }).on("line", (line) => {
     const changed = read(line);
-    if (changed !== null) onChange(changed.terminals);
+    if (changed !== null) onChange(changed);
   });
   let reason = "";
   createInterface({ input: child.stderr }).on("line", (line) => {
@@ -370,9 +370,9 @@ export function applyHcMessage(table: Map<string, ListTerminal>, msg: unknown): 
 }
 
 // `hc events --json` の行を順に受け、host の terminal 全部の一覧（hostTerminals と同じ形）が前に返したものと変わったときだけ、
-// 一覧とその 1 行の JSON を返す。heartbeat では返さない。JSON として読めない行は理由を stderr に出して飛ばす。
+// 一覧を返す。heartbeat では返さない。JSON として読めない行は理由を stderr に出して飛ばす。
 // hostEvents が使う
-export function hcEventsReader(): (line: string) => { terminals: ListTerminal[]; line: string } | null {
+export function hcEventsReader(): (line: string) => ListTerminal[] | null {
   let table = new Map<string, ListTerminal>();
   let last: string | null = null;
   return (line) => {
@@ -390,6 +390,6 @@ export function hcEventsReader(): (line: string) => { terminals: ListTerminal[];
     const out = JSON.stringify(terminals);
     if (out === last) return null;
     last = out;
-    return { terminals, line: out };
+    return terminals;
   };
 }
