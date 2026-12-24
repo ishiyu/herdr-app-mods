@@ -119,13 +119,13 @@ export function inputBoxStashed(screen: string): boolean {
 }
 
 // 外の sleep を起動して待つ（テストの偽物の sleep が PATH から効く）
-function sleepSeconds(seconds: number): void {
+export function sleepSeconds(seconds: number): void {
   const result = spawnSync("sleep", [String(seconds)], { stdio: "inherit" });
   if (result.error) throw result.error;
 }
 
-// bash の $(...) と同じく、画面の末尾の改行を落とす
-function screenOf(terminal: string): string | null {
+// bash の $(...) と同じく、画面の末尾の改行を落とす。読めなければ null
+export function screenOf(terminal: string): string | null {
   const read = hostScreen(terminal);
   return read.ok ? read.screen.replace(/\n+$/, "") : null;
 }
