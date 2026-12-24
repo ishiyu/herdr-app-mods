@@ -406,7 +406,8 @@ transcript_of() { # <会話の id>
 # 次の入力（人の入力・バックグラウンドの作業の終わりの知らせ）は user の行になる。記録が無い・行が無ければ失敗する。
 # claude は、そのターンで run_in_background で起動したコマンドやバックグラウンドの subagent が動いている間、ターンを終えても
 # hc に working と出す（status.msg は「N shells still running」。前のターンで起動したものだけが動いていれば done と出る）。
-# working がターンの途中かこの状態かは、これで見分ける
+# working がターンの途中かこの状態かは、これで見分ける。
+# TS の写しは core/src/lib/transcript.ts の turnEnded。変えるときは両方を直す
 turn_ended() { # <会話の id>
   local file
   file="$(transcript_of "$1")" || return 1
@@ -435,7 +436,8 @@ context_tokens_of() { # <会話の id>
 # 合成の行（model が <synthetic>。中断・利用枠の上限など）は API の応答でないので数えない。
 # assistant の行の timestamp は応答を書いた時刻で、cache の寿命の起点（要求の開始）より遅い。差は直近の記録で p99.9 が 151 秒・
 # 最大 275 秒（t052）なので、呼び出し側は数分の余裕を持たせる。api-request の行は断られた要求（429 など）にも書かれるので使わない。
-# 記録には 1 行が数 MB の行があるので、見る種類の行だけを grep で拾ってから jq で読む。取れなければ失敗する
+# 記録には 1 行が数 MB の行があるので、見る種類の行だけを grep で拾ってから jq で読む。取れなければ失敗する。
+# TS の写しは core/src/lib/transcript.ts の lastApiCallEpoch。変えるときは両方を直す
 last_api_call_epoch() { # <会話の id>
   local file
   file="$(transcript_of "$1")" || return 1
@@ -667,7 +669,8 @@ input_box_holds() { # <画面> <本文>
 }
 
 # thread の claude に渡す effort（reasoning effort）。model ごとに決めた組で、start も message の再開も同じ値を使う。
-# claude は --resume で effort を引き継がない（渡さないと既定に戻る）ので、再開のたびに渡す
+# claude は --resume で effort を引き継がない（渡さないと既定に戻る）ので、再開のたびに渡す。
+# TS の写しは core/src/lib/launch-thread.ts の threadEffort。変えるときは両方を直す
 thread_effort() { # <model>
   case "$1" in
     opus) echo high ;;

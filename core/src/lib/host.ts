@@ -178,9 +178,9 @@ export function hostAttach(terminal: string): HostDone {
   return done(hc(["attach", terminal], "inherit").code);
 }
 
-// 中のプログラムを終わらせる
-export function hostKill(terminal: string): HostDone {
-  return done(hc(["kill", terminal], "inherit").code);
+// 中のプログラムを終わらせる。stdout に "ignore" を渡すと hc の出力を捨てる（_host.sh の host_kill を >/dev/null で呼ぶのと同じ）
+export function hostKill(terminal: string, stdout: "inherit" | "ignore" = "inherit"): HostDone {
+  return done(hc(["kill", terminal], stdout).code);
 }
 
 // 終わった terminal を消す

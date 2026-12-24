@@ -21,6 +21,11 @@ export function localHourMinute(date: Date): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+// 手元の日付と時と分（jq の strflocaltime("%Y-%m-%d %H:%M") と同じ形）
+export function localDateHourMinute(date: Date): string {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${localHourMinute(date)}`;
+}
+
 // 手元の時刻と時差（date +%Y-%m-%dT%H:%M:%S%z と同じ形。時差は +0900 のように : を挟まない）
 export function localStampWithOffset(date: Date): string {
   const offset = -date.getTimezoneOffset();

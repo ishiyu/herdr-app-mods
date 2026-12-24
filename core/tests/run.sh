@@ -1838,6 +1838,14 @@ test_message_reads_text_from_file() {
   printf '1 行目\n2 行目\n' > "$T/text.md"
   "$BIN/message" "$PROJECT" t001 --file "$T/text.md" >/dev/null || ng "message が失敗"
   logged '["hc","send","t900","<hc from=\"t100\">1 行目\n2 行目</hc>"]'
+  # bash の $(cat <ファイル>) と同じく、末尾の改行は全部落とし、途中の空行は残す
+  printf '3 行目\n\n4 行目\n\n\n' > "$T/text.md"
+  "$BIN/message" "$PROJECT" t001 --file "$T/text.md" >/dev/null || ng "末尾に改行が続く本文の message が失敗"
+  logged '["hc","send","t900","<hc from=\"t100\">3 行目\n\n4 行目</hc>"]'
+  # 改行だけのファイルは、落とすと空なので断る
+  printf '\n\n' > "$T/text.md"
+  fails "$BIN/message" "$PROJECT" t001 --file "$T/text.md"
+  [[ "$ERR" == *"本文が空です"* ]] || ng "改行だけの本文を断った理由: $ERR"
 }
 
 test_message_resumes_stopped_thread() {
@@ -5319,7 +5327,13 @@ test_message_hands_off_large_thread_after_cache_expires() {
   next_thread t901 "$NEW_SESSION"
   : > "$STUB_LOG"
   local out old="$PROJECT/threads/t001" new="$PROJECT/threads/t002"
+  # 引き継ぎ先の brief を書いた一時フォルダは start の後に消す
+  mkdir -p "$T/tmp"
+  local TMPDIR="$T/tmp" left
+  export TMPDIR
   out="$("$BIN/message" "$PROJECT" t001 "A で進めて")" || ng "message が失敗"
+  left=("$T"/tmp/message-*)
+  [[ ! -e "${left[0]}" ]] || ng "brief の一時フォルダが残っている: ${left[*]}"
   eq "引き継いで起動 → t002 (t901)（t001 はキャッシュ切れのため再開せず。最後の API 呼び出しから 56 分、context 300k）
 以後この件は t002 で扱い、t001 には送らないでください（user が t001 で答えても t002 に送る）
 THREAD_ID=t002" "$out" "出力"
@@ -5513,7 +5527,13 @@ test_message_keeps_thread_when_handoff_start_fails() {
   next_thread t901 "$NEW_SESSION"
   touch "$STUB_STATE/run-dialog"
   : > "$STUB_LOG"
+  # start が失敗して終わるときも、引き継ぎ先の brief を書いた一時フォルダは消す
+  mkdir -p "$T/tmp"
+  local TMPDIR="$T/tmp" left
+  export TMPDIR
   fails "$BIN/message" "$PROJECT" t001 "A で"
+  left=("$T"/tmp/message-*)
+  [[ ! -e "${left[0]}" ]] || ng "brief の一時フォルダが残っている: ${left[*]}"
   [[ "$ERR" == *"TRUST DIALOG SCREEN"* ]] || ng "最後の画面が出ていない: $ERR"
   [[ "$ERR" == *"t001 はそのまま残しています（止めていない）。" ]] || ng "前の thread を残したことが出ていない: $ERR"
   eq "null" "$(jq -r .supersededBy "$PROJECT/threads/t001/thread.json")" "引き継ぎ先"
@@ -9193,10 +9213,25 @@ test_thread_json_kept_when_write_fails() {
   cp "$dir/thread.json" "$T/keep"
   rm "$STUB_STATE/get-t900.json"
   echo t901 > "$STUB_STATE/next-address"
-  replace_fails_for thread.json
+  # message は bun で動き mv を呼ばないので、thread のフォルダに書けなくして一時ファイルの書き込みを失敗させる。再開の
+  # launch_thread は起動の前にこのフォルダの印を消すので、起動（hc run）を受けた時に書けなくする。launch_thread は bash の子で
+  # 動くので、export -f の関数の差し替えが届く
+  export UNWRITABLE_ON_RUN="$dir" STUB_HC="$HERE/stubs/hc"
+  hc() {
+    if [[ "$1" == run ]]; then chmod u-w "$UNWRITABLE_ON_RUN"; fi
+    "$STUB_HC" "$@"
+  }
+  export -f hc
+  # 書けない間に ng で終わっても、setup の後片付けが中を消せるように書けるフォルダに戻す
+  trap 'chmod u+w "$UNWRITABLE_ON_RUN"; rm -rf "$T"' EXIT
   fails "$BIN/message" "$PROJECT" t001 "続きをお願い"
-  [[ "$ERR" == *"No space left on device"* ]] || ng "失敗の理由が出ていない: $ERR"
+  chmod u+w "$dir"
+  # shellcheck source=stubs/hc
+  source "$HERE/stubs/hc"
+  export -f hc
+  [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$dir/thread.json" "$T/keep" "message の再開"
+  replace_fails_for thread.json
   local written=("$PROJECT"/threads/t*/thread.json)
   fails start_thread
   eq "${written[*]}" "$(echo "$PROJECT"/threads/t*/thread.json)" "start が失敗した後の thread.json"
@@ -9219,8 +9254,13 @@ test_message_handoff_keeps_thread_json_when_write_fails() {
   next_thread t901 "$NEW_SESSION"
   local dir="$PROJECT/threads/t001" out
   cp "$dir/thread.json" "$T/keep"
-  replace_fails_for threads/t001/thread.json
+  # message は bun で動き mv を呼ばないので、thread のフォルダに書けなくして一時ファイルの書き込みを失敗させる。引き継ぎで
+  # message が t001 に書くのは引き継ぎ先の start の後なので、呼ぶ前から書けなくしてよい（status.json・報告の印も書けなくなる）
+  chmod u-w "$dir"
+  # 書けない間に ng で終わっても、setup の後片付けが中を消せるように書けるフォルダに戻す
+  trap 'chmod u+w "$PROJECT/threads/t001"; rm -rf "$T"' EXIT
   out="$("$BIN/message" "$PROJECT" t001 "A で進めて" 2>"$T/err")" || ng "message が失敗"
+  chmod u+w "$dir"
   [[ "$(cat "$T/err")" == *"t001 の thread.json に引き継ぎ先を書けませんでした"* ]] || ng "知らせていない: $(cat "$T/err")"
   [[ "$out" == *"THREAD_ID=t002" ]] || ng "引き継ぎ先を出していない: $out"
   kept_original "$dir/thread.json" "$T/keep" "message の引き継ぎ"
@@ -9695,6 +9735,7 @@ thread-count@1@usage: $BIN/thread-count <自分の project のフォルダ> [日
 resend-reports@2@usage: $BIN/resend-reports <project のフォルダ> [<thread の id>]
 overview@1@usage: $BIN/overview <project のフォルダ>
 umbrella-status@1@usage: $BIN/umbrella-status <project のフォルダ>
+message@1@usage: $BIN/message <project のフォルダ> <thread の id> [--chrome] (<本文> | --file <本文のファイル>)
 relay@1@usage: $BIN/relay <送り元の project のフォルダ> <送り先の project のフォルダ> (<本文> | --file <本文のファイル>) [--attach <ファイルかフォルダの絶対パス>]...
 relay-received@1@usage: $BIN/relay-received <自分の project のフォルダ> <送り元の project のフォルダ> <回送 id> <何の依頼として受け取り、どう進めるかを 1 行で>
 cloud-notice@2@usage: $BIN/cloud-notice <project のフォルダ> [<知らせの 1 件>...]
@@ -9714,7 +9755,7 @@ test_ts_commands_report_unreadable_project_json_in_one_line() {
   local args argv name code lines
   for args in "describe|1|説明" "umbrella|1|me/demo#1" "connectors|1" "ask|1|題名|$T/question.md" "close-question|1|t001|結末" \
     "memory|1|check" "next-actions|1" "overview|1" "umbrella-status|1" "projects|1" "thread-count|1" "resend-reports|1" \
-    "relay|1|$T|本文" "relay-received|1|$T|20261113T053012Z|進めます" "cloud-notice|2"; do
+    "message|1|t001|本文" "relay|1|$T|本文" "relay-received|1|$T|20261113T053012Z|進めます" "cloud-notice|2"; do
     IFS='|' read -ra argv <<< "$args"
     name="${argv[0]}"
     code="${argv[1]}"
