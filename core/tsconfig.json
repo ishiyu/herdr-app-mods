@@ -7,7 +7,8 @@
     "module": "nodenext",
     "target": "esnext",
     "types": ["node"],
-    // render-prompt.ts が import する state.js などの型を JS から読むため。JS 自体は include に入れず、検査もしない（checkJs は既定の false）
+    // render-prompt.ts が import する state.js などの型を JS から読むため。JS は include に入れない。checkJs は既定の false で、
+    // JS の中身は検査しない。ただし先頭に // @ts-check を置いた JS（umbrella-model.js）は、import から読まれたときに中身も検査する
     "allowJs": true
   },
   "include": ["src/bin/*.ts", "src/lib/**/*.ts", "src/cloud-watch/*.ts", "tests/*.test.ts", "tests/select-tests.ts"]
