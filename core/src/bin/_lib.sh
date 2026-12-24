@@ -1,4 +1,4 @@
-# answer / cleanup / pj / pr-watch / turn-stopped など、bash のコマンドが source する共通の関数。単体では実行しない。
+# answer / cleanup / pj / turn-stopped など、bash のコマンドが source する共通の関数。単体では実行しない。
 # shellcheck shell=bash
 
 # shellcheck source=SCRIPTDIR/_host.sh
@@ -338,56 +338,6 @@ last_api_call_epoch() { # <会話の id>
 # TS の写しは core/src/lib/handoff-proposal.ts の formatTokens。変えるときは両方を直す
 format_tokens() { # <トークン数>
   jq -nr --argjson t "$1" 'if $t >= 100000 then "\($t / 1000 | round)k" elif $t >= 1000 then "\($t / 100 | round / 10)k" else "\($t)" end'
-}
-
-# クラウドのセッション（claude.ai の自動実装など）の状態を集める Cloudflare Workers（cloud-session-hub）の設定と、手元用の
-# トークンを入れた Keychain のサービス名。設定は「URL=https://<host>」の 1 行（user が手で書く）。dot-claude の
-# fire-impl-routine.sh と bin/cloud-watch.mjs も同じ場所を読む。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため。
-# ここから cloud_watch_source までの CLOUD_HUB_CONFIG・cloud_hub_url・CLOUD_WATCH_CONFIG・cloud_watch_source は、open（bun）が
-# core/src/lib/cloud-watch-config.ts の写しを使うので、変えるときは両方を直す
-CLOUD_HUB_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cloud-session-hub/config"
-# shellcheck disable=SC2034  # source する pr-watch が使う
-CLOUD_HUB_KEYCHAIN=cloud-session-hub
-
-# Workers の URL（末尾の / を除く）を REPLY に入れる。設定が無い・URL= の行が空なら失敗する。読む先（下の cloud_watch_source）が
-# workers でも URL が無ければ、open は知らせの常駐を起動せず、pr-watch は Workers に書かない
-cloud_hub_url() {
-  local line
-  REPLY=""
-  [[ -f "$CLOUD_HUB_CONFIG" ]] || return 1
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" == URL=* ]]; then REPLY="${line#URL=}"; fi
-  done < "$CLOUD_HUB_CONFIG"
-  REPLY="${REPLY%/}"
-  [[ -n "$REPLY" ]]
-}
-
-# クラウドのセッションの知らせの常駐（bin/cloud-watch.mjs）が読む先を選ぶ手元の設定。「SOURCE=github|workers」の行（user が
-# 手で書く。無ければ github）。github はクラウドの自動実装が GitHub に残すラベルと PR を読み、Workers を使わない。
-# workers は上の Workers から出来事を受け、pr-watch もマージ・close を Workers に書く。読み方は cloud-watch/common.mjs と同じ
-# （# で始まる行は飛ばし、同じ名前が 2 回あれば後ろを使い、値の前後の空白を除く）
-CLOUD_WATCH_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/cloud-watch.conf"
-
-# 読む先（github か workers）を REPLY に入れる。値が決めた形でなければ理由を stderr に出して失敗する
-cloud_watch_source() {
-  local line value=""
-  REPLY=github
-  if [[ -f "$CLOUD_WATCH_CONFIG" ]]; then
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      line="${line#"${line%%[![:space:]]*}"}"
-      if [[ "$line" == SOURCE=* ]]; then value="${line#SOURCE=}"; fi
-    done < "$CLOUD_WATCH_CONFIG"
-  fi
-  value="${value#"${value%%[![:space:]]*}"}"
-  value="${value%"${value##*[![:space:]]}"}"
-  case "$value" in
-    "") ;;
-    github | workers) REPLY="$value" ;;
-    *)
-      echo "${CLOUD_WATCH_CONFIG} の SOURCE= は github か workers: '${value}'" >&2
-      return 1
-      ;;
-  esac
 }
 
 # 会話の記録の、そのバイト数より後ろに、本体の会話の人の入力（HUMAN_INPUT_JQ_DEFS の human_input）があれば成功、無ければ 1、

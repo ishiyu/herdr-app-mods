@@ -1,6 +1,7 @@
 // クラウドのセッション（claude.ai の自動実装など）の知らせの常駐（bin/cloud-watch.mjs）が読む先と、Workers（cloud-session-hub）の URL の
-// 手元の設定。_lib.sh の cloud_watch_source・cloud_hub_url・CLOUD_WATCH_CONFIG・CLOUD_HUB_CONFIG の写しで、bash の pr-watch が使うので
-// bash の側も残る。変えるときは両方を直す。open が常駐を起動するかを決めるのに使う。
+// 手元の設定と、Workers の手元用のトークンを入れた Keychain のサービス名。open（常駐を起動するか）・pr-watch（マージ・close を
+// Workers に書くか）・常駐（読む先と Workers の URL）の 3 つが同じ読み方で決めるよう、ここの関数だけを使う。読み方は、bash の
+// open・pr-watch が使っていた _lib.sh の cloud_watch_source・cloud_hub_url（使い手が無くなって消した）と同じにしてある。
 // XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため。bash の ${X:-…} と同じく空なら既定に戻す。
 // 呼ぶたびに環境から決める（単体テストが 1 つのプロセスで置き場を替えるため）
 import { readFileSync } from "node:fs";
@@ -8,6 +9,9 @@ import { isFileOrThrow } from "./project-config.ts";
 import { trimEndSpaces, trimStartSpaces } from "./text.ts";
 
 export type CloudWatchSource = "github" | "workers";
+
+// Workers の手元用のトークンを入れた Keychain のサービス名。pr-watch と常駐（cloud-watch/workers.ts）が security で読む
+export const CLOUD_HUB_KEYCHAIN = "cloud-session-hub";
 
 function configHome(): string {
   return process.env.XDG_CONFIG_HOME || `${process.env.HOME}/.config`;

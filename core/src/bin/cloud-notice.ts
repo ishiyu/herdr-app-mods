@@ -7,7 +7,7 @@
 // 入口は拡張子の無い cloud-notice（常駐がパスを名前で起動するため）で、import されたら動く。
 //
 // usage: cloud-notice <project のフォルダ> [<知らせの 1 件>...]
-// 終了コード: 送った・送るものが無い 0、送れずに残した 1、残すこともできなかった 2。常駐（cloud-watch/common.mjs の
+// 終了コード: 送った・送るものが無い 0、送れずに残した 1、残すこともできなかった 2。常駐（cloud-watch/common.ts の
 // runCloudNotice）は 1 を「残した」と読んで知らせを作り直さないので、予期しない失敗は 1 にしない
 import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";

@@ -1,12 +1,13 @@
-// クラウドのセッションの知らせの常駐の、読む先が GitHub のときの判定（cloud-watch/github.mjs の judge・selectActive）と、
-// 設定の読み方（cloud-watch/common.mjs の readWatchConfig）。gh を使う見回りの通しは tests/run.sh の test_cloud_watch_github_*
+// クラウドのセッションの知らせの常駐の、読む先が GitHub のときの判定（cloud-watch/github.ts の judge・selectActive）と、
+// 判定の時間の読み方（cloud-watch/common.ts の readWatchConfig）。読む先と Workers の URL の読み方は tests/cloud-watch-config.test.ts、
+// gh を使う見回りの通しは tests/run.sh の test_cloud_watch_github_*
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { judge, selectActive } from "../src/cloud-watch/github.mjs";
-import { DEFAULTS, readWatchConfig } from "../src/cloud-watch/common.mjs";
+import { DEFAULTS, readWatchConfig } from "../src/cloud-watch/common.ts";
+import { judge, selectActive } from "../src/cloud-watch/github.ts";
 
 const MIN = 60 * 1000;
 const NOW = Date.parse("2026-12-02T12:00:00Z");
@@ -130,8 +131,17 @@ test("readWatchConfig: 設定が無ければ既定（github）。値が決めた
     const conf = join(home, "local-projects", "cloud-watch.conf");
     writeFileSync(conf, "# コメント\n  SOURCE=workers \nNO_START_MIN=20\nPOLL_SEC=60\nSOURCE =github\n");
     assert.deepEqual(readWatchConfig(), { ...DEFAULTS, SOURCE: "workers", NO_START_MIN: 20, POLL_SEC: 60 });
+    // 読む先の誤りの理由は cloudWatchSource が stderr に出し（lib/cloud-watch-config.ts のテスト）、readWatchConfig は投げる
     writeFileSync(conf, "SOURCE=ntfy\n");
-    assert.throws(() => readWatchConfig(), /SOURCE= は github か workers: 'ntfy'/);
+    const originalError = console.error;
+    const errors = [];
+    console.error = (...args) => errors.push(args.join(" "));
+    try {
+      assert.throws(() => readWatchConfig(), /SOURCE= を読めないか、決めた値でない/);
+    } finally {
+      console.error = originalError;
+    }
+    assert.deepEqual(errors, [`${conf} の SOURCE= は github か workers: 'ntfy'`]);
     writeFileSync(conf, "NO_END_MIN=0\n");
     assert.throws(() => readWatchConfig(), /NO_END_MIN= は 1 以上の整数: '0'/);
   } finally {

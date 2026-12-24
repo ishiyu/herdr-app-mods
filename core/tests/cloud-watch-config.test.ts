@@ -1,6 +1,6 @@
-// クラウドのセッションの知らせの常駐の読む先と Workers の URL の設定（src/lib/cloud-watch-config.ts）。読み方は _lib.sh の
+// クラウドのセッションの知らせの常駐の読む先と Workers の URL の設定（src/lib/cloud-watch-config.ts）。読み方は、消した _lib.sh の
 // cloud_watch_source・cloud_hub_url と同じ。open がこれで常駐を起動するかを決める振る舞いは tests/run.sh の
-// test_open_starts_cloud_watch_by_source
+// test_open_starts_cloud_watch_by_source、pr-watch が Workers に書くかは test_pr_watch_*_cloud_hub*
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -68,10 +68,22 @@ test("行の先頭の空白を除いて SOURCE= で始まる最後の行を使�
   assert.equal(cloudWatchSource(), "github");
 });
 
-test("値が github・workers でなければ、設定のパスと値を出して null", () => {
+test("値が github・workers でなければ、設定のパスと値を出して null。大文字小文字も区別する", () => {
   writeConfig(cloudWatchConfigFile(), "SOURCE=ntfy\n");
   assert.equal(cloudWatchSource(), null);
-  assert.deepEqual(errors, [`${cloudWatchConfigFile()} の SOURCE= は github か workers: 'ntfy'`]);
+  writeConfig(cloudWatchConfigFile(), "SOURCE=Workers\n");
+  assert.equal(cloudWatchSource(), null);
+  assert.deepEqual(errors, [
+    `${cloudWatchConfigFile()} の SOURCE= は github か workers: 'ntfy'`,
+    `${cloudWatchConfigFile()} の SOURCE= は github か workers: 'Workers'`,
+  ]);
+});
+
+// pr-watch は、常駐だけが使う判定の時間（cloud-watch/common.ts の readWatchConfig）の誤りでは、Workers への書き込みをやめない
+test("同じファイルの判定の時間の誤りでは、読む先は決まる", () => {
+  writeConfig(cloudWatchConfigFile(), "SOURCE=workers\nNO_START_MIN=abc\n");
+  assert.equal(cloudWatchSource(), "workers");
+  assert.deepEqual(errors, []);
 });
 
 test("読む先の設定を読めなければ、理由を出して null（github とみなして常駐を起動しない）", { skip: process.getuid?.() === 0 }, () => {

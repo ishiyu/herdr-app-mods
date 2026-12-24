@@ -4196,6 +4196,38 @@ test_pr_watch_retries_cleanup_after_merge() {
   not_logged '"send"'
 }
 
+# prs.json は jq -c と同じ空白の無い 1 行で書く（一覧の mod・cleanup --merged と、同じ project で入れ替わる見張りが読む）。
+# 前の記録のキーは前の位置のまま値を替え、新しいキーを後ろに足す。知らせの thread の題名は 30 文字（コードポイント）で切る
+test_pr_watch_writes_compact_prs_keeping_key_order() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local a cut
+  a="$(make_worktree a)"
+  push_branch tmp/a
+  done_thread t900 "$a"
+  # 31 文字のうち先頭の 𠮷 は UTF-16 では 2 つに数える字
+  jq --arg t "𠮷$(printf 'あ%.0s' {1..30})" '.title = $t' "$PROJECT/threads/t001/thread.json" > "$T/thread.json"
+  mv "$T/thread.json" "$PROJECT/threads/t001/thread.json"
+  cut="𠮷$(printf 'あ%.0s' {1..29})…"
+  gh_prs "[$(pr_entry 50 tmp/a OPEN false SUCCESS)]"
+  pr_watch
+  eq '{"prs":[{"repo":"'"$T/work"'","number":50,"url":"https://github.com/o/r/pull/50","branch":"tmp/a","state":"OPEN","queued":false,"checks":"SUCCESS"}]}' \
+    "$(cat "$PROJECT/threads/t001/prs.json")" "初めて控えた prs.json"
+  eq 1 "$(wc -l < "$PROJECT/threads/t001/prs.json" | tr -d ' ')" "prs.json の行数"
+  # cleanup --merged が先に書いた形（中核のほかの欄が前にある）
+  printf '{"prs":[{"cleanupOnMerge":true,"repo":"%s","number":50,"state":"OPEN","queued":false}]}\n' "$T/work" > "$PROJECT/threads/t001/prs.json"
+  gh_prs "[$(pr_entry 50 tmp/a OPEN true SUCCESS)]"
+  pr_watch
+  eq '{"prs":[{"cleanupOnMerge":true,"repo":"'"$T/work"'","number":50,"state":"OPEN","queued":true,"url":"https://github.com/o/r/pull/50","branch":"tmp/a","checks":"SUCCESS"}]}' \
+    "$(cat "$PROJECT/threads/t001/prs.json")" "前の記録のキーの並びを保った prs.json"
+  gh_prs "[$(pr_entry 50 tmp/a OPEN false SUCCESS)]"
+  : > "$STUB_LOG"
+  pr_watch
+  logged '"send","t100","'"$PR_HEAD"'PR #50（o/r）がマージされずに merge queue から外れた（CI の失敗などが考えられる。t001「'"$cut"'」）。--merged で頼まれていた片付けは取りやめた"'
+  eq '{"prs":[{"repo":"'"$T/work"'","number":50,"state":"OPEN","queued":false,"url":"https://github.com/o/r/pull/50","branch":"tmp/a","checks":"SUCCESS"}]}' \
+    "$(cat "$PROJECT/threads/t001/prs.json")" "片付けの印を外した prs.json"
+}
+
 # --- 見張りが thread の外の PR を見る（bin/pr-watch。umbrella の配下）
 
 set_umbrella() { # <番号>
@@ -4298,6 +4330,32 @@ test_pr_watch_outside_skips_thread_prs_and_hands_over() {
   : > "$STUB_LOG"
   pr_watch
   logged '"send","t100","'"$PR_HEAD"'PR #92（o/r）がマージされた（t002「README の修正」は残っている。'
+}
+
+# 読めない控え（中核が書かない形）は上書きせずに飛ばし、ほかの PR は見続ける: thread の外の PR の控えが読めなければ thread の外の
+# PR を探さず、thread の prs.json が読めなければその thread だけを飛ばす。どちらも 0 で終える
+test_pr_watch_skips_unreadable_prs_without_overwriting() {
+  open_project 2>/dev/null
+  coordinator_alive
+  set_umbrella 10
+  echo '[{"number":11,"subIssues":[12]}]' > "$STUB_STATE/gh-umbrella.json"
+  local a b
+  a="$(make_worktree a)"
+  b="$(make_worktree b)"
+  push_branch tmp/a
+  push_branch tmp/b
+  done_thread t900 "$a"
+  done_thread t901 "$b"
+  echo '{"prs":' > "$PROJECT/prs.json"
+  echo '{"prs":' > "$PROJECT/threads/t002/prs.json"
+  gh_prs "[$(pr_entry 60 tmp/a OPEN true SUCCESS), $(pr_entry 61 tmp/b OPEN true SUCCESS), $(pr_entry 80 feature/12-auto-impl OPEN false SUCCESS)]"
+  : > "$STUB_LOG"
+  pr_watch 2>"$T/err" || ng "読めない控えで pr-watch が失敗"
+  not_logged '"u=10"'
+  logged '"send","t100","'"$PR_HEAD"'PR #60（o/r）が merge queue に入った（t001「README の修正」）"'
+  eq '{"prs":' "$(cat "$PROJECT/prs.json")" "読めない thread の外の PR の控え"
+  eq '{"prs":' "$(cat "$PROJECT/threads/t002/prs.json")" "読めない thread の prs.json"
+  grep -q "thread の外の PR の控え（prs.json）を読めない" "$T/err" || ng "読めない理由を出していない: $(cat "$T/err")"
 }
 
 # 消す呼び出しは project に 1 本ずつ。持ち主が終わった lock は取り直す
@@ -5001,8 +5059,8 @@ test_cleanup_deleted_reports_missing_thread() {
 }
 
 # --- クラウドのセッション: 知らせの常駐の起動（open）・知らせの送信（cloud-notice）・読む先が github の見回り（cloud-watch.mjs --once）・
-#     読む先が workers のときのマージ・close の書き込み（pr-watch）。読む先が workers の常駐の本体は Workers が要るので、
-#     wrangler dev に向けて確かめる
+#     読む先が workers のときのマージ・close の書き込み（pr-watch）。読む先が workers の常駐の本体は、使い捨ての相手に
+#     つなぐ単体テスト（tests/cloud-watch-workers.test.mjs）で確かめる
 
 # 読む先の設定（cloud-watch.conf）に行を書く
 set_cloud_watch() { # <設定の行>...
@@ -5088,7 +5146,7 @@ test_cloud_notice_reads_last_pending_line_without_newline() {
 実装 #3（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "残した知らせ"
 }
 
-# 送れずに残すこともできなかった（予期しない失敗）ときは 1 ではなく 2 で終える。常駐（cloud-watch/common.mjs の runCloudNotice）は
+# 送れずに残すこともできなかった（予期しない失敗）ときは 1 ではなく 2 で終える。常駐（cloud-watch/common.ts の runCloudNotice）は
 # 1 を「残した」と読んで知らせを作り直さないので、1 で終えると残していない知らせを失う。cloud-notice-pending がフォルダだと、
 # 読むときは飛ばし、送れずに書くときの置き換えが失敗する
 test_cloud_notice_exits_2_when_it_cannot_keep_notice() {
@@ -5187,10 +5245,9 @@ test_pr_watch_skips_cloud_hub_without_config() {
   [[ ! -e "$PROJECT/cloud-hub-pending" ]] || ng "読む先が github なのに本文を残した"
 }
 
-# 読む先が github の常駐を 1 回だけ見回らせる。偽の gh（stubs/gh の gh-rest.json）を PATH から使わせる。node の子は fd 9 を
-# 受け継がないので、偽物の記録はファイルに足させる
+# 読む先が github の常駐を 1 回だけ見回らせる。偽の gh（stubs/gh の gh-rest.json）を PATH から使わせる
 cloud_once() {
-  STUB_LOG_FD9='' node "$BIN/cloud-watch.mjs" --once "$PROJECT"
+  "$BIN/cloud-watch.mjs" --once "$PROJECT"
 }
 # <分> 分前の時刻（ISO 8601、UTC）
 iso_ago() { # <分>
@@ -5379,7 +5436,7 @@ test_cloud_watch_rejects_bad_config() {
   set_cloud_watch SOURCE=workers
   fails cloud_once
   [[ "$ERR" == *"--once は読む先が github のときだけ"* ]] || ng "理由が違う: $ERR"
-  fails node "$BIN/cloud-watch.mjs" "$PROJECT"
+  fails "$BIN/cloud-watch.mjs" "$PROJECT"
   [[ "$ERR" == *"usage:"* ]] || ng "引数の誤りを出していない: $ERR"
   eq 0 "$(gh_calls)" "gh の回数"
 }

@@ -13,17 +13,18 @@
 // GET /v1/state の last_seq から始めて過去を流さない。拾った出来事を知らせに渡すまでは cloud-cursor を進めないので、
 // まとめている途中で止まっても、次の起動で読み直す。
 // Mac の sleep などで切れたことは、PING_SEC ごとに送る ping に PONG_WAIT_SEC 秒 pong が来ないことで気付き、つなぎ直す。
-// pong は Workers の Durable Object の自動応答が返す。Node の組み込みの WebSocket はプロトコルの ping フレームを送れないので、
+// pong は Workers の Durable Object の自動応答が返す。組み込みの WebSocket（Node の API）はプロトコルの ping フレームを送れないので、
 // テキストで送る。つなぎ直しは 1 秒から倍々で最大 BACKOFF_MAX_SEC 秒まで待つ。
 //
-// URL は ~/.config/cloud-session-hub/config の URL= の行、トークンは Keychain のサービス名 cloud-session-hub（_lib.sh の
-// cloud_hub_url と同じ）。npm の依存は持たない（Node 22 の組み込みの WebSocket と fetch だけ）。
-import { execFileSync } from "node:child_process";
+// URL は ~/.config/cloud-session-hub/config の URL= の行、トークンは Keychain のサービス名 cloud-session-hub（読み方は
+// lib/cloud-watch-config.ts）。npm の依存は持たない（組み込みの WebSocket と fetch だけ）。
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HUB_CONFIG, capNotes, log, readHubUrl, readSessions, runCloudNotice, writeAtomic } from "./common.mjs";
+import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
+import { CLOUD_HUB_KEYCHAIN, cloudHubConfigFile, cloudHubUrl } from "../lib/cloud-watch-config.ts";
+import { capNotes, log, readSessions, runCloudNotice, writeAtomic } from "./common.ts";
 
-const KEYCHAIN = "cloud-session-hub";
 // ping の間隔と、pong を待つ上限（秒）。60 秒ごとの ping は 1 本で 1 日 1,440 要求で、Workers Free の 1 日 10 万に収まる
 const PING_SEC = 60;
 const PONG_WAIT_SEC = 10;
@@ -37,18 +38,25 @@ const PAGE = 500;
 const HTTP_TIMEOUT_MS = 15000;
 
 // Workers は session の頭の cse_ を session_ に付け替えて持つ。記録の側も同じ形にそろえて比べる
-const normalizeSession = (s) => String(s ?? "").replace(/^cse_/, "session_");
+const normalizeSession = (s: unknown): string => String(s ?? "").replace(/^cse_/, "session_");
 
-const KIND = { impl: "実装", qa: "QA" };
-const SKIP_REASON = {
+// 組み込みの WebSocket の第 2 引数の headers（Node と Bun が受け、Authorization が相手に届く）。tsconfig の既定の lib に入る
+// DOM の WebSocket の型には無いので、型だけを合わせる
+type WebSocketWithHeaders = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
+
+// Workers の出来事のうち読む欄（Workers の API の形を信じる）
+type HubEvent = { seq: number; session?: string; kind?: string; issue?: number; repo?: string; stage?: string; code?: string; pr?: number };
+
+const KIND: Record<string, string> = { impl: "実装", qa: "QA" };
+const SKIP_REASON: Record<string, string> = {
   wait: "着手できる状態の issue でなかった",
   tools: "セッションに必要な道具が無かった",
   error: "gh などが失敗した",
 };
 
 // 出来事 1 件の知らせの文。知らせない段は null
-function noteOf(ev) {
-  const who = `${KIND[ev.kind] ?? ev.kind} #${ev.issue}（${ev.repo}）`;
+function noteOf(ev: HubEvent): string | null {
+  const who = `${KIND[String(ev.kind)] ?? ev.kind} #${ev.issue}（${ev.repo}）`;
   const pr = ev.pr ? `PR #${ev.pr}` : "";
   const page = ev.session ? `https://claude.ai/code/${ev.session}` : "claude.ai のセッションの画面";
   switch (ev.stage) {
@@ -62,7 +70,7 @@ function noteOf(ev) {
     case "died":
       return `${who}のセッションが結果を書かずに終わった（ログは ${page}）`;
     case "skipped":
-      return `${who}にセッションが着手しなかった（${SKIP_REASON[ev.code] ?? "理由の知らせは無い"}）`;
+      return `${who}にセッションが着手しなかった（${SKIP_REASON[String(ev.code)] ?? "理由の知らせは無い"}）`;
     case "overdue-no-start":
       return `${who}は呼んでから着手の知らせが来ない（${page} か、issue のラベルを gh で確かめる）`;
     case "overdue-no-heartbeat":
@@ -78,23 +86,24 @@ function noteOf(ev) {
 }
 
 // 入力を用意し、始める関数を返す。URL・トークンが無ければ理由を出して null を返す（常駐は起動せず、動いている常駐も止めない）
-export function prepareWorkers({ bin, projectDir }) {
-  const BASE = readHubUrl();
-  if (!BASE) {
-    console.error(`Workers の設定（${HUB_CONFIG()} の URL= の行）が無いので、クラウドのセッションの知らせの常駐を起動しません`);
+export function prepareWorkers({ bin, projectDir }: { bin: string; projectDir: string }): (() => void) | null {
+  const url = cloudHubUrl();
+  if (url === null) {
+    console.error(`Workers の設定（${cloudHubConfigFile()} の URL= の行）が無いので、クラウドのセッションの知らせの常駐を起動しません`);
     return null;
   }
-  let TOKEN = "";
-  try {
-    TOKEN = execFileSync("security", ["find-generic-password", "-s", KEYCHAIN, "-w"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch {
-    // 下で知らせる
-  }
+  const BASE: string = url;
+  const security = spawnSync("security", ["find-generic-password", "-s", CLOUD_HUB_KEYCHAIN, "-w"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    maxBuffer: CHILD_MAX_BUFFER,
+  });
+  const failure = spawnFailure(security);
+  const TOKEN = failure === null ? (security.stdout ?? "").trim() : "";
   if (!TOKEN) {
-    console.error(`Keychain から Workers の手元用のトークン（サービス名 ${KEYCHAIN}）を読めないので、クラウドのセッションの知らせの常駐を起動しません`);
+    console.error(
+      `Keychain から Workers の手元用のトークン（サービス名 ${CLOUD_HUB_KEYCHAIN}）を読めないので、クラウドのセッションの知らせの常駐を起動しません${failure === null ? "" : `: ${failure}`}`,
+    );
     return null;
   }
   const AUTH = { Authorization: `Bearer ${TOKEN}` };
@@ -104,7 +113,7 @@ export function prepareWorkers({ bin, projectDir }) {
 
   // --- 処理した seq と拾った出来事
 
-  function readCursor() {
+  function readCursor(): number | null {
     try {
       const n = Number(readFileSync(CURSOR_FILE, "utf8").trim());
       return Number.isInteger(n) && n >= 0 ? n : null;
@@ -118,19 +127,19 @@ export function prepareWorkers({ bin, projectDir }) {
 
   let cursor = 0; // 処理した最後の seq
   let committed = 0; // cloud-cursor に書いた seq
-  let batch = []; // 知らせに渡していない文
-  let batchTimer = null;
+  let batch: string[] = []; // 知らせに渡していない文
+  let batchTimer: ReturnType<typeof setTimeout> | null = null;
   let notifying = false; // cloud-notice が動いている
   let notifyUpTo = 0; // 動いている cloud-notice に渡した文の、最後の出来事の seq
 
-  function commit(seq) {
+  function commit(seq: number): void {
     if (seq === committed) return;
     writeAtomic(CURSOR_FILE, `${seq}\n`);
     committed = seq;
   }
 
   // 出来事を seq の順に処理する。処理済みの seq は飛ばす
-  function ingest(events) {
+  function ingest(events: HubEvent[]): void {
     const own = ownSessions();
     for (const ev of [...events].sort((a, b) => a.seq - b.seq)) {
       if (!(ev.seq > cursor)) continue;
@@ -146,7 +155,7 @@ export function prepareWorkers({ bin, projectDir }) {
 
   // まとめた文を cloud-notice に渡す。cloud-notice は送れなければ自分で残すので、終わったら（送れても残しても）cloud-cursor を進める。
   // cloud-notice が動いている間は次を渡さない（書きかけを待つと数十秒かかる。残す・送り直すが重ならないように）
-  function flush() {
+  function flush(): void {
     batchTimer = null;
     if (notifying || batch.length === 0) return;
     const notes = capNotes(batch);
@@ -154,7 +163,7 @@ export function prepareWorkers({ bin, projectDir }) {
     runNotice(notes, cursor);
   }
 
-  function runNotice(notes, upTo) {
+  function runNotice(notes: string[], upTo: number): void {
     notifying = true;
     notifyUpTo = upTo;
     runCloudNotice(bin, projectDir, notes).then((code) => {
@@ -177,23 +186,24 @@ export function prepareWorkers({ bin, projectDir }) {
   }
 
   // 残っている知らせ（coordinator に送れなかった分）を送り直させる
-  function retryPending() {
+  function retryPending(): void {
     if (notifying || batch.length > 0 || !existsSync(PENDING_FILE)) return;
     runNotice([], committed);
   }
 
   // --- Workers との接続
 
-  async function getJson(path) {
+  // 応答の形は確かめない（Workers の API の形を信じる）
+  async function getJson<T>(path: string): Promise<T> {
     const r = await fetch(`${BASE}${path}`, { headers: AUTH, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
     if (r.status !== 200) throw new Error(`GET ${path} が ${r.status} を返しました: ${(await r.text()).slice(0, 200)}`);
-    return r.json();
+    return (await r.json()) as T;
   }
 
   // 抜けを読む。読み終えるまで WebSocket で届いた出来事は buffered に溜め、最後に合わせて処理する
-  async function catchUp() {
+  async function catchUp(): Promise<void> {
     for (;;) {
-      const { events } = await getJson(`/v1/events?since=${cursor}`);
+      const { events } = await getJson<{ events: HubEvent[] }>(`/v1/events?since=${cursor}`);
       if (events.length > 0) log(`seq ${cursor} より後の出来事を ${events.length} 件読み直しました`);
       ingest(events);
       if (events.length < PAGE) return;
@@ -201,19 +211,19 @@ export function prepareWorkers({ bin, projectDir }) {
   }
 
   let generation = 0; // 今の接続の番号。古い接続の出来事・タイマーを無視する
-  let ws = null;
+  let ws: WebSocket | null = null;
   let live = false; // 抜けを読み終え、届いた出来事をそのまま処理してよい
-  let buffered = [];
+  let buffered: HubEvent[] = [];
   let backoff = 1;
-  let pongTimer = null;
-  let reconnectTimer = null;
+  let pongTimer: ReturnType<typeof setTimeout> | undefined;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function drop(reason) {
+  function drop(reason: string): void {
     generation += 1;
     live = false;
     buffered = [];
     clearTimeout(pongTimer);
-    pongTimer = null;
+    pongTimer = undefined;
     if (ws) {
       try {
         ws.close();
@@ -231,12 +241,12 @@ export function prepareWorkers({ bin, projectDir }) {
     backoff = Math.min(backoff * 2, BACKOFF_MAX_SEC);
   }
 
-  async function runCatchUp(gen) {
+  async function runCatchUp(gen: number): Promise<void> {
     live = false;
     try {
       if (readCursor() === null && committed === 0 && cursor === 0) {
         // 初めての起動。過去を流さない
-        const { last_seq: last } = await getJson("/v1/state");
+        const { last_seq: last } = await getJson<{ last_seq: unknown }>("/v1/state");
         if (gen !== generation) return;
         cursor = Number(last) || 0;
         commit(cursor);
@@ -250,11 +260,11 @@ export function prepareWorkers({ bin, projectDir }) {
       ingest(pending);
       live = true;
     } catch (e) {
-      if (gen === generation) drop(`抜けを読めませんでした（${e.message}）`);
+      if (gen === generation) drop(`抜けを読めませんでした（${(e as Error).message}）`);
     }
   }
 
-  function onEvent(gen, ev) {
+  function onEvent(gen: number, ev: HubEvent): void {
     if (gen !== generation) return;
     if (!live) {
       buffered.push(ev);
@@ -270,14 +280,14 @@ export function prepareWorkers({ bin, projectDir }) {
     runCatchUp(gen);
   }
 
-  function connect() {
+  function connect(): void {
     const gen = ++generation;
     const url = `${BASE.replace(/^http/, "ws")}/v1/stream`;
-    let socket;
+    let socket: WebSocket;
     try {
-      socket = new WebSocket(url, { headers: AUTH });
+      socket = new (WebSocket as unknown as WebSocketWithHeaders)(url, { headers: AUTH });
     } catch (e) {
-      drop(`WebSocket を開けませんでした（${e.message}）`);
+      drop(`WebSocket を開けませんでした（${(e as Error).message}）`);
       return;
     }
     ws = socket;
@@ -296,12 +306,12 @@ export function prepareWorkers({ bin, projectDir }) {
       if (gen !== generation) return;
       if (m.data === "pong") {
         clearTimeout(pongTimer);
-        pongTimer = null;
+        pongTimer = undefined;
         return;
       }
-      let msg;
+      let msg: { type?: unknown; event?: HubEvent };
       try {
-        msg = JSON.parse(m.data);
+        msg = JSON.parse(String(m.data));
       } catch {
         log(`読めない知らせを飛ばしました: ${String(m.data).slice(0, 120)}`);
         return;
@@ -317,7 +327,7 @@ export function prepareWorkers({ bin, projectDir }) {
     });
   }
 
-  function ping() {
+  function ping(): void {
     retryPending();
     if (!ws || ws.readyState !== WebSocket.OPEN || pongTimer) return;
     const gen = generation;
