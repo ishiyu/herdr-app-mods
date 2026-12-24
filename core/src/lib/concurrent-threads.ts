@@ -2,9 +2,9 @@
 // 衝突するのと、テストの全件を重ねて流すのを、起動した thread が前もって判断できるようにする。start が使う
 import { readFileSync } from "node:fs";
 import { claudeWithIn } from "./claude-terminal.ts";
-import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
+import { isReachableFile, visibleNames } from "./fs-glob.ts";
 import { hostGet } from "./host.ts";
-import { jqField, jqRawOrEmpty } from "./jq.ts";
+import { compareCodePoints, jqField, jqRawOrEmpty } from "./jq.ts";
 import { currentReportOf } from "./report-mark.ts";
 
 // 動いているとみなすのは、引き継いでおらず（supersededBy なし）、terminal の前面で thread の claude が動いていて（claudeWithIn）、

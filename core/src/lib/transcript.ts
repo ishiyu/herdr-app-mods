@@ -4,9 +4,9 @@
 // 記録には 1 行が数 MB の行（api-request-blob・user）があるので、_lib.sh の関数（grep で拾ってから jq）と同じく、見る種類の行だけを
 // 取り出してから JSON として読む。書きかけの行は JSON として読めないので飛ばす（jq の fromjson? と同じ）
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
-import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
+import { isReachableFile, visibleNames } from "./fs-glob.ts";
 import { parseUtcStamp } from "./clock.ts";
-import { jqField } from "./jq.ts";
+import { compareCodePoints, jqField } from "./jq.ts";
 
 export type Line = Record<string, unknown>;
 

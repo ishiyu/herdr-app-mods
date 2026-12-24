@@ -5,7 +5,7 @@ export type ProjectConfig = Record<string, unknown>;
 
 // 無い・途中がフォルダでないものだけをファイルでないとみなし、ほかの失敗（権限が無いなど）は投げる。有無を確かめられないものを
 // 「無い」と読んで usage や別の扱いに進まず、理由を出して止めるため。ほかの repo の project を探して回る所は、読めないものを
-// 黙って飛ばす find-projects.ts の isReachableFile を使う
+// 黙って飛ばす fs-glob.ts の isReachableFile を使う
 export function isFileOrThrow(path: string): boolean {
   try {
     return statSync(path).isFile();
