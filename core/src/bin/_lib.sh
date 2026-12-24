@@ -1,4 +1,4 @@
-# answer / cleanup / pj / turn-stopped など、bash のコマンドが source する共通の関数。単体では実行しない。
+# answer / pj / turn-stopped など、bash のコマンドが source する共通の関数。単体では実行しない。
 # shellcheck shell=bash
 
 # shellcheck source=SCRIPTDIR/_host.sh
