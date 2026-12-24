@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { REFERRERS, changedSymbolsOfDiff, parseShellFile, select } from "./select-tests.mjs";
+import { REFERRERS, changedSymbolsOfDiff, parseShellFile, select } from "./select-tests.ts";
 
 const RUN_SH = "core/tests/run.sh";
 const LIB = "core/src/bin/_lib.sh";
@@ -224,7 +224,7 @@ test("フォルダを組み立てて読むものは、その下のファイル�
 test("偽物・選び方・workflow・herdr-mod/・古いパスの symlink を変えたら全件", () => {
   for (const path of [
     "core/tests/stubs/hc",
-    "core/tests/select-tests.mjs",
+    "core/tests/select-tests.ts",
     ".github/workflows/local-projects-tests.yml",
     // Herdr の画面の側は bin/open などが組み立てたパスで呼ぶので、名前の参照では拾えない
     "herdr-mod/src/bin/open-list",
@@ -304,7 +304,7 @@ test("tests のフォルダへの symlink を通したパスで呼んでも、�
   execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"]);
   const link = join(t, "tests-link");
   symlinkSync(fileURLToPath(new URL(".", import.meta.url)), link);
-  const r = spawnSync("node", [join(link, "select-tests.mjs"), "HEAD"], { cwd: repo, encoding: "utf8" });
+  const r = spawnSync("node", [join(link, "select-tests.ts"), "HEAD"], { cwd: repo, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(r.stdout).mode, "none");
 });
