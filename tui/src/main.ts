@@ -1,26 +1,26 @@
 #!/usr/bin/env node
 // project の thread の一覧を、terminal の中で動く画面として出す。herdr-app の mod の local projects の一覧の代わり。
 //
-// usage: node main.mjs <project のフォルダ>
+// usage: node main.ts <project のフォルダ>
 //
 // 一覧と thread の状態は中核の pj（repo の core/src/bin/pj）から受け、hc・Herdr・Tern と thread のファイルには直接触らない
-// （lib/app.mjs）。ここは Ink で描き、キーを Screen に渡すだけ
+// （lib/app.ts）。ここは Ink で描き、キーを Screen に渡すだけ
 
 import React, { useEffect, useState } from "react";
 import { render, Box, Text, useInput, usePaste, useCursor, useWindowSize, useApp } from "ink";
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import { App } from "./lib/app.mjs";
+import { App } from "./lib/app.ts";
 
-function usage(message) {
+function usage(message?: string): never {
   if (message) process.stderr.write(`${message}\n`);
-  process.stderr.write("usage: node main.mjs <project のフォルダ>\n");
+  process.stderr.write("usage: node main.ts <project のフォルダ>\n");
   process.exit(1);
 }
 
 const h = React.createElement;
 
-function View({ app }) {
+function View({ app }: { app: App }) {
   const [, setTick] = useState(0);
   useEffect(() => app.subscribe(() => setTick((n) => n + 1)), [app]);
   const { columns, rows } = useWindowSize();

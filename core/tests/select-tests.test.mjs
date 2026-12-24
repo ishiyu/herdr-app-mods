@@ -276,8 +276,8 @@ test("bun の入口が import する .ts と、その .ts が import する lib/
 test("中核（core/）の外は、テストが参照するものだけを見る", () => {
   assert.deepEqual(run(["README.md"]).tests, ["test_readme_has_no_old_name"]);
   // TUI のテストは workflow の tui の job が選び方によらず毎回全件を流すので、macOS のテストは選ばない
-  assert.equal(run(["tui/src/main.mjs"]).mode, "none");
-  assert.equal(run(["tui/tests/screen.test.mjs", "tui/package.json"]).mode, "none");
+  assert.equal(run(["tui/src/main.ts"]).mode, "none");
+  assert.equal(run(["tui/tests/screen.test.ts", "tui/package.json"]).mode, "none");
   assert.equal(run(["CLAUDE.md"]).mode, "none");
 });
 

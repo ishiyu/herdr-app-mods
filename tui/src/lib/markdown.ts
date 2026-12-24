@@ -3,10 +3,10 @@
 // 推奨の選択肢の見出しは色と「推奨」の印で見分ける。表は日本語の幅を数えて桁をそろえ、入らなければセルの中で折る。
 // 推奨の選択肢の見分けと、インラインコードの位置は、一覧の mod と同じ中核の core/src/question-view.js を使う
 
-import { Chalk } from "chalk";
+import { Chalk, type ChalkInstance } from "chalk";
 import wrapAnsi from "wrap-ansi";
 import { inlineCodeRanges } from "../../../core/src/question-view.js";
-import { widthOf, wrapPlain, padEnd } from "./text.mjs";
+import { widthOf, wrapPlain, padEnd } from "./text.ts";
 
 const defaultChalk = new Chalk();
 
@@ -19,7 +19,7 @@ const TABLE_SEPARATOR = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 const CHOICE = /^([A-Z])\s*[:：]\s*(.*)$/;
 
 // 強調・リンクの記号を落とした文（表の幅を数えるため）
-function plainInline(text) {
+function plainInline(text: string): string {
   return text
     .replace(/`+([^`]*)`+/g, "$1")
     .replace(/\*\*(.+?)\*\*/g, "$1")
@@ -28,13 +28,13 @@ function plainInline(text) {
 }
 
 // インラインの書式（コード・太字・リンク）に色を付ける
-function styleInline(text, c) {
+function styleInline(text: string, c: ChalkInstance): string {
   const codes = inlineCodeRanges(text);
   let out = "";
   let at = 0;
-  const outside = (s) => s
-    .replace(/\*\*(.+?)\*\*/g, (_m, b) => c.bold(b))
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, t, u) => `${c.underline(t)} ${c.dim(`(${u})`)}`)
+  const outside = (s: string) => s
+    .replace(/\*\*(.+?)\*\*/g, (_m, b: string) => c.bold(b))
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, t: string, u: string) => `${c.underline(t)} ${c.dim(`(${u})`)}`)
     .replace(/\\([\\`*_[\]|#>])/g, "$1");
   for (const r of codes) {
     // 開く記号の「`」の並びを含めて飛ばす
@@ -48,11 +48,11 @@ function styleInline(text, c) {
   return out + outside(text.slice(at));
 }
 
-function wrapStyled(text, width) {
+function wrapStyled(text: string, width: number): string[] {
   return wrapAnsi(text, Math.max(1, width), { hard: true, trim: false }).split("\n");
 }
 
-function splitCells(line) {
+function splitCells(line: string): string[] {
   let s = line.trim();
   if (s.startsWith("|")) s = s.slice(1);
   if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
@@ -60,7 +60,7 @@ function splitCells(line) {
 }
 
 // 表の列の幅。全体が width に入らなければ、いちばん広い列から 1 桁ずつ削る（4 桁まで）。それでも入らなければ null
-export function columnWidths(rows, width) {
+export function columnWidths(rows: string[][], width: number): number[] | null {
   const n = Math.max(...rows.map((r) => r.length));
   const widths = Array.from({ length: n }, (_, i) => Math.max(1, ...rows.map((r) => widthOf(r[i] ?? ""))));
   const avail = width - 3 * (n - 1);
@@ -74,11 +74,11 @@ export function columnWidths(rows, width) {
   return widths;
 }
 
-function renderTable(lines, width, c) {
+function renderTable(lines: string[], width: number, c: ChalkInstance): string[] {
   const rows = lines.filter((_, i) => i !== 1).map(splitCells);
   const widths = columnWidths(rows, width);
   if (widths === null) return lines.flatMap((line) => wrapStyled(line, width));
-  const out = [];
+  const out: string[] = [];
   rows.forEach((row, r) => {
     const cells = widths.map((w, i) => wrapPlain(row[i] ?? "", w));
     const height = Math.max(...cells.map((x) => x.length));
@@ -93,9 +93,9 @@ function renderTable(lines, width, c) {
 
 // text: question.md の中身。width: 描く幅（桁）。recommended: 推奨の選択肢の記号（question-view.js の recommendedOf）。
 // 色の付いた行の配列を返す。どの行も表示幅が width 以下
-export function renderMarkdown(text, width, recommended = [], c = defaultChalk) {
+export function renderMarkdown(text: string | null, width: number, recommended: string[] = [], c: ChalkInstance = defaultChalk): string[] {
   const lines = (text ?? "").replace(/<!--[\s\S]*?(?:-->|$)/g, "").split("\n");
-  const out = [];
+  const out: string[] = [];
   const blank = () => {
     if (out.length && out[out.length - 1] !== "") out.push("");
   };
@@ -130,7 +130,7 @@ export function renderMarkdown(text, width, recommended = [], c = defaultChalk) 
       continue;
     }
     if (line.trim().startsWith("|") && TABLE_SEPARATOR.test(lines[i + 1] ?? "")) {
-      const table = [];
+      const table: string[] = [];
       while (i < lines.length && lines[i].trim().startsWith("|")) table.push(lines[i++]);
       i--;
       out.push(...renderTable(table, width, c));

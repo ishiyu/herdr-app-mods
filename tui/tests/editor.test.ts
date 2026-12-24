@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import * as ed from "../src/lib/editor.mjs";
-import { truncate, padEnd, wrapPlain, widthOf } from "../src/lib/text.mjs";
+import * as ed from "../src/lib/editor.ts";
+import { truncate, padEnd, wrapPlain, widthOf } from "../src/lib/text.ts";
 
 test("確定した日本語をカーソルの位置に差し込み、Backspace は 1 文字ずつ消す", () => {
   let e = ed.emptyEditor("A。");

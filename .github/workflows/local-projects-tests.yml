@@ -60,7 +60,7 @@ jobs:
             "### 変わったファイル", (.paths[] | "- \(.)"), "", "### 選んだ理由", (.reasons[] | "- \(.)")' \
             "$RUNNER_TEMP/selected.json" >> "$GITHUB_STEP_SUMMARY"
 
-  # 一覧の画面（tui/）のテスト。本物の pj ls --json の一覧と TUI が読む項目の突き合わせ（listing-contract.test.mjs）を
+  # 一覧の画面（tui/）のテスト。本物の pj ls --json の一覧と TUI が読む項目の突き合わせ（listing-contract.test.ts）を
   # 含むので、選び方に依らず中核だけの変更でも流す。node と、pj ls・偽の hc の bash・jq だけで動き、bin/ の BSD 専用のコマンドを
   # 通らないので、割り当てを待つことのある macOS ではなく Linux で流す
   tui:
@@ -76,7 +76,7 @@ jobs:
         working-directory: tui
         run: pnpm install --frozen-lockfile
       - name: TUI のテスト
-        run: node --test tui/tests/*.test.mjs
+        run: node --test tui/tests/*.test.ts
 
   # 中核の bin の TypeScript（core/tsconfig.json の対象）の型の検査。選び方に依らず毎回流す
   typecheck:

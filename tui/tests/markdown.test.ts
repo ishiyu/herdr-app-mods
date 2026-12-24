@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Chalk } from "chalk";
 import { stripVTControlCharacters } from "node:util";
-import { renderMarkdown, columnWidths } from "../src/lib/markdown.mjs";
-import { widthOf } from "../src/lib/text.mjs";
+import { renderMarkdown, columnWidths } from "../src/lib/markdown.ts";
+import { widthOf } from "../src/lib/text.ts";
 
 const plain = new Chalk({ level: 0 });
 
