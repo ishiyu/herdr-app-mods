@@ -292,7 +292,7 @@ function main(args: string[]): void {
   // coordinator の prompt と同じ bin/ を使わせ、bin/ の直しを main に入れた時点で効かせる（写しの bin/ は置き直すまで古い）
   // claudeConfigDir は --config-dir を渡したときだけ書き換える。thread の起動（core/src/lib/launch-thread.ts の launchThread）と、
   // hc run で起動される見張りなどが読む。
-  // jq の代入と同じく、既にあるキーは位置を変えず、無いキーは末尾に足す（project.json を読む人と diff に、開くたびの並べ替えを見せない）
+  // 既にあるキーは位置を変えず、無いキーは末尾に足す（project.json を読む人と diff に、開くたびの並べ替えを見せない）
   const config: ProjectConfig = readProjectConfig(configFile);
   if (listPane !== null) config.listPane = listPane;
   else delete config.listPane;

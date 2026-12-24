@@ -7529,6 +7529,29 @@ test_handoff_exit_starts_helper_and_tells_reopen_command() {
   not_logged '"run"'
 }
 
+# coordinator に読ませる文（開き直し方の行・memory の整理の知らせ）の bin/ は、open が書いた coordinator.bin（coordinator の
+# 許可の規則と同じパス。古いパスから開いた project では古いパス）。無ければ handoff 自身の bin/
+test_handoff_texts_use_coordinator_bin() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local updated out
+  updated="$(jq '.coordinator.bin = "/old/project-threads/bin"' "$PROJECT/project.json")"
+  printf '%s\n' "$updated" > "$PROJECT/project.json"
+  write_progress
+  out="$(handoff_as t100 --exit "$PROJECT")" || ng "handoff --exit が失敗"
+  [[ "$out" == *'`/old/project-threads/bin/pj open demo --new`'* ]] || ng "開き直し方の行が coordinator.bin を使っていない: $out"
+  printf '# memory の整理候補\n' > "$PROJECT/memory-cleanup.md"
+  printf 'done\n' > "$STUB_STATE/wait-states"
+  : > "$STUB_LOG"
+  after_turn || ng "補助が失敗"
+  logged "\`/old/project-threads/bin/memory $PROJECT check\` の出力のとおり"
+  updated="$(jq 'del(.coordinator.bin)' "$PROJECT/project.json")"
+  printf '%s\n' "$updated" > "$PROJECT/project.json"
+  write_progress
+  out="$(handoff_as t100 --exit "$PROJECT")" || ng "coordinator.bin の無い handoff --exit が失敗"
+  [[ "$out" == *'`'"$BIN"'/pj open demo --new`'* ]] || ng "coordinator.bin が無いときに handoff の bin/ に戻っていない: $out"
+}
+
 # ターンの終わりと片付けを待ち、片付けの結果を progress に足してから /exit を打つ。/clear と最初の入力は送らない
 test_handoff_exit_helper_exits_after_cleanup() {
   open_project 2>/dev/null
