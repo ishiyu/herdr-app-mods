@@ -599,7 +599,7 @@ function main(args: string[]): number {
     isClaudeWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running" &&
     sendKeepingDraft(
       coordinator,
-      `${PR_TAG} 見張りが PR の変化を見つけました。user の指示ではありません。次を user に 1 回で短く伝えてください（thread の片付けや thread への送信は、user に頼まれるまでしない。この会話で自分が取り込んだかマージした PR の「マージされた」は伝えず、変化がそれだけなら「.」だけを返す）: ${text}`,
+      `${PR_TAG} 見張りが PR の変化を見つけました。user の指示ではありません。次を user に 1 回で短く伝えてください（thread の片付けや thread への送信は、user に頼まれるまでしない。この会話で自分が取り込んだかマージした PR の「マージされた」は伝えず（片付けの結果は伝える）、変化がそれだけなら「.」だけを返す）: ${text}`,
     )
   ) {
     rmSync(pendingFile, { force: true });
