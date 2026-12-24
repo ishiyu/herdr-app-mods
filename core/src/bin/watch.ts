@@ -29,15 +29,29 @@ import { spawnSync } from "node:child_process";
 import { existsSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { inputBoxIsEmpty, inputBoxOf, inputBoxStashed, isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
+import { inputBoxIsEmpty, inputBoxOf, inputBoxStashed, isClaudeWith, screenOf, sendKeepingDraft } from "../lib/claude-terminal.ts";
 import { useClaudeConfigOf } from "../lib/claude-config.ts";
 import { usage } from "../lib/cli.ts";
 import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
 import { compareCodePoints, visibleNames } from "../lib/find-projects.ts";
 import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposalLine, markHandoffProposed } from "../lib/handoff-proposal.ts";
-import { hostGet, hostKeys, hostScreen, hostSend, hostSendUnsigned, hostStatus } from "../lib/host.ts";
+import { hostGet, hostKeys, hostSend, hostSendUnsigned, hostStatus } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
-import { IDLE_MIN, LATEST_MIN, hoursCover, keepaliveHours, keepaliveHoursFile, keepaliveLog, lastRequestCacheOf, weekdayHhmmAt, type Hours } from "../lib/keepalive.ts";
+import {
+  IDLE_MIN,
+  LATEST_MIN,
+  hoursCheckEpoch,
+  hoursCover,
+  keepaliveHours,
+  keepaliveHoursFile,
+  keepaliveLog,
+  keepaliveStateOf,
+  lastRequestCacheOf,
+  missedReason,
+  weekdayHhmmAt,
+  writeKeepaliveState,
+  type Hours,
+} from "../lib/keepalive.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { firstLineOf } from "../lib/report-mark.ts";
 import { contextTokensOf, lastApiCallEpoch, lastLineEpoch, transcriptOf } from "../lib/transcript.ts";
@@ -241,7 +255,12 @@ function checkOverdue(): void {
       console.error(`${id} の報告の遅れを coordinator に送れませんでした。次の見張りで送り直します`);
       continue;
     }
-    writeFileSync(`${report.dir}/${MARK}`, `${report.key}\n`);
+    // 片付け（bin/cleanup）が thread のフォルダを移した直後などで書けなくても、残りの thread の知らせは続ける
+    try {
+      writeFileSync(`${report.dir}/${MARK}`, `${report.key}\n`);
+    } catch (e) {
+      console.error(`${id} の ${MARK} を書けません（thread のフォルダが移ったか消えた）: ${(e as Error).message}`);
+    }
   }
 }
 
@@ -322,14 +341,12 @@ function checkStalled(): void {
       console.error(`${id} が止まっていることを coordinator に送れませんでした。次の見張りで送り直します`);
       continue;
     }
-    writeFileSync(`${thread.dir}/${STALL_MARK}`, "");
+    try {
+      writeFileSync(`${thread.dir}/${STALL_MARK}`, "");
+    } catch (e) {
+      console.error(`${id} の ${STALL_MARK} を書けません（thread のフォルダが移ったか消えた）: ${(e as Error).message}`);
+    }
   }
-}
-
-// この機会（会話と最後の応答の組）の状態（decided か waiting-<理由>）。keepalive-state が別の機会のものなら空
-function keepaliveStateOf(session: string, last: number): string {
-  const [recordedSession = "", recordedLast = "", ...state] = firstLineOf(keepaliveStateFile).split(/[ \t]+/);
-  return recordedSession === session && recordedLast === String(last) ? state.join(" ") : "";
 }
 
 type Opportunity = { session: string; last: number; idle: number; tokens: number };
@@ -337,21 +354,15 @@ type Opportunity = { session: string; last: number; idle: number; tokens: number
 // この機会を記録（keepalive.log）に 1 行足して済ませる。済んでいれば足さない。理由は、sent なら、入力欄が空なら -、
 // 書きかけを退避したら stash、候補だったら suggestion
 function keepaliveDecided(chance: Opportunity, result: "sent" | "skipped", reason: string): void {
-  if (keepaliveStateOf(chance.session, chance.last) === "decided") return;
+  if (keepaliveStateOf(keepaliveStateFile, chance.session, chance.last) === "decided") return;
   keepaliveLog(projectDir, { result, reason, minutes: chance.idle, tokens: chance.tokens, session: chance.session, target: "coordinator" });
-  writeFileSync(keepaliveStateFile, `${chance.session} ${chance.last} decided\n`);
+  writeKeepaliveState(keepaliveStateFile, chance.session, chance.last, "decided");
 }
 
 // いま送れない理由を残し、次の周期で見直す。LATEST_MIN 分を過ぎても送れなければ、この理由で記録に残す
 function keepaliveWaiting(chance: Opportunity, reason: string): void {
-  writeFileSync(keepaliveStateFile, `${chance.session} ${chance.last} waiting-${reason}\n`);
+  writeKeepaliveState(keepaliveStateFile, chance.session, chance.last, `waiting-${reason}`);
   resident.cacheDue = 0;
-}
-
-// bash の $(...) と同じく、画面の末尾の改行を落とす
-function screenOf(terminal: string): string | null {
-  const read = hostScreen(terminal);
-  return read.ok ? read.screen.replace(/\n+$/, "") : null;
 }
 
 // 延ばす時間帯なら、prompt cache が切れる前に coordinator へ短い入力を送り、cache を 1 時間延ばす。切れた後の最初の入力は
@@ -377,15 +388,15 @@ function screenOf(terminal: string): string | null {
 // sendKeepingDraft を使わないのは、入力欄が変わり続けると最大 DRAFT_GIVE_UP_SEC 秒この周期を止め、その後は退避せずに送って
 // 書きかけと混ぜるため。人が打っていれば、その人の送信で cache は延びる
 function keepCacheWarm(chance: Opportunity, hours: Hours, now: number, transcript: string): "outside-hours" | "handled" {
-  let state = keepaliveStateOf(chance.session, chance.last);
-  const at = chance.idle >= LATEST_MIN && state !== "decided" ? weekdayHhmmAt(chance.last + IDLE_MIN * 60) : weekdayHhmmAt(now);
+  let state = keepaliveStateOf(keepaliveStateFile, chance.session, chance.last);
+  const at = weekdayHhmmAt(state === "decided" ? now : hoursCheckEpoch(chance.idle, chance.last, now));
   if (!hoursCover(hours, at.weekday, at.hhmm)) {
     keepaliveDecided(chance, "skipped", "outside-hours");
     return "outside-hours";
   }
   if (state === "decided") return "handled";
   if (chance.idle >= LATEST_MIN) {
-    keepaliveDecided(chance, "skipped", state.startsWith("waiting-") ? state.slice("waiting-".length) : "late");
+    keepaliveDecided(chance, "skipped", missedReason(state));
     return "handled";
   }
   const request = lastRequestCacheOf(transcript);

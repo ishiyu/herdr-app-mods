@@ -30,15 +30,27 @@
 // 終了コード: 全部決められた 0、決められない thread があった 1、usage 2
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { claudeWithIn, inputBoxIsEmpty, inputBoxOf, inputBoxStashed } from "../lib/claude-terminal.ts";
+import { claudeWithIn, inputBoxIsEmpty, inputBoxOf, inputBoxStashed, screenOf } from "../lib/claude-terminal.ts";
 import { useClaudeConfigOf } from "../lib/claude-config.ts";
 import { usage } from "../lib/cli.ts";
 import { parseUtcStamp } from "../lib/clock.ts";
-import { hostGet, hostScreen, hostSend, hostSendUnsigned } from "../lib/host.ts";
+import { hostGet, hostSend, hostSendUnsigned } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
-import { IDLE_MIN, LATEST_MIN, hoursCover, keepaliveHours, keepaliveLog, lastRequestCacheOf, weekdayHhmmAt, type KeepaliveHours } from "../lib/keepalive.ts";
+import {
+  IDLE_MIN,
+  LATEST_MIN,
+  hoursCheckEpoch,
+  hoursCover,
+  keepaliveHours,
+  keepaliveLog,
+  keepaliveStateOf,
+  lastRequestCacheOf,
+  missedReason,
+  weekdayHhmmAt,
+  writeKeepaliveState,
+  type KeepaliveHours,
+} from "../lib/keepalive.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
-import { firstLineOf } from "../lib/report-mark.ts";
 import { contextTokensOf, lastApiCallEpoch, transcriptOf } from "../lib/transcript.ts";
 
 // done の報告から延ばす分数。報告の直後の機会（最後の応答から 50〜55 分）は入り、その次（100 分過ぎ）は入らない
@@ -60,12 +72,6 @@ const lastName = (path: string): string => path.slice(path.lastIndexOf("/") + 1)
 
 function dueAt(dir: string, epoch: number): void {
   writeFileSync(`${dir}/${DUE_NAME}`, `${epoch}\n`);
-}
-
-// この機会の状態（decided か waiting-<理由>）。記録が別の機会のものなら空
-function stateOf(dir: string, session: string, last: number): string {
-  const [recordedSession = "", recordedLast = "", ...state] = firstLineOf(`${dir}/${STATE_NAME}`).split(/[ \t]+/);
-  return recordedSession === session && recordedLast === String(last) ? state.join(" ") : "";
 }
 
 // 決めるのに要る thread の事実。status.json・thread.json を読めなければ投げる（その thread は決められない）
@@ -110,16 +116,16 @@ function keepThreadWarm(projectDir: string, dir: string, hours: KeepaliveHours, 
   // この機会を記録に 1 行足して済ませ、IDLE_MIN 分後に見直す（新しい応答があれば、その応答から数える）
   const decided = (result: "sent" | "skipped", reason: string): void => {
     keepaliveLog(projectDir, { result, reason, minutes: idle, tokens, session, target: lastName(dir) });
-    writeFileSync(`${dir}/${STATE_NAME}`, `${session} ${last} decided\n`);
+    writeKeepaliveState(`${dir}/${STATE_NAME}`, session, last, "decided");
     dueAt(dir, now + IDLE_MIN * 60);
   };
   // いま送れない理由を残し、次の周期で見直す。LATEST_MIN 分を過ぎても送れなければ、この理由で記録に残す
   const waiting = (reason: string): void => {
-    writeFileSync(`${dir}/${STATE_NAME}`, `${session} ${last} waiting-${reason}\n`);
+    writeKeepaliveState(`${dir}/${STATE_NAME}`, session, last, `waiting-${reason}`);
     dueAt(dir, now);
   };
 
-  const state = stateOf(dir, session, last);
+  const state = keepaliveStateOf(`${dir}/${STATE_NAME}`, session, last);
   if (state === "decided") {
     dueAt(dir, now + IDLE_MIN * 60);
     return;
@@ -130,10 +136,9 @@ function keepThreadWarm(projectDir: string, dir: string, hours: KeepaliveHours, 
     dueAt(dir, now + IDLE_MIN * 60);
     return;
   }
-  // 機会を逃した後に初めて見た機会は、逃した時刻（最後の応答から IDLE_MIN 分）で時間帯を見る
-  const at = weekdayHhmmAt(idle >= LATEST_MIN ? last + IDLE_MIN * 60 : now);
+  const at = weekdayHhmmAt(hoursCheckEpoch(idle, last, now));
   if (!hoursCover(hours.hours, at.weekday, at.hhmm)) return decided("skipped", "outside-hours");
-  if (idle >= LATEST_MIN) return decided("skipped", state.startsWith("waiting-") ? state.slice("waiting-".length) : "late");
+  if (idle >= LATEST_MIN) return decided("skipped", missedReason(state));
   if (status === "done" && now - reportedAt > DONE_KEEP_MIN * 60) return decided("skipped", "done");
   const request = lastRequestCacheOf(transcript);
   if (request === null) throw new Error(`会話の記録を読めません: ${transcript}`);
@@ -156,9 +161,7 @@ function keepThreadWarm(projectDir: string, dir: string, hours: KeepaliveHours, 
   const hcState = jqField(jqField(parsed, "status"), "state");
   const terminalState = hcState === null || hcState === false ? "unknown" : jqRaw(hcState);
   if (terminalState !== "idle" && terminalState !== "done") return waiting(terminalState);
-  const read = hostScreen(terminal);
-  // bash の $(...) と同じく、画面の末尾の改行を落とす
-  const screen = read.ok ? read.screen.replace(/\n+$/, "") : null;
+  const screen = screenOf(terminal);
   const box = screen === null ? null : inputBoxOf(screen);
   if (screen === null || box === null) return waiting("screen");
   if (inputBoxStashed(screen)) return waiting("stashed");

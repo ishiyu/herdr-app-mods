@@ -124,8 +124,8 @@ function sleepSeconds(seconds: number): void {
   if (result.error) throw result.error;
 }
 
-// bash の $(...) と同じく、画面の末尾の改行を落とす
-function screenOf(terminal: string): string | null {
+// bash の $(...) と同じく、画面の末尾の改行を落とす。inputBoxOf・inputBoxStashed に渡す画面はこれで読む
+export function screenOf(terminal: string): string | null {
   const read = hostScreen(terminal);
   return read.ok ? read.screen.replace(/\n+$/, "") : null;
 }

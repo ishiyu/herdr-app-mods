@@ -1,8 +1,9 @@
 // 見張り（bin/watch）が coordinator の、補助（bin/thread-keepalive）が報告した thread の prompt cache を、切れる前に延ばすときの
 // 共通の決まり。延ばす時間帯の設定、送ってよい時刻の幅、最後の要求の cache の寿命、延ばした・延ばさなかったことの記録
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { localStampWithOffset } from "./clock.ts";
 import { isFileOrThrow } from "./project-config.ts";
+import { firstLineOf } from "./report-mark.ts";
 import { mainLines } from "./transcript.ts";
 
 // 最後の応答からこの分数がたったら延ばす。LATEST_MIN 分を過ぎたら送らない（切れているかもしれず、送ると受けたターンが会話の
@@ -92,6 +93,29 @@ export function lastRequestCacheOf(transcript: string): { ttl: string; apiError:
     ttl: ttl === undefined || ttl === null || ttl === false ? "unknown" : typeof ttl === "string" ? ttl : JSON.stringify(ttl),
     apiError: answer?.isApiErrorMessage === true,
   };
+}
+
+// いま扱っている機会（会話と最後の応答の組）の状態を置くファイル（coordinator は project の、thread は threads/<id>/ の
+// keepalive-state）の中身は「<会話の id> <最後の応答の epoch 秒> <状態>」の 1 行で、状態は decided（記録に残した）か
+// waiting-<理由>（送れずに次の周期で見直す）。古いコードの見張り（bash）とも共有するので形を変えない。
+// <ファイル> の状態。別の機会のもの・無いときは空
+export function keepaliveStateOf(file: string, session: string, last: number): string {
+  const [recordedSession = "", recordedLast = "", ...state] = firstLineOf(file).split(/[ \t]+/);
+  return recordedSession === session && recordedLast === String(last) ? state.join(" ") : "";
+}
+
+export function writeKeepaliveState(file: string, session: string, last: number, state: string): void {
+  writeFileSync(file, `${session} ${last} ${state}\n`);
+}
+
+// 時間帯を見る時刻。LATEST_MIN 分を過ぎてから初めて見た機会は、逃した時刻（最後の応答から IDLE_MIN 分）で見る
+export function hoursCheckEpoch(idleMin: number, last: number, now: number): number {
+  return idleMin >= LATEST_MIN ? last + IDLE_MIN * 60 : now;
+}
+
+// LATEST_MIN 分を過ぎても送れなかった機会を記録に残す理由。最後に送れなかった理由（waiting-<理由>）、無ければ late
+export function missedReason(state: string): string {
+  return state.startsWith("waiting-") ? state.slice("waiting-".length) : "late";
 }
 
 // 延ばした・延ばさなかったことを、project の keepalive.log に 1 行足す。効果を後で数えるため、cache が切れそうになった機会

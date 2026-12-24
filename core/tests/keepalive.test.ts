@@ -5,7 +5,18 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hoursCover, keepaliveHours, keepaliveLog, lastRequestCacheOf, weekdayHhmmAt, type Hours } from "../src/lib/keepalive.ts";
+import {
+  hoursCheckEpoch,
+  hoursCover,
+  keepaliveHours,
+  keepaliveLog,
+  keepaliveStateOf,
+  lastRequestCacheOf,
+  missedReason,
+  weekdayHhmmAt,
+  writeKeepaliveState,
+  type Hours,
+} from "../src/lib/keepalive.ts";
 
 let dir = "";
 const savedXdg = process.env.XDG_CONFIG_HOME;
@@ -102,6 +113,28 @@ test("lastRequestCacheOf は本体の会話の最後の要求の、最後の cac
   assert.deepEqual(lastRequestCacheOf(transcript([answer()])), { ttl: "unknown", apiError: false });
   assert.deepEqual(lastRequestCacheOf(transcript([{ type: "api-request" }, answer()])), { ttl: "unknown", apiError: false });
   assert.equal(lastRequestCacheOf(join(dir, "none.jsonl")), null);
+  // jq の .cacheControl[]? と同じく、オブジェクトなら値を並べた最後
+  const keyed = { type: "api-request", cacheControl: { a: { value: { ttl: "1h" } }, b: { value: { ttl: "5m" } } } };
+  assert.deepEqual(lastRequestCacheOf(transcript([keyed, answer()])), { ttl: "5m", apiError: false });
+});
+
+test("keepalive-state は「<会話の id> <最後の応答の epoch 秒> <状態>」の 1 行で、別の機会のものは空として読む", () => {
+  const file = join(dir, "keepalive-state");
+  assert.equal(keepaliveStateOf(file, "s1", 100), "");
+  writeKeepaliveState(file, "s1", 100, "waiting-draft");
+  assert.equal(readFileSync(file, "utf8"), "s1 100 waiting-draft\n");
+  assert.equal(keepaliveStateOf(file, "s1", 100), "waiting-draft");
+  assert.equal(keepaliveStateOf(file, "s1", 101), "");
+  assert.equal(keepaliveStateOf(file, "s2", 100), "");
+  writeKeepaliveState(file, "s1", 100, "decided");
+  assert.equal(keepaliveStateOf(file, "s1", 100), "decided");
+});
+
+test("LATEST_MIN 分を過ぎた機会は、逃した時刻で時間帯を見て、最後に送れなかった理由（無ければ late）で記録する", () => {
+  assert.equal(hoursCheckEpoch(54, 1000, 9000), 9000);
+  assert.equal(hoursCheckEpoch(55, 1000, 9000), 1000 + 50 * 60);
+  assert.equal(missedReason("waiting-draft"), "draft");
+  assert.equal(missedReason(""), "late");
 });
 
 test("keepaliveLog は project の keepalive.log に、時差つきの手元の時刻から始まるタブ区切りの 8 列を 1 行ずつ足す", () => {
