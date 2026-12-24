@@ -4152,6 +4152,38 @@ test_pr_watch_retries_cleanup_after_merge() {
   not_logged '"send"'
 }
 
+# prs.json は jq -c と同じ空白の無い 1 行で書く（一覧の mod・cleanup --merged と、同じ project で入れ替わる見張りが読む）。
+# 前の記録のキーは前の位置のまま値を替え、新しいキーを後ろに足す。知らせの thread の題名は 30 文字（コードポイント）で切る
+test_pr_watch_writes_compact_prs_keeping_key_order() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local a cut
+  a="$(make_worktree a)"
+  push_branch tmp/a
+  done_thread t900 "$a"
+  # 31 文字のうち先頭の 𠮷 は UTF-16 では 2 つに数える字
+  jq --arg t "𠮷$(printf 'あ%.0s' {1..30})" '.title = $t' "$PROJECT/threads/t001/thread.json" > "$T/thread.json"
+  mv "$T/thread.json" "$PROJECT/threads/t001/thread.json"
+  cut="𠮷$(printf 'あ%.0s' {1..29})…"
+  gh_prs "[$(pr_entry 50 tmp/a OPEN false SUCCESS)]"
+  pr_watch
+  eq '{"prs":[{"repo":"'"$T/work"'","number":50,"url":"https://github.com/o/r/pull/50","branch":"tmp/a","state":"OPEN","queued":false,"checks":"SUCCESS"}]}' \
+    "$(cat "$PROJECT/threads/t001/prs.json")" "初めて控えた prs.json"
+  eq 1 "$(wc -l < "$PROJECT/threads/t001/prs.json" | tr -d ' ')" "prs.json の行数"
+  # cleanup --merged が先に書いた形（中核のほかの欄が前にある）
+  printf '{"prs":[{"cleanupOnMerge":true,"repo":"%s","number":50,"state":"OPEN","queued":false}]}\n' "$T/work" > "$PROJECT/threads/t001/prs.json"
+  gh_prs "[$(pr_entry 50 tmp/a OPEN true SUCCESS)]"
+  pr_watch
+  eq '{"prs":[{"cleanupOnMerge":true,"repo":"'"$T/work"'","number":50,"state":"OPEN","queued":true,"url":"https://github.com/o/r/pull/50","branch":"tmp/a","checks":"SUCCESS"}]}' \
+    "$(cat "$PROJECT/threads/t001/prs.json")" "前の記録のキーの並びを保った prs.json"
+  gh_prs "[$(pr_entry 50 tmp/a OPEN false SUCCESS)]"
+  : > "$STUB_LOG"
+  pr_watch
+  logged '"send","t100","'"$PR_HEAD"'PR #50（o/r）がマージされずに merge queue から外れた（CI の失敗などが考えられる。t001「'"$cut"'」）。--merged で頼まれていた片付けは取りやめた"'
+  eq '{"prs":[{"repo":"'"$T/work"'","number":50,"state":"OPEN","queued":false,"url":"https://github.com/o/r/pull/50","branch":"tmp/a","checks":"SUCCESS"}]}' \
+    "$(cat "$PROJECT/threads/t001/prs.json")" "片付けの印を外した prs.json"
+}
+
 # --- 見張りが thread の外の PR を見る（bin/pr-watch。umbrella の配下）
 
 set_umbrella() { # <番号>

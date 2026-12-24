@@ -401,15 +401,13 @@ reopen_command() { # <project の名前>
   printf '`pj open %s --new`（pj が無ければ `%s/bin/pj open %s --new`。repo の中で打つ）' "$1" "$MOD_DIR" "$1"
 }
 
-# クラウドのセッション（claude.ai の自動実装など）の状態を集める Cloudflare Workers（cloud-session-hub）の設定と、手元用の
-# トークンを入れた Keychain のサービス名。設定は「URL=https://<host>」の 1 行（user が手で書く）。dot-claude の
-# fire-impl-routine.sh と bin/cloud-watch.mjs も同じ場所を読む。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
+# クラウドのセッション（claude.ai の自動実装など）の状態を集める Cloudflare Workers（cloud-session-hub）の設定。
+# 設定は「URL=https://<host>」の 1 行（user が手で書く）。dot-claude の fire-impl-routine.sh と bin/cloud-watch.mjs・bin/pr-watch
+# （lib/cloud-watch-config.ts）も同じ場所を読む。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
 CLOUD_HUB_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cloud-session-hub/config"
-# shellcheck disable=SC2034  # source する pr-watch が使う
-CLOUD_HUB_KEYCHAIN=cloud-session-hub
 
 # Workers の URL（末尾の / を除く）を REPLY に入れる。設定が無い・URL= の行が空なら失敗する。読む先（下の cloud_watch_source）が
-# workers でも URL が無ければ、open は知らせの常駐を起動せず、pr-watch は Workers に書かない
+# workers でも URL が無ければ、open は知らせの常駐を起動しない（pr-watch も lib/cloud-watch-config.ts の同じ読み方で、Workers に書かない）
 cloud_hub_url() {
   local line
   REPLY=""
