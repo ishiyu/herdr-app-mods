@@ -9179,6 +9179,8 @@ test_project_json_kept_when_write_fails() {
   # describe・connectors・umbrella は bun で動き mv を呼ばないので、一時ファイルを置くフォルダに書けなくして失敗させる。project.json
   # 自体は書けるので、直接上書きする実装は失敗せずに書き換える。置き換えだけが失敗したときに一時ファイルを消すことは tests/json-file.test.ts
   chmod u-w "$PROJECT"
+  # 書けない間に ng で終わっても、setup の後片付けが中を消せるように書けるフォルダに戻す
+  trap 'chmod u+w "$PROJECT"; rm -rf "$T"' EXIT
   fails "$BIN/describe" "$PROJECT" "新しい説明"
   [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$PROJECT/project.json" "$T/keep" "describe"
