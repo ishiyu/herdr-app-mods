@@ -70,11 +70,13 @@ test("humanInputAfter はバイト数より後ろの人の入力（user の行�
   // 1 バイト手前からは前の入力の行の終わり（改行）だけが見えるので、前の入力は数えない
   assert.equal(humanInputAfter(file, size - 1), "absent");
   assert.equal(humanInputAfter(file, 0), "found");
-  // 人の入力でない行: 知らせ・見張りの延ばす入力・isMeta・subagent
+  // 人の入力でない行: 知らせ・subagent の結果の受け渡し・見張りの延ばす入力・isMeta・subagent
   appendFileSync(
     file,
     [
       { type: "user", message: { content: "<task-notification>\n</task-notification>" } },
+      { type: "user", message: { content: '<agent-message from="a1">\n[Subagent hand-back] 報告\n</agent-message>' } },
+      { type: "attachment", attachment: { type: "queued_command", prompt: '<agent-message from="a1">\n[Subagent hand-back] 報告\n</agent-message>' } },
       { type: "user", message: { content: "[local-projects keepalive] 延ばす" } },
       { type: "user", message: { content: "[project-threads keepalive] 延ばす" } },
       { type: "user", isMeta: true, message: { content: [{ type: "text", text: "Caveat" }] } },
