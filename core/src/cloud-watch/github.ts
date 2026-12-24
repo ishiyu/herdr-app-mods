@@ -26,8 +26,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CHILD_MAX_BUFFER } from "../lib/child-process.ts";
-import type { WatchConfig } from "../lib/cloud-watch-config.ts";
-import { capNotes, log, readSessions, runCloudNotice, writeAtomic, type SessionRecord } from "./common.ts";
+import { capNotes, log, readSessions, runCloudNotice, writeAtomic, type SessionRecord, type WatchConfig } from "./common.ts";
 
 export const RUNNING = "auto-impl:running";
 export const FAILED = "auto-impl:failed";

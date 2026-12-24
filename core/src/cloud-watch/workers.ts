@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
-import { CLOUD_HUB_KEYCHAIN, HUB_CONFIG, readCloudHubUrl } from "../lib/cloud-watch-config.ts";
+import { CLOUD_HUB_KEYCHAIN, cloudHubConfigFile, cloudHubUrl } from "../lib/cloud-watch-config.ts";
 import { capNotes, log, readSessions, runCloudNotice, writeAtomic } from "./common.ts";
 
 // ping の間隔と、pong を待つ上限（秒）。60 秒ごとの ping は 1 本で 1 日 1,440 要求で、Workers Free の 1 日 10 万に収まる
@@ -87,11 +87,12 @@ function noteOf(ev: HubEvent): string | null {
 
 // 入力を用意し、始める関数を返す。URL・トークンが無ければ理由を出して null を返す（常駐は起動せず、動いている常駐も止めない）
 export function prepareWorkers({ bin, projectDir }: { bin: string; projectDir: string }): (() => void) | null {
-  const BASE = readCloudHubUrl();
-  if (!BASE) {
-    console.error(`Workers の設定（${HUB_CONFIG()} の URL= の行）が無いので、クラウドのセッションの知らせの常駐を起動しません`);
+  const url = cloudHubUrl();
+  if (url === null) {
+    console.error(`Workers の設定（${cloudHubConfigFile()} の URL= の行）が無いので、クラウドのセッションの知らせの常駐を起動しません`);
     return null;
   }
+  const BASE: string = url;
   const security = spawnSync("security", ["find-generic-password", "-s", CLOUD_HUB_KEYCHAIN, "-w"], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],

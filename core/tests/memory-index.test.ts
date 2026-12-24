@@ -1,4 +1,4 @@
-// project memory の索引の読み方（src/lib/memory-index.ts）。期待値は _lib.sh の MEMORY_INDEX_JQ と memory_index_entries を
+// project memory の索引の読み方（src/lib/memory-index.ts）。期待値は、索引の行を読む jq の式（capture・sub と length）を
 // jq 1.7.1 で同じ入力に流した結果。memory を通した振る舞いは tests/run.sh の test_memory_*
 import { test } from "node:test";
 import assert from "node:assert/strict";

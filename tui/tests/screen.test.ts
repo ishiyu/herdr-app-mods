@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Chalk } from "chalk";
-import { Screen, isSendKey, SELECTED_STYLE } from "../src/lib/screen.mjs";
-import { widthOf } from "../src/lib/text.mjs";
+import { Screen, isSendKey, SELECTED_STYLE, type AnswerState, type ListedThread, type SendAction } from "../src/lib/screen.ts";
+import { widthOf } from "../src/lib/text.ts";
 
 const P = "/repo/.local/local-projects/p";
 const NOW = Date.parse("2026-12-05T01:00:00Z");
@@ -12,12 +12,12 @@ const QUESTION = "# t002 の質問: どちらにするか\n\n## 選択肢\n\n###
 const key = (over = {}) => ({ upArrow: false, downArrow: false, leftArrow: false, rightArrow: false, pageUp: false, pageDown: false, home: false, end: false, return: false, escape: false, ctrl: false, shift: false, tab: false, backspace: false, delete: false, meta: false, super: false, ...over });
 
 // pj ls --json の thread の 1 件。省いた項目は、報告の無い・質問の無い・動いている thread の値
-const row = (over) => ({
+const row = (over: Partial<ListedThread> & { id: string; tab: string; group: string; status?: string | null }) => ({
   title: null, model: null, startedAt: "2026-12-05T00:00:00Z", terminal: "a0", status: "idle", summary: "",
   report: null, question: null, questionText: null, ...over,
 });
-const report = (status, at, summary) => ({ status, at, summary, detail: null, contextTokens: null });
-const listing = (tabs, threads, umbrella = "") => ({ version: 1, project: P, umbrella, tabs: { 要対応: 0, 作業中: 0, 待ち: 0, 対応完了: 0, ...tabs }, threads });
+const report = (status: string, at: string, summary: string) => ({ status, at, summary, detail: null, contextTokens: null });
+const listing = (tabs: Record<string, number>, threads: ListedThread[], umbrella = "") => ({ version: 1, project: P, umbrella, tabs: { 要対応: 0, 作業中: 0, 待ち: 0, 対応完了: 0, ...tabs }, threads });
 
 function screen() {
   const s = new Screen({ project: P, chalk: new Chalk({ level: 0 }) });
@@ -31,7 +31,7 @@ function screen() {
   return s;
 }
 
-const text = (s, cols = 80, rows = 24) => s.render(cols, rows, NOW);
+const text = (s: Screen, cols = 80, rows = 24) => s.render(cols, rows, NOW);
 
 test("一覧: タブの件数・見出し・行（id・質問の印・題名・モデル・経過時間）と質問の一言を出す", () => {
   const s = screen();
@@ -67,12 +67,12 @@ const [SEL_OPEN, SEL_CLOSE] = COLOR[SELECTED_STYLE]("x").split("x");
 const SGR = /\x1b\[[0-9;]*m/g;
 
 // 行の表示幅と、そのうち選んだ行の style が掛かっていない桁の数
-function painted(line) {
+function painted(line: string) {
   let on = false;
   let width = 0;
   let bare = 0;
   let last = 0;
-  const count = (s) => {
+  const count = (s: string) => {
     const w = widthOf(s);
     width += w;
     if (!on) bare += w;
@@ -104,7 +104,7 @@ function colorScreen() {
 }
 
 // 選んだ行は行ごと包むので、先頭が印になる。タブの行も選んだタブを反転で示すが、先頭はタブの色の印なので拾わない
-const selectedLines = (lines) => lines.filter((l) => l.startsWith(SEL_OPEN));
+const selectedLines = (lines: string[]) => lines.filter((l) => l.startsWith(SEL_OPEN));
 
 test("選んだ行: 2 行とも、行の中の文字色・太字が終わっても印が切れず、幅いっぱい（W 桁）まで続く。日本語の題名でも幅がそろう", () => {
   // 日本語（2 桁の文字）で切り詰める位置が奇数・偶数の両方になるよう、幅を 1 桁ずつ変える
@@ -127,7 +127,7 @@ test("選んだ行: 質問・送信済みの印（赤・緑の太字）と › �
   assert.equal(sel.length, 2);
   assert.match(sel[0], /質問/);
   for (const l of sel) assert.deepEqual(painted(l), { width: 79, bare: 0 }, JSON.stringify(l));
-  s.answerState = { id: "t002", kind: "sent", at: NOW, question: QUESTION };
+  s.answerState = { id: "t002", kind: "sent", at: NOW, question: QUESTION } as AnswerState;
   sel = selectedLines(text(s).lines);
   assert.match(sel[0], /回答を送信済み/);
   for (const l of sel) assert.deepEqual(painted(l), { width: 79, bare: 0 }, JSON.stringify(l));
@@ -165,6 +165,26 @@ test("選んでいない行・見出し・足のヘルプには、選んだ行�
   assert.match(moved[0], /t010/);
 });
 
+test("一覧: 見出しの印は見出しの色で描き、pj ls が知らない見出しなら色を付けずに出す", () => {
+  const s = new Screen({ project: P, chalk: COLOR });
+  s.setListing(listing({ 要対応: 2 }, [
+    row({ id: "t009", title: "題", tab: "要対応", group: "許可待ち" }),
+    row({ id: "t008", title: "題", tab: "要対応", group: "知らない見出し" }),
+  ]));
+  const { lines } = s.render(80, 24, NOW);
+  assert.ok(lines.includes(`${COLOR.red("●")} ${COLOR.gray("許可待ち 1")}`), JSON.stringify(lines));
+  assert.ok(lines.includes(`● ${COLOR.gray("知らない見出し 1")}`), JSON.stringify(lines));
+});
+
+// タブの色の名前は中核の state.js の tabColorOf が返し、型の検査が縛れないので、THEME に無い名前でも落ちずに描けることを確かめる
+test("色: THEME の名前は theme の色にし、THEME に無い名前は色を付けず、選んだタブの反転にも使える", () => {
+  const s = new Screen({ project: P, chalk: COLOR });
+  assert.equal(s.color("blocked")("x"), COLOR.red("x"));
+  assert.equal(s.color("知らない色")("x"), "x");
+  assert.equal(s.color("toString")("x"), "x");
+  assert.equal(s.color("知らない色").inverse.bold("x"), COLOR.inverse.bold("x"));
+});
+
 test("一覧: 質問の無い行で Enter を押すと、thread の画面を開く action を返す。質問のある行では質問を開く", () => {
   const s = screen();
   s.key("4", key(), NOW);
@@ -174,7 +194,7 @@ test("一覧: 質問の無い行で Enter を押すと、thread の画面を開�
   s.key("1", key(), NOW);
   text(s);
   assert.equal(s.key("", key({ return: true }), NOW), null);
-  assert.equal(s.detail.id, "t002");
+  assert.equal(s.detail!.id, "t002");
 });
 
 test("一覧: thread の画面を開けなかった理由を一言で出す", () => {
@@ -197,6 +217,21 @@ test("一覧: 見出し・タブ・要約・タブの件数は pj ls の値を�
   assert.match(lines[5], /^ {4}pj ls の要約 +$/);
 });
 
+test("一覧: 経過時間は報告の時刻から、報告が無ければ始めた時刻から数え、どちらも無ければ出さない", () => {
+  const s = new Screen({ project: P, chalk: new Chalk({ level: 0 }) });
+  s.setListing(listing({ 作業中: 3 }, [
+    row({ id: "t007", title: "報告のある thread", model: "opus", startedAt: "2026-12-05T00:00:00Z", tab: "作業中", group: "作業中",
+      report: report("working", "2026-12-05T00:45:00Z", "途中") }),
+    row({ id: "t006", title: "報告の無い thread", model: "opus", startedAt: "2026-12-05T00:30:00Z", tab: "作業中", group: "作業中" }),
+    row({ id: "t005", title: "時刻の無い thread", model: "opus", startedAt: null, tab: "作業中", group: "作業中" }),
+  ]));
+  s.key("2", key(), NOW);
+  const { lines } = text(s);
+  assert.match(lines[3], /^› t007 報告のある thread +opus · 15m$/);
+  assert.match(lines[4], /^ {2}t006 報告の無い thread +opus · 30m$/);
+  assert.match(lines[5], /^ {2}t005 時刻の無い thread +opus$/);
+});
+
 test("一覧: 最初の一覧が届くまでは読み込み中と出す", () => {
   const s = new Screen({ project: P, chalk: new Chalk({ level: 0 }) });
   const { lines } = text(s);
@@ -209,7 +244,7 @@ test("質問: Markdown を出し、選択肢の記号で回答欄に入れ、Ctr
   const s = screen();
   text(s);
   s.key("", key({ return: true }), NOW);
-  assert.equal(s.detail.id, "t002");
+  assert.equal(s.detail!.id, "t002");
   let { lines, cursor } = text(s);
   assert.match(lines[1], /^Esc ← t002 質問のある thread/);
   assert.equal(lines[2], "t002 の質問: どちらにするか");
@@ -219,7 +254,7 @@ test("質問: Markdown を出し、選択肢の記号で回答欄に入れ、Ctr
 
   // 小文字でも選択肢を選べる。回答欄に移り、補足を続けて打てる
   s.key("b", key(), NOW);
-  assert.equal(s.detail.focus, "answer");
+  assert.equal(s.detail!.focus, "answer");
   s.key("日本語の補足", key(), NOW);
   assert.equal(s.editor.value, "B。日本語の補足");
   ({ lines, cursor } = text(s));
@@ -231,14 +266,14 @@ test("質問: Markdown を出し、選択肢の記号で回答欄に入れ、Ctr
   // Enter は改行、Ctrl+S で送る。改行は「 / 」になる
   s.key("", key({ return: true }), NOW);
   s.key("二行目", key(), NOW);
-  const action = s.key("s", key({ ctrl: true }), NOW);
+  const action = s.key("s", key({ ctrl: true }), NOW) as SendAction;
   assert.deepEqual(action, { type: "send", id: "t002", line: "t002 は B。日本語の補足 / 二行目（一覧の回答欄から）", question: QUESTION, value: "B。日本語の補足\n二行目" });
-  assert.equal(s.answerState.kind, "sending");
+  assert.equal(s.answerState!.kind, "sending");
   // 送信中は打鍵を受けず、二度押しも送らない
   s.key("x", key(), NOW);
   assert.equal(s.editor.value, "B。日本語の補足\n二行目");
   assert.equal(s.key("s", key({ ctrl: true }), NOW), null);
-  assert.match(text(s).lines.at(-2), /送信中…/);
+  assert.match(text(s).lines.at(-2)!, /送信中…/);
 
   // 送れたら一覧に戻り、行に「回答を送信済み」、一覧の上に「送りました」を出す
   s.sendFinished(action, { ok: true }, NOW);
@@ -254,10 +289,10 @@ test("質問: 送れなかったら画面に留まり、理由を出し、別の
   text(s);
   s.key("", key({ return: true }), NOW);
   s.key("A", key(), NOW);
-  const action = s.key("s", key({ ctrl: true }), NOW);
+  const action = s.key("s", key({ ctrl: true }), NOW) as SendAction;
   s.sendFinished(action, { ok: false, error: "coordinator が許可の確認で止まっているので、送っていません" }, NOW);
-  assert.equal(s.detail.id, "t002");
-  assert.match(text(s).lines.at(-2), /^送れませんでした: coordinator が許可の確認で止まっている/);
+  assert.equal(s.detail!.id, "t002");
+  assert.match(text(s).lines.at(-2)!, /^送れませんでした: coordinator が許可の確認で止まっている/);
   s.answerFor = "t999";
   s.key("", key({ escape: true }), NOW);
   s.key("", key({ escape: true }), NOW);
@@ -271,7 +306,7 @@ test("質問: 回答欄が空なら送らない", () => {
   text(s);
   s.key("", key({ return: true }), NOW);
   assert.equal(s.key("s", key({ ctrl: true }), NOW), null);
-  assert.equal(s.answerState.text, "回答欄が空です");
+  assert.equal(s.answerState!.text, "回答欄が空です");
 });
 
 test("質問: 質問が回答済みになったら、その旨と報告の要約を出す", () => {
@@ -279,10 +314,21 @@ test("質問: 質問が回答済みになったら、その旨と報告の要約
   text(s);
   s.key("", key({ return: true }), NOW);
   text(s);
-  s.setListing({ ...s.listing, threads: s.listing.threads.map((t) => (t.id === "t002" ? { ...t, question: null, questionText: null } : t)) });
+  s.setListing({ ...s.listing!, threads: s.listing!.threads.map((t) => (t.id === "t002" ? { ...t, question: null, questionText: null } : t)) });
   const { lines } = text(s);
   assert.match(lines[2], /質問は回答済みになりました（threads\/t002\/questions\/ に残っています）/);
   assert.ok(lines.some((l) => l.includes("聞きたい")));
+});
+
+test("質問: 開いている質問の thread が一覧から消えたら、一覧に戻る", () => {
+  const s = screen();
+  text(s);
+  s.key("", key({ return: true }), NOW);
+  assert.equal(s.detail!.id, "t002");
+  s.setListing({ ...s.listing!, threads: s.listing!.threads.filter((t) => t.id !== "t002") });
+  const { lines } = text(s);
+  assert.equal(s.detail, null);
+  assert.equal(lines[2], "要対応の thread はありません");
 });
 
 test("送るキーは Ctrl+S と、⌘ が届く terminal での ⌘Enter", () => {

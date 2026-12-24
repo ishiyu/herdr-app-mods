@@ -5,7 +5,7 @@
 //   github（既定）: クラウドの自動実装が GitHub に残すラベルと PR を REST で読む（../cloud-watch/github.ts）。Workers は使わない
 //   workers       : Cloudflare Workers（cloud-session-hub）から WebSocket で出来事を受ける（../cloud-watch/workers.ts）
 // 同じファイルの POLL_SEC・NO_START_MIN・NO_END_MIN・GIVE_UP_MIN で GitHub の見回りの間隔と判定の時間を変えられる（既定は
-// ../lib/cloud-watch-config.ts の DEFAULTS）。設定の値が決めた形でなければ起動しない。
+// ../cloud-watch/common.ts の DEFAULTS）。設定の値が決めた形でなければ起動しない。
 //
 // open が coordinator の terminal の子として起動し、coordinator の claude の PID を渡す（bin/watch と同じ。理由はそちらの先頭）。
 // その PID のプロセスが終わったら終わる。coordinator が止まっていた間の変化は、次に開いたときに読み直して知らせる。
@@ -20,11 +20,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { log } from "../cloud-watch/common.ts";
+import { log, readWatchConfig, type WatchConfig } from "../cloud-watch/common.ts";
 import { prepareGithub } from "../cloud-watch/github.ts";
 import { prepareWorkers } from "../cloud-watch/workers.ts";
 import { CHILD_MAX_BUFFER } from "../lib/child-process.ts";
-import { readWatchConfig, type WatchConfig } from "../lib/cloud-watch-config.ts";
 
 const USAGE = "usage: cloud-watch.mjs <project のフォルダ> <coordinator の PID>\n       cloud-watch.mjs --once <project のフォルダ>";
 const argv = process.argv.slice(2);

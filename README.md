@@ -28,14 +28,15 @@ repo の直下の `project-threads` は `core/src` への symlink。repo の外�
 
 [tui](tui/) は、local projects の一覧（mod）と同じ情報を、terminal の中で動く画面（node と [Ink](https://github.com/vadimdemedes/ink)）として出すもの。mod ではないので `~/.config/herdr-app/mods/` には置かず、この repo の中から直接動かす。一覧と thread の状態は中核の `pj ls --json --watch` から読み、thread の画面は `pj attach`、回答欄の答えは `pj answer` で扱う（`pj` は repo の `core/src/bin/pj` を、TUI のフォルダからの相対パスで呼ぶ）。hc・Herdr・Tern と thread のファイル・`project.json` には直接触らない。どの thread をどの見出し・タブに入れるかは `pj ls` が決めた値（`group`・`tab`・`summary`・`tabs`）をそのまま描き、自分では判定しない。回答の 1 行の形、送信済みの印を出す条件と、色・ラベル・経過時間などの表示は、mod と同じ `core/src/state.js`・`answer.js`・`question-view.js` を import して使う（写しは作らない）。
 
-- 入れ方: `pnpm -C tui install`（依存は `package.json` で版を固定し、`pnpm-lock.yaml` を git に入れる）。node 22 以上
-- 起動: `node tui/src/main.mjs <project のフォルダ>`（1 project に 1 つ）
+- 入れ方: `pnpm -C tui install`（依存は `package.json` で版を固定し、`pnpm-lock.yaml` を git に入れる）。node 22.18 以上（`.ts` をそのまま動かす）
+- 起動: `node tui/src/main.ts <project のフォルダ>`（1 project に 1 つ）
 - 出すもの: ヘッダ（project の名前・未回答の質問の数・thread の数・umbrella）、4 つのタブ（要対応・作業中・待ち・対応完了）と件数、見出しごとの行（id・質問／回答を送信済みの印・題名・モデル・context の大きさ・経過時間と、質問の一言か報告の要約）。質問（`question.md`）のある行で Enter を押すと質問の Markdown を開く（見出しは太字と下の線、推奨の選択肢は色と「推奨」の印、表は日本語の幅で桁をそろえる）。それ以外の行で Enter を押すと、`pj attach` で thread の画面を開く（Ink の画面を止めて端末を渡し、戻ったら描き直す）。開けなければ（terminal が動いていないなど）、`pj attach` の理由を一覧の上に一言で出す
 - 回答欄: 質問を読んでいる間に選択肢の記号（`A`〜`Z`、小文字も可）を押すと、回答欄の先頭に `A。` を入れて回答欄へ移る。選択肢でない文字（日本語の確定など）を打つと、回答欄へ移ってそのまま入る。Enter は改行、`Ctrl+S` で送る（kitty keyboard protocol で ⌘ が届く terminal では ⌘Enter も）。`Tab` で質問と回答欄を行き来し、`Esc` で一覧に戻る。送るのは `pj answer`（mod と同じ `bin/answer`）で、1 行の形も同じ `<id> は <答え>（一覧の回答欄から）`。送れなければ `pj answer` の理由を回答欄の下に出す（待ちの上限は 150 秒）。日本語の変換は terminal が受け持ち、TUI は回答欄のカーソルの位置に terminal のカーソルを置く（変換中の文字がそこに出る）
 - 一覧のキー: `↑↓`（`j` `k`）で行、`←→`（`h` `l`・`Tab`）か `1`〜`4` でタブ、`q` か `Ctrl+C` で終わる
 - 読み方: `pj ls <project> --json --watch` を子のプロセスとして 1 本流し、届いた一覧の行を描く（変わったときだけ届くので、何も起きていない間は何もしない。監視の仕組みは「local projects の入口 `pj`」の節）。`pj ls` の stderr の最後の 1 行を画面の上にエラーとして出し、次の一覧の行を受けたら消す。`pj ls` が終わったら、理由を出して 2 秒後につなぎ直す。経過時間の表示は 30 秒ごとに描き直して進める
 - mod にあって、まだ無いもの: タブで開く・停止、最後の報告のファイルを開く（質問が回答済みになった後は報告の要約だけを出す）、方針（自律的にやってよいこと・確認すること）の欄
-- テスト: `pnpm -C tui test`（`node --test tui/tests/*.test.mjs`）
+- テスト: `pnpm -C tui test`（`node --test tui/tests/*.test.ts`）
+- 型の検査: `pnpm -C tui typecheck`（`tsc --noEmit`。対象は `tui/tsconfig.json` の `include`）
 
 ## local projects の「自律的にやってよいこと」「確認すること」
 
@@ -140,7 +141,7 @@ thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submit
 
 ## local projects の置き場の名前の変更
 
-project と repo 固有の決まりの置き場は `<repo>/.local/local-projects/`。`bin/open` は、`.local/local-projects/` があればそこを、無くて名前を変える前の置き場があればそちらを使い、どちらも無ければ `.local/local-projects/` を作る（`bin/_lib.sh` の `data_dir_of`）。置き場を移す前の repo で新しい名前の側に project や決まりの雛形を作ると、一覧と thread の prompt が新しい側の空の雛形を先に読み、user が前の置き場に書いた repo 固有の決まりが隠れるため。
+project と repo 固有の決まりの置き場は `<repo>/.local/local-projects/`。`bin/open` は、`.local/local-projects/` があればそこを、無くて名前を変える前の置き場があればそちらを使い、どちらも無ければ `.local/local-projects/` を作る（`core/src/bin/open.ts` の `dataDirOf`）。置き場を移す前の repo で新しい名前の側に project や決まりの雛形を作ると、一覧と thread の prompt が新しい側の空の雛形を先に読み、user が前の置き場に書いた repo 固有の決まりが隠れるため。
 
 名前の変更の段 2 では、送る側も新しい名前にした。plugin は `pj`（command は `/pj:clear` など）、見張りと補助のスクリプトの知らせの目印は `[local-projects …]`、coordinator・thread の claude に渡すテレメトリの属性（`OTEL_RESOURCE_ATTRIBUTES`）の鍵は `local_projects.project`・`local_projects.thread`・`local_projects.role`。受け取る側は前の名前も受け付ける（段 3 の #38 で外す）。
 
@@ -266,12 +267,12 @@ claude.ai の connector（Datadog・Slack・Claude Docs など）は、使わな
 
 coordinator と opus の thread は、Opus 5.5（`claude-opus-5-5`）・effort high で動く。`--model opus` は Claude Code が決める最新の Opus を指すので、`bin/open`（coordinator）と thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）が `--settings` の `env` に `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5` を渡して、opus の指す先を 5.5 に固定する。
 
-- 値は `PINNED_OPUS_MODEL` に書く。bash の側（`bin/_lib.sh`。`open` が使う）と TS の側（`core/src/lib/launch-thread.ts`。thread の起動の `start`・`message` が使う）の 2 か所にあり、変えるときは両方を直す
+- 値は `core/src/lib/launch-thread.ts` の `PINNED_OPUS_MODEL` に書く。coordinator の起動（`core/src/bin/open.ts`）と thread の起動の `start`・`message` が使う
 - `--model opus` と `thread.json` の `model`（`opus`）は変えない。`start` の `--model` が受け付ける値、effort の組、一覧と `thread-count` の model の表示はそのまま
 - sonnet の thread にも同じ env を渡すが、この env は opus の指す先だけを変えるので、sonnet の版は変わらない
 - `--settings` の `env` は、coordinator と thread が Bash で起動したプロセスにも引き継がれる。`next-actions`・`cleanup` の `claude -p`（haiku）も受け取るが、haiku の版は変わらない。coordinator・thread が Bash で `claude --model opus` を起動すると、その claude も 5.5 で動く
 - 効くのは、開き直した coordinator と、次に起動・再開する thread から。model が変わったターンは会話の cache を読めず、会話の全体を書き直す分だけ費用が増える（取り込んだ後に開き直した coordinator と、再開した thread の最初のターン）
-- 新しい Opus に戻すときは、`PINNED_OPUS_MODEL`（`bin/_lib.sh` と TS の側の `core/src/lib/launch-thread.ts`）の値を変えるか、`bin/open` と `core/src/lib/launch-thread.ts` の `launchThread` の `--settings` の `env` から `ANTHROPIC_DEFAULT_OPUS_MODEL` を消す
+- 新しい Opus に戻すときは、`PINNED_OPUS_MODEL`（`core/src/lib/launch-thread.ts`）の値を変えるか、`core/src/bin/open.ts` と `core/src/lib/launch-thread.ts` の `launchThread` の `--settings` の `env` から `ANTHROPIC_DEFAULT_OPUS_MODEL` を消す
 
 ## local projects の thread の skill の一覧
 

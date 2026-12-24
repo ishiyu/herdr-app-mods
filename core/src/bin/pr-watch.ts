@@ -23,7 +23,7 @@
 //     （thread の側で初めて見た PR として知らせ直さないため）
 //   - 見つけたら 1 回知らせ、以後は thread の PR と同じ変化を知らせる。CI の失敗は、thread がいないので失敗に変わったら知らせる
 //   - マージ・close を知らせたら prs.json から消す（見つけるのは open の PR だけなので、見つけ直さない）。片付けるものは無い
-//   - マージ・close は、クラウドのセッションの知らせの読む先が workers（lib/cloud-watch-config.ts の readCloudWatchSource）で、
+//   - マージ・close は、クラウドのセッションの知らせの読む先が workers（lib/cloud-watch-config.ts の cloudWatchSource）で、
 //     Workers（cloud-session-hub。クラウドのセッションと issue の状態を集める）の URL があれば、その issue の表にも書く（postToHub）。
 //     thread の PR は指す issue を控えていないので書かない
 //
@@ -45,7 +45,7 @@ import { isDeepStrictEqual } from "node:util";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
 import { usage } from "../lib/cli.ts";
-import { CLOUD_HUB_KEYCHAIN, readCloudHubUrl, readCloudWatchSource } from "../lib/cloud-watch-config.ts";
+import { CLOUD_HUB_KEYCHAIN, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
 import { compareCodePoints, isDirectory, visibleNames } from "../lib/find-projects.ts";
 import { hostSendUnsigned } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
@@ -579,16 +579,11 @@ function main(args: string[]): number {
 
   // thread の外の PR のマージ・close を、Workers（cloud-session-hub）の issue の表に書く（user が決めた。クラウドのセッションの
   // 状態の一覧で、issue が閉じたことまで見えるように）。読む先が workers でない（既定の github）か、Workers の URL が無い Mac では
-  // 書かない（読む先を github にした Mac は Workers を知らない）。判定の時間（POLL_SEC など）の誤りでは書くのをやめない
-  let source: string | null = null;
-  try {
-    source = readCloudWatchSource();
-  } catch (e) {
-    console.error((e as Error).message);
-  }
-  if (source === "workers") {
-    const url = readCloudHubUrl();
-    if (url !== "") postToHub(projectDir, url, hubBodies);
+  // 書かない（読む先を github にした Mac は Workers を知らない）。判定の時間（POLL_SEC など）の誤りでは書くのをやめない。
+  // 読む先の値の誤り・設定を読めないときは、cloudWatchSource が理由を出して null を返すので書かない
+  if (cloudWatchSource() === "workers") {
+    const url = cloudHubUrl();
+    if (url !== null) postToHub(projectDir, url, hubBodies);
   }
 
   // 送れなかった前の知らせを先に置く

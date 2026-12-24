@@ -1,8 +1,48 @@
 // クラウドのセッションの知らせの常駐（bin/cloud-watch.ts）の、読む先（GitHub・Workers）に依らない部品。
-// 設定の読み方は lib/cloud-watch-config.ts にある（pr-watch も同じ設定を読む）。
+// 読む先（SOURCE=）と Workers の URL の読み方は lib/cloud-watch-config.ts（open と pr-watch も同じ関数で読む）。ここは常駐だけが
+// 使う判定の時間（POLL_SEC など）を同じ cloud-watch.conf から読む。
 import { spawn } from "node:child_process";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type CloudWatchSource, cloudWatchConfigFile, cloudWatchSource } from "../lib/cloud-watch-config.ts";
+
+// 判定の時間の既定値。NO_START は Workers のタイマー（NO_START_SEC 900）と同じ。NO_END は、implflow の打ち切り（2 時間）と
+// PR を作るまでの時間に余裕を足した。GitHub には途中経過が残らないので、セッションごと死んだときはこれで気付く
+export const DEFAULTS = { SOURCE: "github" as CloudWatchSource, POLL_SEC: 90, NO_START_MIN: 15, NO_END_MIN: 180, GIVE_UP_MIN: 1440 };
+export type WatchConfig = typeof DEFAULTS;
+const NUMERIC = ["POLL_SEC", "NO_START_MIN", "NO_END_MIN", "GIVE_UP_MIN"] as const;
+
+// 判定の時間の KEY=VALUE の行を読む。行頭の空白は除き、# で始まる行と空行は飛ばす。同じ名前が 2 回あれば後ろを使い、値の前後の
+// 空白を除く。名前と = の間の空白は許さない
+function readKeyValues(file: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!existsSync(file)) return out;
+  for (const raw of readFileSync(file, "utf8").split("\n")) {
+    const line = raw.trimStart();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq < 0) continue;
+    out[line.slice(0, eq)] = line.slice(eq + 1).trim();
+  }
+  return out;
+}
+
+// cloud-watch.conf の読む先と判定の時間。値が決めた形でなければ投げる（読み違えた設定で黙って動かさない）。読む先の誤りの理由は
+// cloudWatchSource が先に stderr に出す
+export function readWatchConfig(): WatchConfig {
+  const file = cloudWatchConfigFile();
+  const source = cloudWatchSource();
+  if (source === null) throw new Error(`${file} の SOURCE= を読めないか、決めた値でない`);
+  const raw = readKeyValues(file);
+  const config = { ...DEFAULTS, SOURCE: source };
+  for (const key of NUMERIC) {
+    const value = raw[key];
+    if (value === undefined || value === "") continue;
+    if (!/^[1-9][0-9]*$/.test(value)) throw new Error(`${file} の ${key}= は 1 以上の整数: '${value}'`);
+    config[key] = Number(value);
+  }
+  return config;
+}
 
 export const log = (msg: string): void => console.error(`${new Date().toLocaleTimeString("ja-JP", { hour12: false })} ${msg}`);
 

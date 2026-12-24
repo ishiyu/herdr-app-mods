@@ -1,70 +1,71 @@
-// クラウドのセッションの知らせの手元の設定（読む先と判定の時間の cloud-watch.conf、Workers の URL の config）と、Workers の手元用の
-// トークンを入れた Keychain のサービス名。_lib.sh の CLOUD_WATCH_CONFIG・CLOUD_HUB_CONFIG・cloud_watch_source・cloud_hub_url の写しで、
-// bash の open が使うので bash の側も残る。変えるときは両方を直す。知らせの常駐（bin/cloud-watch.ts）と pr-watch が使う。
-// Workers の URL の読み方だけは cloud_hub_url と細部が違う（こちらは行頭と値の前後の空白を除き、# の行を飛ばす）
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+// クラウドのセッション（claude.ai の自動実装など）の知らせの常駐（bin/cloud-watch.mjs）が読む先と、Workers（cloud-session-hub）の URL の
+// 手元の設定と、Workers の手元用のトークンを入れた Keychain のサービス名。open（常駐を起動するか）・pr-watch（マージ・close を
+// Workers に書くか）・常駐（読む先と Workers の URL）の 3 つが同じ読み方で決めるよう、ここの関数だけを使う。読み方は、bash の
+// open・pr-watch が使っていた _lib.sh の cloud_watch_source・cloud_hub_url（使い手が無くなって消した）と同じにしてある。
+// XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため。bash の ${X:-…} と同じく空なら既定に戻す。
+// 呼ぶたびに環境から決める（単体テストが 1 つのプロセスで置き場を替えるため）
+import { readFileSync } from "node:fs";
+import { isFileOrThrow } from "./project-config.ts";
+import { trimEndSpaces, trimStartSpaces } from "./text.ts";
 
-// XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
-const CONFIG_HOME = (): string => process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
-// 読む先と判定の時間を選ぶ手元の設定。plugin にも対象の repo にも書かない（人ごと・Mac ごとに選ぶため）
-export const WATCH_CONFIG = (): string => join(CONFIG_HOME(), "local-projects", "cloud-watch.conf");
-// Workers（cloud-session-hub）の URL。dot-claude の fire-impl-routine.sh も同じ場所を読む
-export const HUB_CONFIG = (): string => join(CONFIG_HOME(), "cloud-session-hub", "config");
-// Keychain のサービス名
+export type CloudWatchSource = "github" | "workers";
+
+// Workers の手元用のトークンを入れた Keychain のサービス名。pr-watch と常駐（cloud-watch/workers.ts）が security で読む
 export const CLOUD_HUB_KEYCHAIN = "cloud-session-hub";
 
-export const SOURCES = ["github", "workers"] as const;
-export type CloudWatchSource = (typeof SOURCES)[number];
-// 判定の時間の既定値。NO_START は Workers のタイマー（NO_START_SEC 900）と同じ。NO_END は、implflow の打ち切り（2 時間）と
-// PR を作るまでの時間に余裕を足した。GitHub には途中経過が残らないので、セッションごと死んだときはこれで気付く
-export const DEFAULTS = { SOURCE: "github" as CloudWatchSource, POLL_SEC: 90, NO_START_MIN: 15, NO_END_MIN: 180, GIVE_UP_MIN: 1440 };
-export type WatchConfig = typeof DEFAULTS;
-const NUMERIC = ["POLL_SEC", "NO_START_MIN", "NO_END_MIN", "GIVE_UP_MIN"] as const;
+function configHome(): string {
+  return process.env.XDG_CONFIG_HOME || `${process.env.HOME}/.config`;
+}
 
-// KEY=VALUE の行を読む。行頭の空白は除き、# で始まる行と空行は飛ばす。同じ名前が 2 回あれば後ろを使い、値の前後の空白を除く。
-// 名前と = の間の空白は許さない（_lib.sh の cloud_watch_source と同じ読み方にする）
-function readKeyValues(file: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!existsSync(file)) return out;
-  for (const raw of readFileSync(file, "utf8").split("\n")) {
-    const line = raw.trimStart();
-    if (!line || line.startsWith("#")) continue;
-    const eq = line.indexOf("=");
-    if (eq < 0) continue;
-    out[line.slice(0, eq)] = line.slice(eq + 1).trim();
+// 読む先を選ぶ設定。「SOURCE=github|workers」の行（user が手で書く。無ければ github）。github はクラウドの自動実装が GitHub に残す
+// ラベルと PR を読み、Workers を使わない。workers は Workers から出来事を受け、pr-watch もマージ・close を Workers に書く
+export function cloudWatchConfigFile(): string {
+  return `${configHome()}/local-projects/cloud-watch.conf`;
+}
+
+// Workers の設定。「URL=https://<host>」の 1 行（user が手で書く）。dot-claude の fire-impl-routine.sh と bin/cloud-watch.mjs も
+// 同じ場所を読む
+export function cloudHubConfigFile(): string {
+  return `${configHome()}/cloud-session-hub/config`;
+}
+
+// ファイルの行（bash の while read と同じく \n で分ける）。ファイルが無ければ空。読めなければ理由を stderr に出して null
+function linesOf(path: string): string[] | null {
+  try {
+    return isFileOrThrow(path) ? readFileSync(path, "utf8").split("\n") : [];
+  } catch (e) {
+    console.error(`${path} を読めません: ${(e as Error).message}`);
+    return null;
   }
-  return out;
 }
 
-const isSource = (value: string): value is CloudWatchSource => (SOURCES as readonly string[]).includes(value);
-
-// 読む先。SOURCE= が無い・空なら github。値が決めた形でなければ投げる。SOURCE= だけを見る（pr-watch は、判定の時間の誤りでは
-// Workers への書き込みをやめない）
-export function readCloudWatchSource(): CloudWatchSource {
-  const file = WATCH_CONFIG();
-  const value = readKeyValues(file).SOURCE ?? "";
-  if (value === "") return DEFAULTS.SOURCE;
-  if (!isSource(value)) throw new Error(`${file} の SOURCE= は ${SOURCES.join(" か ")}: '${value}'`);
-  return value;
-}
-
-// cloud-watch.conf を読む。値が決めた形でなければ投げる（読み違えた設定で黙って動かさない）
-export function readWatchConfig(): WatchConfig {
-  const file = WATCH_CONFIG();
-  const raw = readKeyValues(file);
-  const config = { ...DEFAULTS, SOURCE: readCloudWatchSource() };
-  for (const key of NUMERIC) {
-    const value = raw[key];
-    if (value === undefined || value === "") continue;
-    if (!/^[1-9][0-9]*$/.test(value)) throw new Error(`${file} の ${key}= は 1 以上の整数: '${value}'`);
-    config[key] = Number(value);
+// 読む先。各行の先頭の空白を除いて SOURCE= で始まる最後の行の値の前後の空白を除いたもので、空なら github。
+// 値が決めた形でない・設定を読めなければ、理由を stderr に出して null
+export function cloudWatchSource(): CloudWatchSource | null {
+  const file = cloudWatchConfigFile();
+  const lines = linesOf(file);
+  if (lines === null) return null;
+  let value = "";
+  for (const raw of lines) {
+    const line = trimStartSpaces(raw);
+    if (line.startsWith("SOURCE=")) value = line.slice("SOURCE=".length);
   }
-  return config;
+  value = trimEndSpaces(trimStartSpaces(value));
+  if (value === "") return "github";
+  if (value === "github" || value === "workers") return value;
+  console.error(`${file} の SOURCE= は github か workers: '${value}'`);
+  return null;
 }
 
-// Workers の URL（末尾の / を除く）。無ければ空
-export function readCloudHubUrl(): string {
-  return (readKeyValues(HUB_CONFIG()).URL ?? "").replace(/\/$/, "");
+// Workers の URL。URL= で始まる最後の行の値から、末尾の / を 1 つ除いたもの。設定が無い・値が空なら null。
+// 設定を読めなければ、理由を stderr に出して null
+export function cloudHubUrl(): string | null {
+  const lines = linesOf(cloudHubConfigFile());
+  if (lines === null) return null;
+  let url = "";
+  for (const line of lines) {
+    if (line.startsWith("URL=")) url = line.slice("URL=".length);
+  }
+  if (url.endsWith("/")) url = url.slice(0, -1);
+  return url === "" ? null : url;
 }

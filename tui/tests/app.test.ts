@@ -4,13 +4,14 @@ import { mkdtemp, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { App, PJ } from "../src/lib/app.mjs";
+import { App, PJ, type Controls } from "../src/lib/app.ts";
+import type { ListedThread } from "../src/lib/screen.ts";
 
 const FAKE_PJ = fileURLToPath(new URL("./fixtures/fake-pj", import.meta.url));
 const P = "/repo/.local/local-projects/p";
 const QUESTION = "# t002 の質問\n\n### A: 右\n";
-const listing = (threads) => ({ version: 1, project: P, umbrella: "", tabs: { 要対応: threads.length, 作業中: 0, 待ち: 0, 対応完了: 0 }, threads });
-const thread = (id, over = {}) => ({
+const listing = (threads: ListedThread[]) => ({ version: 1, project: P, umbrella: "", tabs: { 要対応: threads.length, 作業中: 0, 待ち: 0, 対応完了: 0 }, threads });
+const thread = (id: string, over: Partial<ListedThread> = {}) => ({
   id, title: `${id} の題名`, model: null, startedAt: "2026-12-05T00:00:00Z", tab: "要対応", group: "あなた待ち", terminal: null, status: null,
   summary: "", report: null, question: null, questionText: null, ...over,
 });
@@ -20,7 +21,7 @@ async function setup() {
   const dir = await mkdtemp(join(tmpdir(), "tui-app-"));
   process.env.FAKE_PJ_DIR = dir;
   const app = new App(P, { pj: FAKE_PJ, retryMs: 50 });
-  const script = (name, body) => writeFile(join(dir, name), body);
+  const script = (name: string, body: string) => writeFile(join(dir, name), body);
   const calls = async () => (await readFile(join(dir, "calls"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
   const done = async () => {
     app.close();
@@ -29,7 +30,7 @@ async function setup() {
   return { app, script, calls, done };
 }
 
-async function until(check, what) {
+async function until(check: () => boolean | Promise<boolean>, what: string) {
   for (let i = 0; i < 200; i++) {
     if (await check()) return;
     await new Promise((r) => setTimeout(r, 25));
@@ -37,7 +38,7 @@ async function until(check, what) {
   assert.fail(`${what} にならない`);
 }
 
-const json = (x) => `'${JSON.stringify(x)}'`;
+const json = (x: unknown) => `'${JSON.stringify(x)}'`;
 
 test("pj は TUI のフォルダからの相対パス（repo の core/src/bin/pj）で呼び、古いパスの symlink（project-threads）を通さない", async () => {
   assert.match(PJ, /\/core\/src\/bin\/pj$/);
@@ -92,14 +93,14 @@ test("回答欄の答えは pj answer で送り、送れなかったら stderr �
     s.key("", { return: true });
     s.key("A", {});
     const action = s.key("s", { ctrl: true });
-    await app.handle(action, {});
-    await until(() => s.answerState.kind !== "sending", "送り終わる");
+    await app.handle(action, {} as Controls);
+    await until(() => s.answerState!.kind !== "sending", "送り終わる");
     assert.deepEqual(await calls(), [`answer ${P} t002 t002 は A。（一覧の回答欄から）`]);
-    assert.deepEqual({ kind: s.answerState.kind, text: s.answerState.text }, { kind: "error", text: "coordinator が許可の確認で止まっているので、送っていません" });
+    assert.deepEqual({ kind: s.answerState!.kind, text: s.answerState!.text }, { kind: "error", text: "coordinator が許可の確認で止まっているので、送っていません" });
     // 送れたら質問の画面を閉じる
     const again = s.key("s", { ctrl: true });
-    await app.handle(again, {});
-    await until(() => s.answerState.kind === "sent", "送れた");
+    await app.handle(again, {} as Controls);
+    await until(() => s.answerState!.kind === "sent", "送れた");
     assert.equal(s.detail, null);
   } finally {
     await done();
@@ -109,20 +110,20 @@ test("回答欄の答えは pj answer で送り、送れなかったら stderr �
 test("thread の画面は端末を渡して pj attach で開き、開けなかったら stderr の最後の行を一言で出す", async () => {
   const { app, script, calls, done } = await setup();
   try {
-    const during = [];
-    const suspendTerminal = async (fn) => {
+    const during: string[] = [];
+    const suspendTerminal = async (fn: () => Promise<void>) => {
       during.push("suspend");
       await fn();
       during.push("resume");
     };
-    await app.handle({ type: "attach", id: "t001" }, { suspendTerminal });
+    await app.handle({ type: "attach", id: "t001" }, { suspendTerminal } as Controls);
     assert.deepEqual(await calls(), [`attach ${P} t001`]);
     assert.deepEqual(during, ["suspend", "resume"]);
     assert.equal(app.screen.notice, null, "開けたら何も出さない");
 
     await script("attach.2.sh", "echo '前の行' >&2\necho 'thread t001 の terminal（a1）は動いていません（止まった thread は message で再開できます）' >&2\nexit 1");
-    await app.handle({ type: "attach", id: "t001" }, { suspendTerminal });
-    assert.equal(app.screen.notice.text, "thread t001 の terminal（a1）は動いていません（止まった thread は message で再開できます）");
+    await app.handle({ type: "attach", id: "t001" }, { suspendTerminal } as Controls);
+    assert.equal(app.screen.notice!.text, "thread t001 の terminal（a1）は動いていません（止まった thread は message で再開できます）");
   } finally {
     await done();
   }
@@ -130,7 +131,7 @@ test("thread の画面は端末を渡して pj attach で開き、開けなか�
 
 // 完了条件: TUI は hc・Herdr・Tern を直接呼ばず、thread のファイル・project.json を読まず、一覧の判定もしない
 test("TUI のコードは hc・Herdr・Tern・coordinator.bin・thread のファイルに触らず、state.js の一覧の判定を呼ばない", async () => {
-  const files = ["../src/main.mjs", ...(await readdir(fileURLToPath(new URL("../src/lib/", import.meta.url)))).map((f) => `../src/lib/${f}`)];
+  const files = ["../src/main.ts", ...(await readdir(fileURLToPath(new URL("../src/lib/", import.meta.url)))).map((f) => `../src/lib/${f}`)];
   for (const rel of files) {
     const text = await readFile(new URL(rel, import.meta.url), "utf8");
     const code = text.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");

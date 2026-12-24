@@ -1,6 +1,7 @@
 // pj ls の本体。project の thread を、一覧のタブ（要対応・作業中・待ち・対応完了）の判定まで済ませて出す。
 // 画面（TUI・後で作る Tern のプラグイン）と my-agents が、thread のファイルの置き場所や判定の写しを持たずに同じ一覧を読むための形。
-// 判定は state.js をそのまま使い、写しを作らない。thread のファイルは thread-files.ts（state.js の threadIdsOf・threadOf）で読む。
+// 判定は state.js をそのまま使い、写しを作らない。thread のファイルは thread-files.ts（state.js の threadIdsOf・threadOf）で、
+// project.json は project-file.ts で読む。
 // terminal の様子は bin/_host.sh の host_terminals（1 回）・host_events（--watch）から取り、hc を直接呼ばない。
 //
 // usage: bun pj-ls.ts <project のフォルダの絶対パス> [--json [--watch]]
@@ -8,13 +9,12 @@
 //            何も起きていない間は host に問い合わせず、ファイルも読み直さない（取りこぼしに備えた周期の見比べは stat だけ）
 import { type ChildProcess, spawn } from "node:child_process";
 import { watch as watchFolder } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { hasQuestion, questionTitleOf, rowsOf, tabCountsOf, tabOf, umbrellaLabel, unreadThreadIds } from "../state.js";
-import { RECHECK_MS, type Thread, ThreadFiles } from "./thread-files.ts";
+import { hasQuestion, questionTitleOf, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
+import { ProjectFile } from "./project-file.ts";
+import { type Thread, ThreadFiles } from "./thread-files.ts";
 
 // 項目を消す・意味を変えるときだけ上げる。足すだけなら上げない
 const VERSION = 1;
@@ -30,32 +30,6 @@ const UNREAD_MS = 1000;
 type Terminals = unknown[];
 // state.js の rowsOf の 1 行。terminal は動いている terminal の様子（無ければ null）
 type Row = { thread: Thread; terminal: { address: string; status?: unknown } | null; group: string; summary: string };
-
-// project.json の umbrella。stat が前と違うときだけ読む
-class ProjectFile {
-  path: string;
-  stamp: string | null = null;
-  umbrella = "";
-  error: string | null = null;
-
-  constructor(project: string) {
-    this.path = join(project, "project.json");
-  }
-
-  async refresh(): Promise<void> {
-    try {
-      const st = await stat(this.path);
-      const stamp = `${st.mtimeMs}:${st.size}:${st.ino}`;
-      if (stamp === this.stamp) return;
-      this.umbrella = umbrellaLabel(JSON.parse(await readFile(this.path, "utf8")));
-      this.stamp = stamp;
-      this.error = null;
-    } catch (e) {
-      this.stamp = null;
-      this.error = `project.json を読めません: ${(e as Error).message}`;
-    }
-  }
-}
 
 // _host.sh の関数を bash で呼ぶ子のプロセス。host のコマンド（hc など）まで含めて止められるよう、プロセスのまとまりを分ける
 function spawnHost(fn: string, args: string[]) {
@@ -187,7 +161,7 @@ async function listForever(project: string): Promise<void> {
   let unreadTimer: ReturnType<typeof setTimeout> | null = null;
 
   const files = new ThreadFiles(project, { onChange: () => schedule() });
-  const projectFile = new ProjectFile(project);
+  const projectFile = new ProjectFile(project, { onChange: () => schedule() });
 
   // 同じ理由は続けて出さない。一覧を出したら忘れる（同じ理由がまた起きたら出す）
   const report = (error: string) => {
@@ -245,16 +219,6 @@ async function listForever(project: string): Promise<void> {
     schedule();
   };
 
-  // project.json の知らせ。ThreadFiles.handleWatch と同じく RECHECK_MS 後にもう一度見比べる（理由は thread-files.ts の RECHECK_MS）。
-  // 読めなかったときは stamp を覚えないので、2 回目で読み直す
-  const refreshProject = async () => {
-    await projectFile.refresh();
-    schedule();
-    await delay(RECHECK_MS);
-    await projectFile.refresh();
-    schedule();
-  };
-
   const host = spawnHost("host_events", []);
   const stop = () => {
     stopHost(host);
@@ -282,7 +246,7 @@ async function listForever(project: string): Promise<void> {
   const watcher = watchFolder(project, { recursive: true }, (_event, filename) => {
     const path = filename === null ? null : String(filename).replace(/\\/g, "/");
     if (path === null || path === "threads") sweep();
-    else if (path === "project.json") refreshProject();
+    else if (path === "project.json") projectFile.handleWatch();
     else if (path.startsWith("threads/")) files.handleWatch(path.slice("threads/".length)).catch((e) => report(`thread のファイルを読めません: ${e.message}`));
   });
   watcher.on("error", (e) => {

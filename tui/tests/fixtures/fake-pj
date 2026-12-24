@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# app.test.mjs が使う偽の pj。呼ばれた引数を $FAKE_PJ_DIR/calls に 1 行で足し、そのサブコマンドの n 回目（1 始まり）の
+# app.test.ts が使う偽の pj。呼ばれた引数を $FAKE_PJ_DIR/calls に 1 行で足し、そのサブコマンドの n 回目（1 始まり）の
 # 振る舞いを $FAKE_PJ_DIR/<サブコマンド>.<n>.sh から読む（source する）。無ければ ls は止められるまで終わらず（--watch の形）、
 # ほかは 0 で終わる
 set -euo pipefail

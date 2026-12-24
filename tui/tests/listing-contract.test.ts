@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Chalk } from "chalk";
-import { PJ } from "../src/lib/app.mjs";
-import { Screen } from "../src/lib/screen.mjs";
+import { PJ } from "../src/lib/app.ts";
+import { Screen, type Listing } from "../src/lib/screen.ts";
 
 const QUESTION = "# t002 の質問: どちらにするか\n\n## 選択肢\n\n### A: 右に置く\n\n### B: 浮かべる\n\n## 推奨\n\nB。理由。\n";
 const NOW = Date.parse("2026-12-05T01:00:00Z");
@@ -25,7 +25,7 @@ esac
 `;
 
 // 報告済み・あなた待ち（質問あり）・作業中・止まった thread を 1 つずつ持つ project
-async function makeProject(root) {
+async function makeProject(root: string) {
   const project = join(root, "project");
   const hc = join(root, "hc");
   await mkdir(join(hc, "bin"), { recursive: true });
@@ -60,9 +60,9 @@ async function makeProject(root) {
 }
 
 // 読んだ項目のうち、値に無いものの道筋（threads[].model など）を missing に足す。同じ値には同じ Proxy を返す（=== で比べる所のため）
-function recording(value, path, missing, cache = new WeakMap()) {
+function recording<T>(value: T, path: string, missing: Set<string>, cache = new WeakMap<object, unknown>()): T {
   if (value === null || typeof value !== "object") return value;
-  if (cache.has(value)) return cache.get(value);
+  if (cache.has(value)) return cache.get(value) as T;
   const proxy = new Proxy(value, {
     get(target, key, receiver) {
       const got = Reflect.get(target, key, receiver);
@@ -86,16 +86,16 @@ test("本物の pj ls --json の一覧で、TUI が読む項目はすべて一�
     const { stdout } = await promisify(execFile)(PJ, ["ls", project, "--json"], {
       env: { ...process.env, PATH: `${join(hc, "bin")}:${process.env.PATH}`, FAKE_HC_DIR: hc },
     });
-    const listing = JSON.parse(stdout);
+    const listing: Listing = JSON.parse(stdout);
     // 一覧が 4 つの見出しに分かれていないと、描かない行の項目を確かめられない
     assert.deepEqual(listing.threads.map((x) => `${x.id} ${x.tab} ${x.group}`), [
       "t002 要対応 あなた待ち", "t003 作業中 作業中", "t001 対応完了 報告済み", "t004 対応完了 停止",
     ]);
 
-    const missing = new Set();
+    const missing = new Set<string>();
     const s = new Screen({ project, chalk: new Chalk({ level: 0 }) });
     s.setListing(recording(listing, "listing", missing));
-    const shown = [];
+    const shown: string[] = [];
     const draw = () => shown.push(...s.render(100, 30, NOW).lines);
     // どのタブも、どの行も選んで描く（選んだ行だけ出す項目がある）
     for (const tab of ["1", "2", "3", "4"]) {

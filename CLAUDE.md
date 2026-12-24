@@ -10,5 +10,6 @@
 - 手元では、変えた所に関係するテストだけを名前で絞って流す: `core/tests/run.sh <テスト名の一部>...`（例: `core/tests/run.sh test_cleanup`）
 - 単体テストは手元で全部流してよい
   - `bun test core/tests`（中核。`core/tests/*.test.mjs`・`*.test.ts`）
-  - `node --test tui/tests/*.test.mjs`
+  - `node --test tui/tests/*.test.ts`
 - 中核の bin の TypeScript の型の検査: `pnpm -C core install` の後に `pnpm -C core typecheck`
+- 一覧の画面（`tui/`）の型の検査: `pnpm -C tui install` の後に `pnpm -C tui typecheck`
