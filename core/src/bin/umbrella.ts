@@ -34,7 +34,7 @@ function main(args: string[]): void {
   const [dir, given] = args;
   const path = resolve(dir, "project.json");
   const nextActions = resolve(dir, "next-actions.md");
-  // project は open が <repo>/.local/<置き場>/<name> に作る（置き場は _lib.sh の data_dir_of）。symlink を
+  // project は open が <repo>/.local/<置き場>/<name> に作る（置き場は open.ts の dataDirOf）。symlink を
   // たどらずに字の上で上がる（.local が元の checkout への symlink の worktree でも、worktree の repo を指す）
   const repoRoot = resolve(dir, "../../..");
   const config = readProjectConfig(path);

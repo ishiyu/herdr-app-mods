@@ -1,7 +1,5 @@
 // 起動する claude の skill の一覧で、説明を残す skill のほかを名前だけにする settings（skillOverrides）と、thread の会話の記録から
-// 覚える skill の名前。withKeptSkills と threadSkillNamesSeenFile は _lib.sh の with_kept_skills・THREAD_SKILL_NAMES_SEEN の写しで、
-// bash の open が使うので bash の側も残る。変えるときは両方を直す。
-// なぜ名前だけにするか・名前をどこから集めるか・user 設定の skillOverrides を渡さない理由は _lib.sh の with_kept_skills の説明のとおり
+// 覚える skill の名前。thread の起動（launch-thread.ts）と coordinator の起動（open.ts）が使う
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
@@ -10,7 +8,7 @@ import { linesContaining, readTranscriptAfter, transcriptOf } from "./transcript
 type Settings = Record<string, unknown>;
 
 // XDG_CONFIG_HOME・XDG_STATE_HOME を見るのは、テストに手元のファイルを読ませないため。bash の ${X:-…} と同じく空なら既定に戻す。
-// _lib.sh の定数と違い、呼ぶたびに環境から決める（単体テストが 1 つのプロセスで置き場を替えるため）
+// 呼ぶたびに環境から決める（単体テストが 1 つのプロセスで置き場を替えるため）
 
 // thread の skill の一覧で説明を残す skill を 1 行に 1 つ書いたファイル（user が手で書く）。載せていない skill は説明を外して名前だけに
 // する。一覧の説明は thread の毎回の入力に載るので、新しく足した skill が何もしなくても入力を増やさないようにする。名前だけの skill も、
@@ -19,8 +17,9 @@ export function threadSkillsFile(): string {
   return `${process.env.XDG_CONFIG_HOME || `${process.env.HOME}/.config`}/local-projects/thread-skills.txt`;
 }
 
-// thread の会話の記録の skill の一覧に出た名前（_lib.sh の THREAD_SKILL_NAMES_SEEN）。組み込みの skill はファイルから列挙できないので、
-// 記録から覚える
+// thread の会話の記録の skill の一覧に出た名前（thread の起動が rememberThreadSkillNames で足す）。Claude Code の組み込みの skill は
+// ファイルから列挙できないので、記録から覚える。覚える前（Claude Code の更新で増えた組み込みの skill を初めて見る thread）は説明つきで載る。
+// coordinator（open）も読む（組み込みの skill は coordinator と thread で同じ）
 export function threadSkillNamesSeenFile(): string {
   return `${process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`}/local-projects/thread-skill-names.txt`;
 }
@@ -43,7 +42,13 @@ function skillFolders(dir: string): string[] {
 }
 
 // <作業フォルダ> で起動する claude から見える skill のうち、<説明を残す skill のファイル> に無いものを名前だけ（name-only）にする
-// skillOverrides を <settings> に足して返す。名前が 1 つも無ければ settings をそのまま返す。
+// skillOverrides を <settings> に足して返す。skillOverrides には全部をまとめて指定する書き方が無く、キーは skill の名前の完全一致
+// だけなので、名前を集める。集めるのは user の skill・claude.ai から同期した skill（anthropic-skills:<名前>）・作業フォルダから git の
+// 最上位までの .claude/skills（claude が起動時に読む範囲）・threadSkillNamesSeenFile。claude が使う名前は front matter の name ではなく
+// フォルダ名。plugin の skill には skillOverrides が効かない。
+// user 設定の skillOverrides に書かれた skill は渡さない。--settings の値が skill ごとに勝つので、user が隠した skill
+// （user-invocable-only・off）を一覧に出してしまう。project の設定は作業フォルダの .claude のものだけが読まれ、thread と
+// coordinator の作業フォルダには無い。名前が 1 つも無ければ settings をそのまま返す。
 // 読めないファイルがあれば、<何の一覧> を組み立てられないことと <止めたことと対応> を stderr に出して null
 export function withKeptSkills(settings: Settings, keepFile: string, workDir: string, what: string, stopped: string): Settings | null {
   const config = process.env.CLAUDE_CONFIG_DIR || `${process.env.HOME}/.claude`;

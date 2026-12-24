@@ -141,7 +141,7 @@ thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submit
 
 ## local projects の置き場の名前の変更
 
-project と repo 固有の決まりの置き場は `<repo>/.local/local-projects/`。`bin/open` は、`.local/local-projects/` があればそこを、無くて名前を変える前の置き場があればそちらを使い、どちらも無ければ `.local/local-projects/` を作る（`bin/_lib.sh` の `data_dir_of`）。置き場を移す前の repo で新しい名前の側に project や決まりの雛形を作ると、一覧と thread の prompt が新しい側の空の雛形を先に読み、user が前の置き場に書いた repo 固有の決まりが隠れるため。
+project と repo 固有の決まりの置き場は `<repo>/.local/local-projects/`。`bin/open` は、`.local/local-projects/` があればそこを、無くて名前を変える前の置き場があればそちらを使い、どちらも無ければ `.local/local-projects/` を作る（`core/src/bin/open.ts` の `dataDirOf`）。置き場を移す前の repo で新しい名前の側に project や決まりの雛形を作ると、一覧と thread の prompt が新しい側の空の雛形を先に読み、user が前の置き場に書いた repo 固有の決まりが隠れるため。
 
 名前の変更の段 2 では、送る側も新しい名前にした。plugin は `pj`（command は `/pj:clear` など）、見張りと補助のスクリプトの知らせの目印は `[local-projects …]`、coordinator・thread の claude に渡すテレメトリの属性（`OTEL_RESOURCE_ATTRIBUTES`）の鍵は `local_projects.project`・`local_projects.thread`・`local_projects.role`。受け取る側は前の名前も受け付ける（段 3 の #38 で外す）。
 
@@ -267,12 +267,12 @@ claude.ai の connector（Datadog・Slack・Claude Docs など）は、使わな
 
 coordinator と opus の thread は、Opus 5.5（`claude-opus-5-5`）・effort high で動く。`--model opus` は Claude Code が決める最新の Opus を指すので、`bin/open`（coordinator）と thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）が `--settings` の `env` に `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5` を渡して、opus の指す先を 5.5 に固定する。
 
-- 値は `PINNED_OPUS_MODEL` に書く。bash の側（`bin/_lib.sh`。`open` が使う）と TS の側（`core/src/lib/launch-thread.ts`。thread の起動の `start`・`message` が使う）の 2 か所にあり、変えるときは両方を直す
+- 値は `core/src/lib/launch-thread.ts` の `PINNED_OPUS_MODEL` に書く。coordinator の起動（`core/src/bin/open.ts`）と thread の起動の `start`・`message` が使う
 - `--model opus` と `thread.json` の `model`（`opus`）は変えない。`start` の `--model` が受け付ける値、effort の組、一覧と `thread-count` の model の表示はそのまま
 - sonnet の thread にも同じ env を渡すが、この env は opus の指す先だけを変えるので、sonnet の版は変わらない
 - `--settings` の `env` は、coordinator と thread が Bash で起動したプロセスにも引き継がれる。`next-actions`・`cleanup` の `claude -p`（haiku）も受け取るが、haiku の版は変わらない。coordinator・thread が Bash で `claude --model opus` を起動すると、その claude も 5.5 で動く
 - 効くのは、開き直した coordinator と、次に起動・再開する thread から。model が変わったターンは会話の cache を読めず、会話の全体を書き直す分だけ費用が増える（取り込んだ後に開き直した coordinator と、再開した thread の最初のターン）
-- 新しい Opus に戻すときは、`PINNED_OPUS_MODEL`（`bin/_lib.sh` と TS の側の `core/src/lib/launch-thread.ts`）の値を変えるか、`bin/open` と `core/src/lib/launch-thread.ts` の `launchThread` の `--settings` の `env` から `ANTHROPIC_DEFAULT_OPUS_MODEL` を消す
+- 新しい Opus に戻すときは、`PINNED_OPUS_MODEL`（`core/src/lib/launch-thread.ts`）の値を変えるか、`core/src/bin/open.ts` と `core/src/lib/launch-thread.ts` の `launchThread` の `--settings` の `env` から `ANTHROPIC_DEFAULT_OPUS_MODEL` を消す
 
 ## local projects の thread の skill の一覧
 

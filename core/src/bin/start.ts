@@ -32,6 +32,7 @@ import { launchThread, threadEffort } from "../lib/launch-thread.ts";
 import { newThreadDir } from "../lib/new-thread-dir.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { repoCheckoutOf } from "../lib/repo-checkout.ts";
+import { rulesDir } from "../lib/rules-dir.ts";
 import { renderPrompt } from "./render-prompt.ts";
 
 // prompt の {bin} と許可の規則・hook の command のパスを作る。本体の .ts の場所から決めるので、古いパス（repo の symlink
@@ -121,9 +122,7 @@ function main(args: string[]): void {
   copyFileSync(a.brief, `${dir}/brief.md`);
   // brief.md にも書く。最初のメッセージが取り消されたとき、thread は brief.md を読んで着手する
   appendFileSync(`${dir}/brief.md`, concurrentThreadsSection(a.project, a.handoffFrom === "" ? [id] : [id, a.handoffFrom]));
-  // 決まりのフォルダは _lib.sh の RULES_DIR と同じ置き場。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
-  const rulesDir = `${process.env.XDG_CONFIG_HOME || `${process.env.HOME}/.config`}/local-projects`;
-  writeFileSync(`${dir}/system-prompt.md`, renderPrompt(`${MOD_DIR}/prompts/thread.md`, { bin: `${MOD_DIR}/bin`, project: a.project, rulesDir, repos }));
+  writeFileSync(`${dir}/system-prompt.md`, renderPrompt(`${MOD_DIR}/prompts/thread.md`, { bin: `${MOD_DIR}/bin`, project: a.project, rulesDir: rulesDir(), repos }));
   // 会話の id を起動時に決めておく。terminal が消えた後に message が --resume で起こすときに使う
   const session = newSessionId();
 

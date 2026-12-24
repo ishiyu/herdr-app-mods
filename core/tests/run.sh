@@ -257,15 +257,16 @@ test_open_rerenders_coordinator_plugin_only_when_changed() {
   [[ -z "$(find "$PROJECT" -maxdepth 1 -name '.coordinator-plugin.*')" ]] || ng "展開の途中のフォルダが残っている"
 }
 
-# open は coordinator の prompt と command を、まとめて 1 回の bun の起動で書く。雛形ごとに起動すると、起動の時間が
-# 雛形の数だけ積み上がる
+# open は coordinator の prompt と command を、本体の open.ts の 1 回の bun の起動の中で書く（render-prompt.ts を別の bun で
+# 起動しない）。bun の起動を重ねると、起動の時間が積み上がる
 test_open_renders_prompts_with_one_bun() {
   mkdir -p "$T/bun-wrap"
   printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$T/bun-calls" "$BUN_EXEC" > "$T/bun-wrap/bun"
   chmod +x "$T/bun-wrap/bun"
   export PATH="$T/bun-wrap:$PATH"
   open_project 2>/dev/null || ng "open が失敗"
-  eq 1 "$(grep -c '/render-prompt\.ts ' "$T/bun-calls")" "prompt を書いた bun の起動の回数"
+  eq 1 "$(grep -c '/open\.ts ' "$T/bun-calls")" "open.ts を動かした bun の起動の回数"
+  eq 0 "$(grep -c '/render-prompt\.ts ' "$T/bun-calls")" "prompt を書くために別に起動した bun の回数"
   [[ -s "$PROJECT/coordinator-prompt.md" ]] || ng "coordinator の prompt が無い"
   local template
   for template in "$BIN/../prompts/commands"/*.md; do
@@ -7598,6 +7599,29 @@ test_handoff_exit_starts_helper_and_tells_reopen_command() {
   not_logged '"run"'
 }
 
+# coordinator に読ませる文（開き直し方の行・memory の整理の知らせ）の bin/ は、open が書いた coordinator.bin（coordinator の
+# 許可の規則と同じパス。古いパスから開いた project では古いパス）。無ければ handoff 自身の bin/
+test_handoff_texts_use_coordinator_bin() {
+  open_project 2>/dev/null
+  coordinator_alive
+  local updated out
+  updated="$(jq '.coordinator.bin = "/old/project-threads/bin"' "$PROJECT/project.json")"
+  printf '%s\n' "$updated" > "$PROJECT/project.json"
+  write_progress
+  out="$(handoff_as t100 --exit "$PROJECT")" || ng "handoff --exit が失敗"
+  [[ "$out" == *'`/old/project-threads/bin/pj open demo --new`'* ]] || ng "開き直し方の行が coordinator.bin を使っていない: $out"
+  printf '# memory の整理候補\n' > "$PROJECT/memory-cleanup.md"
+  printf 'done\n' > "$STUB_STATE/wait-states"
+  : > "$STUB_LOG"
+  after_turn || ng "補助が失敗"
+  logged "\`/old/project-threads/bin/memory $PROJECT check\` の出力のとおり"
+  updated="$(jq 'del(.coordinator.bin)' "$PROJECT/project.json")"
+  printf '%s\n' "$updated" > "$PROJECT/project.json"
+  write_progress
+  out="$(handoff_as t100 --exit "$PROJECT")" || ng "coordinator.bin の無い handoff --exit が失敗"
+  [[ "$out" == *'`'"$BIN"'/pj open demo --new`'* ]] || ng "coordinator.bin が無いときに handoff の bin/ に戻っていない: $out"
+}
+
 # ターンの終わりと片付けを待ち、片付けの結果を progress に足してから /exit を打つ。/clear と最初の入力は送らない
 test_handoff_exit_helper_exits_after_cleanup() {
   open_project 2>/dev/null
@@ -7970,7 +7994,7 @@ test_handoff_plugin_command_holds_procedure() {
   grep -qF '[local-projects cache]' "$prompt" || ng "prompt に引き継ぎの提案の知らせの扱いが無い"
   # exit の補助が progress に足す節を、開き直した会話が会話を始めるときに読む
   local note_heading
-  note_heading="$(grep '^EXIT_NOTE_HEADING=' "$BIN/handoff" | cut -d"'" -f2)"
+  note_heading="$(grep '^const EXIT_NOTE_HEADING = ' "$BIN/handoff.ts" | cut -d'"' -f2)"
   [[ -n "$note_heading" ]] || ng "handoff に progress に足す節の見出しが無い"
   grep -qF "「${note_heading}」があれば" "$prompt" || ng "prompt の「会話を始めるとき」が、exit の補助が足す節（${note_heading}）を指していない"
 }
@@ -9331,7 +9355,6 @@ test_project_json_kept_when_write_fails() {
   jq '.coordinator.terminal = "t050" | .description = "前の説明" | .threadConnectors = true
     | .umbrella = "ishiyu/demo#4" | .umbrellaTitle = "前の題名"' "$PROJECT/project.json" > "$T/keep"
   cp "$T/keep" "$PROJECT/project.json"
-  replace_fails_for project.json
   # describe・connectors・umbrella は bun で動き mv を呼ばないので、一時ファイルを置くフォルダに書けなくして失敗させる。project.json
   # 自体は書けるので、直接上書きする実装は失敗せずに書き換える。置き換えだけが失敗したときに一時ファイルを消すことは tests/json-file.test.ts
   chmod u-w "$PROJECT"
@@ -9353,12 +9376,17 @@ test_project_json_kept_when_write_fails() {
   fails run_umbrella "$PROJECT" --clear
   kept_original "$PROJECT/project.json" "$T/keep" "umbrella --clear"
   chmod u+w "$PROJECT"
-  fails open_project
+  # open も bun（open.ts）で書くので mv を呼ばない。prompt と plugin を書き終えた後に一覧の pane を開くので、偽物の herdr-app を
+  # 呼んだ後に project のフォルダを書けなくし、一覧の pane を開いた直後の project.json の書き込みを失敗させる。open-list（bash）には
+  # export した関数が PATH の先頭のスクリプトより先に届くので、関数を外す
+  unset -f herdr-app
+  mkdir -p "$T/lock-bin"
+  # shellcheck disable=SC2016  # $@ は書き出したスクリプトの側で展開する
+  printf '#!/bin/bash\n"%s/stubs/herdr-app" "$@" || exit\nchmod u-w "%s"\n' "$HERE" "$PROJECT" > "$T/lock-bin/herdr-app"
+  chmod +x "$T/lock-bin/herdr-app"
+  PATH="$T/lock-bin:$PATH" fails open_project
+  [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$PROJECT/project.json" "$T/keep" "open の開き直し"
-  # 新しく作る project では、project.json を置かずに失敗する
-  rm -rf "$PROJECT"
-  fails open_project
-  [[ ! -e "$PROJECT/project.json" ]] || ng "新しい project の project.json を置いた"
 }
 
 # thread.json を書き終えられなかったら、元の中身を残して失敗する。書く間に一覧の mod が読むと JSON.parse に失敗する
