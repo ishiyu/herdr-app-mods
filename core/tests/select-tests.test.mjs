@@ -79,12 +79,10 @@ render() {
 const files = {
   [RUN_SH]: runSh,
   [LIB]: lib,
-  "core/src/bin/_host.sh": "host_run_child() {\n  hc run -- \"$@\"\n}\n",
   "core/src/bin/open": `source "$MOD_DIR/bin/_lib.sh"
 SETTINGS="Bash($MOD_DIR/bin/message *) Bash($MOD_DIR/bin/cleanup *)"
 render
 mkdir -p "$PROJECT_DIR/memory"
-host_run_child "$PROJECT_DIR" "$MOD_DIR/bin/watch" "$PROJECT_DIR"
 `,
   "core/src/bin/message": `source "$MOD_DIR/bin/_lib.sh"
 "$MOD_DIR/bin/report" x
@@ -166,9 +164,8 @@ test("ほかの bin のスクリプトから呼ばれるスクリプトは、呼
   assert.deepEqual(got.tests, ["test_message_sends"]);
 });
 
-test("許可の規則の文字列・host_run_child で起動するスクリプト・project の下の同じ名前のフォルダは参照に数えない", () => {
-  // open は message と cleanup を Bash(... *) の形で書くだけ、watch は host_run_child で起動するだけ
-  assert.deepEqual(run(["core/src/bin/watch"]).tests, ["test_watch_once"]);
+test("許可の規則の文字列・project の下の同じ名前のフォルダは参照に数えない", () => {
+  // open は message と cleanup を Bash(... *) の形で書くだけ
   assert.deepEqual(run(["core/src/bin/memory"]).tests, ["test_memory_lists"]);
   assert.deepEqual(run(["core/src/bin/message"]).tests, ["test_message_sends"]);
 });

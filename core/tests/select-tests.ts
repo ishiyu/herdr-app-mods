@@ -183,15 +183,12 @@ export function referrersOf(units: Unit[], targets: string[]): { reached: Set<st
   return { reached, direct };
 }
 
-// 参照を探す本文。シェルのコメントの行を除き、host_run_child の引数を外す。host_run_child は hc run で別の
-// terminal の子として起動するだけで、テストの偽の hc は引数を記録するだけなので、渡したスクリプトはテストで動かない
-// （open が起動する watch を数えると、watch から呼ぶ cleanup などの変更まで open を使う 300 件余りに広がる）
+// 参照を探す本文。シェルのコメントの行を除く
 function referenceText(path: string, text: string): string {
   if (/\.m?js$/.test(path)) return text;
   return text
     .split("\n")
     .filter((line) => !/^\s*#/.test(line))
-    .map((line) => line.replace(/(\bhost_run_child\b(?!\(\))).*/, "$1"))
     .join("\n");
 }
 
