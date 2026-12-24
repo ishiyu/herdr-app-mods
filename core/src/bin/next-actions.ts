@@ -170,7 +170,7 @@ function runClaude(
 async function main(args: string[]): Promise<void> {
   if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ>"]);
   const projectDir = resolve(args[0]);
-  // project は open が <repo>/.local/<置き場>/<name> に作る（置き場は _lib.sh の data_dir_of）
+  // project は open が <repo>/.local/<置き場>/<name> に作る（置き場は open.ts の dataDirOf）
   const repoRoot = resolve(projectDir, "../../..");
   const report = `${projectDir}/next-actions.md`;
   const lock = `${projectDir}/next-actions.lock`;

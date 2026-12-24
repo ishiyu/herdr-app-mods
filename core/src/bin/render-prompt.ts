@@ -1,5 +1,5 @@
-// prompt の雛形の印を置き換えて書き出す。open は coordinator の prompt と command 7 個を、1 回の bun の起動で書く
-// （雛形ごとに起動すると、起動の時間が雛形の数だけ積み上がる）。handoff は 1 組で呼ぶ。start は bun をもう 1 回起動せず、renderPrompt を import して書く。
+// prompt の雛形の印を置き換えて書き出す。open・handoff・start は bun をもう 1 回起動せず、renderPrompt を import して書く。
+// CLI は元と先の組を並べて渡すと、1 回の起動で全部書く（雛形ごとに起動すると、起動の時間が雛形の数だけ積み上がる）。
 // 多バイトの字は 1 字として扱う。出力のバイト列は tests/render-prompt.test.mjs の期待に固定してある。
 //
 // usage: bun render-prompt.ts <bin のフォルダ> <project のフォルダ> <決まりのフォルダ> <repo の数> [<repo>...] <元> <先> [<元> <先>...]
@@ -15,7 +15,7 @@ import { policyPathsOf } from "../state.js";
 export type Context = {
   bin: string;
   project: string;
-  // 決まりのフォルダ（_lib.sh の RULES_DIR）。設定のフォルダの名前を 1 か所で決めるため、ここで組み立て直さない
+  // 決まりのフォルダ（rules-dir.ts の rulesDir）。設定のフォルダの名前を 1 か所で決めるため、ここで組み立て直さない
   rulesDir: string;
   // thread 用の決まりを写す repo の元の checkout
   repos: string[];

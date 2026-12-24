@@ -1,5 +1,5 @@
-// prompt の雛形の置き換え（bin/render-prompt.ts）。期待のバイト列は、前の bash の版（_lib.sh の render_prompt）を UTF-8 の locale で
-// 呼んだ出力から作った。open・start を通した書き出しは tests/run.sh の test_open_and_start_write_multibyte_prompts_unchanged など
+// prompt の雛形の置き換え（bin/render-prompt.ts）。期待のバイト列は、coordinator・thread がこれまで受け取ってきた prompt と同じに
+// 固定してある（多バイトの字を 1 字として扱う）。open・start を通した書き出しは tests/run.sh の test_open_and_start_write_multibyte_prompts_unchanged など
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";

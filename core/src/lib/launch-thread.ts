@@ -1,5 +1,5 @@
 // thread の claude を host の terminal で起動し、最初のターンが始まったことを確かめる。start と message の再開が使う。
-// PINNED_OPUS_MODEL・UNUSED_TOOLS は _lib.sh の同じ名前の値の写しで、bash の open が使うので bash の側も残る。変えるときは両方を直す
+// PINNED_OPUS_MODEL・UNUSED_TOOLS は coordinator の起動（open.ts）も使う
 import { readFileSync, rmSync, statSync } from "node:fs";
 import { claudeConfigDirOf } from "./claude-config.ts";
 import { inputBoxOf, screenOf, sleepSeconds } from "./claude-terminal.ts";
@@ -11,11 +11,17 @@ import { clearCurrentReport, INPUT_ID_FILE, INPUT_SIZE_FILE } from "./report-mar
 import { rememberThreadSkillNames, threadSkillNamesSeenFile, withThreadSkills } from "./skill-overrides.ts";
 import { linesContaining, readTranscriptAfter, transcriptOf } from "./transcript.ts";
 
-// coordinator（open）と thread の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。なぜ env で固定するか・
-// 戻し方は _lib.sh の PINNED_OPUS_MODEL の説明のとおり
+// coordinator（open）と thread の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。
+// --model opus は Claude Code が決める最新の Opus を指すので、版を固定するためにこの env で opus の指す先を差し替える。
+// --model と thread.json の model は opus のまま残すので、受け付ける model・effort の組・一覧の表示は変わらない。
+// sonnet の thread にも同じ設定を渡すが、この env は opus の指す先だけを変えるので sonnet の版は変わらない。
+// model を変えたターンは会話の cache を読めず全体を書き直す（開き直した coordinator・再開した thread の最初のターン）。
+// 新しい Opus に戻すときは、この値を変えるか、env の欄ごと消す
 export const PINNED_OPUS_MODEL = "claude-opus-5-5";
-// coordinator と thread の claude から外す組み込みのツール。--disallowedTools は可変長の引数で後ろの位置引数まで飲み込むので、
-// 渡すときは直後に別のオプションを置く
+// coordinator（open）と thread の claude から外す組み込みのツール。coordinator と thread では一度も使われていないのに、定義が
+// API 呼び出しのたびの入力に載る。外す前に始めた会話も、再開（--resume・--continue）すると外れる。
+// --disallowedTools は可変長の引数で、後ろの位置引数まで飲み込む（thread の最初のメッセージが deny のルールとして読まれ、thread が
+// 入力待ちで止まる）ので、渡すときは直後に別のオプションを置く
 export const UNUSED_TOOLS = "Workflow,ScheduleWakeup,ReportFindings,ListAgents,ShareOnboardingGuide";
 // 常駐の thread（start の --lean）の claude から、UNUSED_TOOLS のほかに外すツール。Skill を外すと skill の一覧も、Agent を外すと
 // agent の一覧も載らない。--disable-slash-commands でも skill の一覧は消えるが、画面の /exit まで効かなくなるので使わない。

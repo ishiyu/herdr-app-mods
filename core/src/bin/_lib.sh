@@ -1,47 +1,8 @@
-# open / handoff / cleanup / watch など、bash のコマンドが source する共通の関数。単体では実行しない。
+# answer / cleanup / pj / pr-watch / turn-stopped など、bash のコマンドが source する共通の関数。単体では実行しない。
 # shellcheck shell=bash
 
 # shellcheck source=SCRIPTDIR/_host.sh
 source "${BASH_SOURCE[0]%/*}/_host.sh"
-
-# 全 project 共通の決まり（user が手で書く。無くてもよい）のフォルダ。coordinator-rules.md は coordinator だけが従い、
-# thread-rules.md は thread が従う（start が thread の prompt に写す）。repo 固有は <repo の元の checkout> の置き場（data_dir_of）の
-# repo-coordinator-rules.md と repo-thread-rules.md（読む順は state.js の policyPathsOf）。
-# XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため。start（bun）は core/src/bin/start.ts で同じ置き場を組み立てるので、
-# 変えるときは両方を直す
-RULES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects"
-
-# 雛形の印を置き換えて prompt を書き出す。claude に渡すコマンドとファイルを絶対パスで示すため。本体と印の意味は render-prompt.ts。
-# 元と先の組を並べて渡すと、bun を 1 回だけ起動して全部書く。<repo> は thread 用の決まりを写す repo の元の checkout（thread の prompt だけ）
-render_prompt() { # <bin のフォルダ> <project のフォルダ> <repo の数> [<repo>...] <元> <先> [<元> <先>...]
-  bun "${BASH_SOURCE[0]%/*}/render-prompt.ts" "$1" "$2" "$RULES_DIR" "${@:3}"
-}
-
-# project memory の索引（memory/MEMORY.md）の 1 行の要約の上限の文字数。handoff と memory が数える。
-# ここから memory_index_entries までは memory（bun）が core/src/lib/memory-index.ts の写しを使うので、変えるときは両方を直す
-# shellcheck disable=SC2034  # source する handoff が使う
-SUMMARY_MAX_CHARS=120
-# 索引の行（`- [題名](<名前>.md) — <要約>`）を読む jq の定義。entry は索引の行でなければ何も返さない。summary_of は rest から
-# 先頭の — と前後の空白を除いた要約で、題名とリンクは数えない。数えるのは jq の length（Unicode の文字単位）。bash 3.2 の ${#var} は
-# C locale で、macOS の awk の length は常にバイト数になる
-# shellcheck disable=SC2034  # source する handoff が使う
-MEMORY_INDEX_JQ='
-  def entry: capture("^(?<prefix>\\s*- \\[.*?\\]\\((?<link>[^)]*)\\))(?<rest>.*)$");
-  def summary_of: sub("^\\s*(—\\s*)?"; "") | sub("\\s+$"; "");'
-
-# memory の整理の候補のファイルの名前（project のフォルダの中）。handoff が起動した thread が書き、memory が読む。
-# .local の *.md なので、一覧の pane の Docs タブにも出る
-# shellcheck disable=SC2034  # source する handoff が使う
-MEMORY_CANDIDATES_FILE=memory-cleanup.md
-# 前の memory の整理を終えた時点の索引の行数を書くファイルの名前（project のフォルダの中。数字 1 つの 1 行）。handoff が整理の
-# thread を起動するときと、memory apply が候補を行ったときに書き、handoff が前の整理から増えた行数を数えるのに読む
-# shellcheck disable=SC2034  # source する handoff が使う
-MEMORY_TIDIED_FILE=memory-tidied
-
-# 索引の行の数を stdout に出す
-memory_index_entries() { # <索引のファイル>
-  jq -Rn "$MEMORY_INDEX_JQ"'[inputs | entry] | length' "$1"
-}
 
 # project の Claude の設定フォルダ（project.json の claudeConfigDir。bin/open の --config-dir が書く）を REPLY に入れる。
 # 欄が無ければ空で、既定のアカウントを表す。既定のアカウントには CLAUDE_CONFIG_DIR を付けない。~/.claude を明示して付けても、
@@ -54,7 +15,7 @@ claude_config_dir_of() { # <project のフォルダ>
 
 # project が設定フォルダを持つなら、このスクリプトと子の環境の CLAUDE_CONFIG_DIR にする。会話の記録（transcript_of）・
 # auto-memory の索引・skill の一覧を、project の claude が書くフォルダで引き、子の claude -p（cleanup の要約など）を同じ
-# アカウントで動かすため。見張り（watch）と handoff の補助は hc run で起動され、呼び出し元の環境変数を受け取らない。
+# アカウントで動かすため。hc run で起動されたもの（見張りなど）は、呼び出し元の環境変数を受け取らない。
 # 持たない project では環境に触れない（coordinator の環境は open が外し、hc run の子にはもともと無い）
 use_claude_config_of() { # <project のフォルダ>
   claude_config_dir_of "$1" || return 1
@@ -186,18 +147,6 @@ show_report_or_warn() { # <terminal> [<status> <時刻>]
   fi
 }
 
-# repo の project と repo 固有の決まりを置くフォルダ（置き場）を REPLY に入れる。新しい名前（.local/local-projects）があればそれ、
-# 無くて古い名前（.local/hc-projects）があればそれ、どちらも無ければ新しい名前（作るのは呼び出し側）。置き場を移す前の repo で
-# 新しい名前の側に project や決まりの雛形を作ると、state.js の policyPathsOf が新しい側を先に読み、user が古い側に書いた
-# repo 固有の決まりが空の雛形に隠れる。open が project のフォルダと決まりの雛形の両方をここで決める
-data_dir_of() { # <repo>
-  if [[ ! -d "$1/.local/local-projects" && -d "$1/.local/hc-projects" ]]; then
-    REPLY="$1/.local/hc-projects"
-  else
-    REPLY="$1/.local/local-projects"
-  fi
-}
-
 # hc の draft_wait の既定値（秒）。hc send は、人の書きかけがあると、人がそれを送るか消すまで、最後の打鍵からこの秒数まで待つ。
 # user が ~/.config/herdr-core/config.toml の draft_wait を延ばしたら、ここも合わせる。短いままだと、退避した後も hc send が
 # 待ち続け、その間に人が新しく打って送ると、claude が戻した書きかけに本文がつながる。
@@ -324,7 +273,7 @@ send_now_keeping_draft() { # <terminal> <本文>
 
 # 会話の記録ファイルのパスを返す。無ければ失敗する。
 # 場所は作業フォルダから作る名前の規則に依存させず、会話の id で探す。
-# 設定フォルダは、ここと render-prompt.ts の auto-memory の索引・with_kept_skills のどれも CLAUDE_CONFIG_DIR から引く。
+# 設定フォルダは、ここと render-prompt.ts の auto-memory の索引・skill-overrides.ts の withKeptSkills のどれも CLAUDE_CONFIG_DIR から引く。
 # project が設定フォルダを持つときは、呼び出すスクリプトが先に use_claude_config_of で入れておく。
 # TS の写しは core/src/lib/transcript.ts の transcriptOf。変えるときは両方を直す
 transcript_of() { # <会話の id>
@@ -391,19 +340,11 @@ format_tokens() { # <トークン数>
   jq -nr --argjson t "$1" 'if $t >= 100000 then "\($t / 1000 | round)k" elif $t >= 1000 then "\($t / 100 | round / 10)k" else "\($t)" end'
 }
 
-# coordinator の会話の id を REPLY に入れる。/clear で会話の id が変わるので、open が coordinator に渡す SessionStart hook が
-# 起動・再開・/clear のたびに project の coordinator-session に書く。無ければ失敗する
-# user が coordinator を新しい会話で開き直すときに打つコマンド。handoff --exit が coordinator に伝えさせ、open が claude の
-# 起動の前に画面に出す。open は repo の中で打つ（project のフォルダを git の最上位から決める）。README は bin/pj に pj の
-# alias を付けるよう勧めている（pj open <引数> は bin/open <引数> と同じ）。呼ぶスクリプトが MOD_DIR を決めておく
-reopen_command() { # <project の名前>
-  # shellcheck disable=SC2016  # バッククォートは Markdown のコードの印で、コマンド置換ではない
-  printf '`pj open %s --new`（pj が無ければ `%s/bin/pj open %s --new`。repo の中で打つ）' "$1" "$MOD_DIR" "$1"
-}
-
 # クラウドのセッション（claude.ai の自動実装など）の状態を集める Cloudflare Workers（cloud-session-hub）の設定と、手元用の
 # トークンを入れた Keychain のサービス名。設定は「URL=https://<host>」の 1 行（user が手で書く）。dot-claude の
-# fire-impl-routine.sh と bin/cloud-watch.mjs も同じ場所を読む。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
+# fire-impl-routine.sh と bin/cloud-watch.mjs も同じ場所を読む。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため。
+# ここから cloud_watch_source までの CLOUD_HUB_CONFIG・cloud_hub_url・CLOUD_WATCH_CONFIG・cloud_watch_source は、open（bun）が
+# core/src/lib/cloud-watch-config.ts の写しを使うので、変えるときは両方を直す
 CLOUD_HUB_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cloud-session-hub/config"
 # shellcheck disable=SC2034  # source する pr-watch が使う
 CLOUD_HUB_KEYCHAIN=cloud-session-hub
@@ -459,74 +400,4 @@ human_input_after() { # <会話の記録> <バイト数>
     jq -Rn "$HUMAN_INPUT_JQ_DEFS"'
       any(inputs | fromjson? | select(type == "object" and .isSidechain != true); human_input)')" || return 2
   [[ "$found" == true ]]
-}
-
-# ここから UNUSED_TOOLS までは、thread の起動（start・message。bun）が core/src/lib/launch-thread.ts の PINNED_OPUS_MODEL・
-# UNUSED_TOOLS の写しを使うので、変えるときは両方を直す。
-# coordinator（open）と thread の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。
-# --model opus は Claude Code が決める最新の Opus を指すので、版を固定するためにこの env で opus の指す先を差し替える。
-# --model と thread.json の model は opus のまま残すので、受け付ける model・effort の組・一覧の表示は変わらない。
-# sonnet の thread にも同じ設定を渡すが、この env は opus の指す先だけを変えるので sonnet の版は変わらない。
-# model を変えたターンは会話の cache を読めず全体を書き直す（開き直した coordinator・再開した thread の最初のターン）。
-# 新しい Opus に戻すときは、この値を変えるか、env の欄ごと消す
-PINNED_OPUS_MODEL=claude-opus-5-5
-
-# coordinator（open）と thread の claude から外す組み込みのツール。coordinator と thread では一度も
-# 使われていないのに、定義が API 呼び出しのたびの入力に載る。外す前に始めた会話も、再開（--resume・--continue）すると外れる。
-# --disallowedTools は可変長の引数で、後ろの位置引数まで飲み込む（thread の最初のメッセージが deny のルールとして
-# 読まれ、thread が入力待ちで止まる）ので、渡すときは直後に別のオプションを置く
-UNUSED_TOOLS="Workflow,ScheduleWakeup,ReportFindings,ListAgents,ShareOnboardingGuide"
-
-# thread の会話の記録の skill の一覧に出た名前（thread の起動が足す。core/src/lib/skill-overrides.ts の rememberThreadSkillNames）。
-# Claude Code の組み込みの skill はファイルから列挙できないので、記録から覚える。覚える前（Claude Code の更新で増えた組み込みの skill を
-# 初めて見る thread）は説明つきで載る。coordinator（open）も読む（組み込みの skill は coordinator と thread で同じ）。
-# ここから with_kept_skills までは、thread の起動（bun）が core/src/lib/skill-overrides.ts の threadSkillNamesSeenFile・withKeptSkills の
-# 写しを使うので、変えるときは両方を直す
-THREAD_SKILL_NAMES_SEEN="${XDG_STATE_HOME:-$HOME/.local/state}/local-projects/thread-skill-names.txt"
-
-# <settings の JSON> に、<作業フォルダ> で起動する claude から見える skill のうち <説明を残す skill のファイル> に無いものを
-# 名前だけ（name-only）にする skillOverrides を足して返す。skillOverrides には全部をまとめて指定する書き方が無く、キーは
-# skill の名前の完全一致だけなので、名前を集める。集めるのは user の skill・claude.ai から同期した skill（anthropic-skills:<名前>）・
-# 作業フォルダから git の最上位までの .claude/skills（claude が起動時に読む範囲）・THREAD_SKILL_NAMES_SEEN。claude が使う名前は
-# front matter の name ではなくフォルダ名。plugin の skill には skillOverrides が効かない。
-# user 設定の skillOverrides に書かれた skill は渡さない。--settings の値が skill ごとに勝つので、user が隠した skill
-# （user-invocable-only・off）を一覧に出してしまう。project の設定は作業フォルダの .claude のものだけが読まれ、thread と
-# coordinator の作業フォルダには無い。名前が 1 つも無ければ、どの skill も名前だけになる。
-# 読めないファイルがあれば、<何の一覧> を組み立てられないことと <止めたことと対応> を出して失敗する
-with_kept_skills() { # <settings の JSON> <説明を残す skill のファイル> <作業フォルダ> <何の一覧> <止めたことと対応>
-  local config="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" d="$3" f skill_names=() user_settings=/dev/null seen=/dev/null
-  for f in "$config"/skills/*/SKILL.md; do
-    if [[ -f "$f" ]]; then f="${f%/SKILL.md}" && skill_names+=("${f##*/}"); fi
-  done
-  for f in "$config"/skills/synced/*/*/SKILL.md; do
-    if [[ -f "$f" ]]; then f="${f%/SKILL.md}" && skill_names+=("anthropic-skills:${f##*/}"); fi
-  done
-  while :; do
-    for f in "$d"/.claude/skills/*/SKILL.md; do
-      if [[ -f "$f" ]]; then f="${f%/SKILL.md}" && skill_names+=("${f##*/}"); fi
-    done
-    if [[ -e "$d/.git" || -z "$d" ]]; then break; fi
-    d="${d%/*}"
-  done
-  if [[ -f "$config/settings.json" ]]; then user_settings="$config/settings.json"; fi
-  if [[ -f "$THREAD_SKILL_NAMES_SEEN" ]]; then seen="$THREAD_SKILL_NAMES_SEEN"; fi
-  jq -nc --argjson settings "$1" --rawfile keep "$2" --rawfile seen "$seen" --slurpfile user "$user_settings" '
-    def names: split("\n") | map(sub("#.*"; "") | gsub("^\\s+|\\s+$"; "") | select(. != ""));
-    ([($keep | names[]), ($user[0].skillOverrides // {} | keys[])] | map({key: ., value: true}) | from_entries) as $skip
-    | [$ARGS.positional[], ($seen | names[])] | unique | map(select($skip[.] | not) | {key: ., value: "name-only"}) | from_entries
-    | if . == {} then $settings else $settings + {skillOverrides: .} end
-  ' --args ${skill_names[@]+"${skill_names[@]}"} || {
-    echo "${4}を組み立てられない（${2}・${user_settings}・${seen} のどれかを読めない）ので、${5}" >&2
-    return 1
-  }
-}
-
-# local projects が起動する claude の --settings の env に渡す OTEL_RESOURCE_ATTRIBUTES の値を返す。user の settings.json の env で
-# テレメトリを送ると、event に作業フォルダが付かず、thread・coordinator の会話を手元の対話の会話と見分けられない。--settings の
-# env は user の env と鍵ごとに合わさり、同じ鍵は --settings が勝つ。テレメトリを送らない環境では使われない。
-# 値の区切りは , と = なので、どちらも入らない名前だけを渡す（project の名前は open が英小文字・数字・ハイフンに限り、
-# thread の id は t<番号>）。Claude Code は OTEL_* を Bash の子に渡さないので、thread が Bash から起動した claude -p には付かない
-# （親子は trace でつながる）。next-actions（bun）は core/src/lib/otel.ts の写しを使うので、変えるときは両方を直す
-otel_resource_attributes() { # <project のフォルダ> <local_projects.thread=<id> などの属性>
-  printf 'local_projects.project=%s,%s' "${1##*/}" "$2"
 }

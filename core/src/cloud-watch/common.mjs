@@ -1,5 +1,5 @@
 // クラウドのセッションの知らせの常駐（bin/cloud-watch.mjs）の、読む先（GitHub・Workers）に依らない部品。
-// 設定の読み方は bin/_lib.sh の cloud_watch_source と同じにする（open と pr-watch は bash で同じファイルを読む）。
+// 設定の読み方は bin/_lib.sh の cloud_watch_source と同じにする（pr-watch は bash で、open は lib/cloud-watch-config.ts で同じファイルを読む）。
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

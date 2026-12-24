@@ -1,7 +1,7 @@
-// project memory の索引（memory/MEMORY.md）の読み方と、整理に使うファイルの名前。_lib.sh の SUMMARY_MAX_CHARS・MEMORY_INDEX_JQ・
-// MEMORY_CANDIDATES_FILE・MEMORY_TIDIED_FILE・memory_index_entries の写しで、handoff を移すまで bash の側も残る。
-// jq の版と同じ結果にするため、jq の正規表現の \s は Unicode の White_Space（U+3000・U+0085 を含み U+FEFF を含まない）として
-// \p{White_Space} で書き、文字数は jq の length と同じくコードポイントで数える
+// project memory の索引（memory/MEMORY.md）の読み方と、整理に使うファイルの名前。handoff と memory が使う。
+// 索引の行は `- [題名](<名前>.md) — <要約>`。要約は先頭の — と前後の空白を除いたもので、題名とリンクは数えない。
+// 索引を jq で読んでいたときと同じ結果にするため、jq の正規表現の \s は Unicode の White_Space（U+3000・U+0085 を含み U+FEFF を
+// 含まない）として \p{White_Space} で書き、文字数は jq の length と同じくコードポイントで数える
 import { readFileSync } from "node:fs";
 
 // 索引の 1 行の要約の上限の文字数。handoff と memory が数える

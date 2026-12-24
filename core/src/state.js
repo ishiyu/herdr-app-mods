@@ -245,7 +245,7 @@ export const POLICY_FILES = [
 ];
 
 // repo 固有の決まりのファイルを探すパスを、読む順に返す。置き場は新しい名前（.local/local-projects）に移る途中で、
-// 移す前の repo では bin/open も古い名前の側に雛形を置く（_lib.sh の data_dir_of）。新しい名前にあればそれを、無ければ古い名前を読む。
+// 移す前の repo では bin/open も古い名前の側に雛形を置く（open.ts の dataDirOf）。新しい名前にあればそれを、無ければ古い名前を読む。
 // thread の prompt（bin/render-prompt.ts）と一覧の方針（herdr-mod）が同じ順で読む
 export function policyPathsOf(repo, file) {
   return [`${repo}/.local/local-projects/${file}`, `${repo}/.local/hc-projects/${file}`];
