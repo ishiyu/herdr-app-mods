@@ -68,11 +68,10 @@ const HANDOFF_MIN_TOKENS = 150000;
 
 type Json = Record<string, unknown>;
 
-// jq -er '.<欄>' と同じく、無い・null・false なら投げる
+// jq -er '.<欄>' と同じく、無い・null・false なら投げる（空の文字列は通す）
 function required(object: Json, key: string, path: string): string {
-  const value = jqRawOrEmpty(object[key]);
-  if (value === "") throw new Error(`${path} に ${key} がありません`);
-  return value;
+  if (!present(object[key])) throw new Error(`${path} に ${key} がありません`);
+  return jqRaw(object[key]);
 }
 
 // jq の if <値> then … と同じく、null・false・無いもののほかを真とみなす
@@ -327,34 +326,43 @@ function main(args: string[]): void {
       console.error((e as Error).message);
       console.error(`${threadId} の報告の印（${dir}/${CURRENT_REPORT_FILE}）を消せませんでした。消してください`);
     }
-    const got = hostGet(terminal, "ignore");
-    if (got.ok || got.code !== 3) showReportOrWarn(terminal);
-    // worktree は 1 つの thread だけが記録する。cleanup は thread ごとに記録した worktree を消すので、両方に残すと、
-    // 前の thread を片付けるときに、新しい thread が使っている worktree を消しうる。新しい thread がもう足していても消さないよう、後ろに足す
-    if (hasContent(`${dir}/worktrees.txt`)) {
-      let appended = false;
-      try {
-        appendFileSync(`${newDir}/worktrees.txt`, readFileSync(`${dir}/worktrees.txt`));
-        appended = true;
-      } catch (e) {
-        console.error((e as Error).message);
-        console.error(`${threadId} の worktrees.txt を ${newId} に移せませんでした。手で移してください`);
+    // ここから先で投げても（stat が ENOENT 以外で失敗する、hc を起動できない、など）、新しい thread は起動済みなので、
+    // 理由を出して 3 行の出力（THREAD_ID）まで進める
+    try {
+      const got = hostGet(terminal, "ignore");
+      if (got.ok || got.code !== 3) showReportOrWarn(terminal);
+      // worktree は 1 つの thread だけが記録する。cleanup は thread ごとに記録した worktree を消すので、両方に残すと、
+      // 前の thread を片付けるときに、新しい thread が使っている worktree を消しうる。新しい thread がもう足していても消さないよう、後ろに足す
+      if (hasContent(`${dir}/worktrees.txt`)) {
+        let appended = false;
+        try {
+          appendFileSync(`${newDir}/worktrees.txt`, readFileSync(`${dir}/worktrees.txt`));
+          appended = true;
+        } catch (e) {
+          console.error((e as Error).message);
+          console.error(`${threadId} の worktrees.txt を ${newId} に移せませんでした。手で移してください`);
+        }
+        if (appended) rmSync(`${dir}/worktrees.txt`, { force: true });
       }
-      if (appended) rmSync(`${dir}/worktrees.txt`, { force: true });
-    }
-    // 見張りが控えた PR（prs.json）も worktree と一緒に移す。見張りは引き継いだ thread を見ないので、残すと新しい thread で
-    // 同じ PR を見つけ直し、知らせ済みの変化（merge queue に入った、など）をもう一度知らせる。新しい thread はまだ PR を控えていない
-    if (isFileOrThrow(`${dir}/prs.json`) && !existsSync(`${newDir}/prs.json`)) {
-      try {
-        renameSync(`${dir}/prs.json`, `${newDir}/prs.json`);
-      } catch (e) {
-        console.error((e as Error).message);
-        console.error(`${threadId} の prs.json を ${newId} に移せませんでした。手で移してください`);
+      // 見張りが控えた PR（prs.json）も worktree と一緒に移す。見張りは引き継いだ thread を見ないので、残すと新しい thread で
+      // 同じ PR を見つけ直し、知らせ済みの変化（merge queue に入った、など）をもう一度知らせる。新しい thread はまだ PR を控えていない
+      if (isFileOrThrow(`${dir}/prs.json`) && !existsSync(`${newDir}/prs.json`)) {
+        try {
+          renameSync(`${dir}/prs.json`, `${newDir}/prs.json`);
+        } catch (e) {
+          console.error((e as Error).message);
+          console.error(`${threadId} の prs.json を ${newId} に移せませんでした。手で移してください`);
+        }
       }
-    }
-    closeQuestion();
-    if (claudeRunning && !hostKill(terminal, "ignore").ok) {
-      console.error(`${threadId} の claude（terminal ${terminal}）を止められませんでした。止めてください`);
+      closeQuestion();
+      if (claudeRunning && !hostKill(terminal, "ignore").ok) {
+        console.error(`${threadId} の claude（terminal ${terminal}）を止められませんでした。止めてください`);
+      }
+    } catch (e) {
+      console.error((e as Error).message);
+      console.error(
+        `${newId} を起動しましたが、${threadId} の後始末（報告のラベル・worktrees.txt・prs.json・質問・claude を止める）の途中で止まりました。残った分を手で片付けてください`,
+      );
     }
     console.log(`引き継いで起動 → ${newId} (${newTerminal})（${threadId} はキャッシュ切れのため再開せず。${note}）${chromeNote}`);
     console.log(`以後この件は ${newId} で扱い、${threadId} には送らないでください（user が ${threadId} で答えても ${newId} に送る）`);
@@ -368,7 +376,9 @@ function main(args: string[]): void {
 
   if (claudeRunning && chromeNote === "") {
     // 包むのは wrapped の 1 回だけにする（送り手の印を付けさせると host も包む）。
-    // 送れなければ、印を消さず・質問を閉じずに失敗する
+    // 送れなければ、印を消さず・質問を閉じずに失敗する。hostSendUnsigned はこの後に起こす子（ラベルの hc・close-question）の
+    // 環境からも HC_TERMINAL_ID を外す。いまはどちらも HC_TERMINAL_ID を読まない。送信の後に送り手の印が要る処理を足すなら、
+    // 送る直前で外して直後に戻す形にする
     hostSendUnsigned();
     if (!sendKeepingDraft(terminal, wrapped)) process.exit(1);
     // 答えを送った時点で前の報告は済んだことになる。残すと、一覧が作業の終わった後も「あなた待ち」のままになる

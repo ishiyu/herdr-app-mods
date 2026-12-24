@@ -5291,7 +5291,13 @@ test_message_hands_off_large_thread_after_cache_expires() {
   next_thread t901 "$NEW_SESSION"
   : > "$STUB_LOG"
   local out old="$PROJECT/threads/t001" new="$PROJECT/threads/t002"
+  # 引き継ぎ先の brief を書いた一時フォルダは start の後に消す
+  mkdir -p "$T/tmp"
+  local TMPDIR="$T/tmp" left
+  export TMPDIR
   out="$("$BIN/message" "$PROJECT" t001 "A で進めて")" || ng "message が失敗"
+  left=("$T"/tmp/message-*)
+  [[ ! -e "${left[0]}" ]] || ng "brief の一時フォルダが残っている: ${left[*]}"
   eq "引き継いで起動 → t002 (t901)（t001 はキャッシュ切れのため再開せず。最後の API 呼び出しから 56 分、context 300k）
 以後この件は t002 で扱い、t001 には送らないでください（user が t001 で答えても t002 に送る）
 THREAD_ID=t002" "$out" "出力"
@@ -5485,7 +5491,13 @@ test_message_keeps_thread_when_handoff_start_fails() {
   next_thread t901 "$NEW_SESSION"
   touch "$STUB_STATE/run-dialog"
   : > "$STUB_LOG"
+  # start が失敗して終わるときも、引き継ぎ先の brief を書いた一時フォルダは消す
+  mkdir -p "$T/tmp"
+  local TMPDIR="$T/tmp" left
+  export TMPDIR
   fails "$BIN/message" "$PROJECT" t001 "A で"
+  left=("$T"/tmp/message-*)
+  [[ ! -e "${left[0]}" ]] || ng "brief の一時フォルダが残っている: ${left[*]}"
   [[ "$ERR" == *"TRUST DIALOG SCREEN"* ]] || ng "最後の画面が出ていない: $ERR"
   [[ "$ERR" == *"t001 はそのまま残しています（止めていない）。" ]] || ng "前の thread を残したことが出ていない: $ERR"
   eq "null" "$(jq -r .supersededBy "$PROJECT/threads/t001/thread.json")" "引き継ぎ先"
