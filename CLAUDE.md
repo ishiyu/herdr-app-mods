@@ -8,6 +8,7 @@
   - テストが読まない md（`core/`・`tui/`・`herdr-mod/` の外の md。README.md を除く）だけの変更では動かない
   - 一覧の画面のテスト（`tui/tests/`）は、テストの選び方に依らず、動いた run で毎回全件が流れる（Linux の job `tui`）
 - 手元では、変えた所に関係するテストだけを名前で絞って流す: `core/tests/run.sh <テスト名の一部>...`（例: `core/tests/run.sh test_cleanup`）
-- node のテストは手元で全部流してよい
-  - `node --test core/tests/*.test.mjs`
+- 単体テストは手元で全部流してよい
+  - `bun test core/tests`（中核。`core/tests/*.test.mjs`・`*.test.ts`）
   - `node --test tui/tests/*.test.mjs`
+- 中核の bin の TypeScript の型の検査: `pnpm -C core install` の後に `pnpm -C core typecheck`
