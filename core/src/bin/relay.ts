@@ -119,14 +119,15 @@ function checkAttaches(paths: string[], targetDir: string): Attach[] {
       // / を添えたときに頭が // になって確かめを通り抜けないよう、/ だけはそのまま頭にする
       const real = realpathSync(path);
       if (`${targetReal}/`.startsWith(real === "/" ? "/" : `${real}/`)) attachFail(`送り先の project を含むフォルダは添えられません: ${path}`);
-      // 止めた時点で断るので、それまでに見つけた .env などより個数の理由を出す
+      // 見回りを止めた理由（個数・通常のファイルでないもの）を、それまでに見つけた .env より先に出す。.env を先に比べると、
+      // 両方があるフォルダで出る理由が名前の並び（ファイルシステム任せ）で揺れる
       const scanned = scanDir(path, ATTACH_MAX_FILES - totalFiles);
       if (scanned.over) tooManyFiles();
-      if (scanned.env !== null) {
-        attachFail(`フォルダに .env があるので添えられません: ${scanned.env}（.env のほかのファイルを 1 つずつ添えてください）`);
-      }
       if (scanned.other !== null) {
         attachFail(`フォルダに通常のファイルでないもの（シンボリックリンクなど）があるので添えられません: ${scanned.other}`);
+      }
+      if (scanned.env !== null) {
+        attachFail(`フォルダに .env があるので添えられません: ${scanned.env}（.env のほかのファイルを 1 つずつ添えてください）`);
       }
       totalBytes += scanned.bytes;
       totalFiles += scanned.files;
