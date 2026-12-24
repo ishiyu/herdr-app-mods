@@ -144,11 +144,17 @@ export function threadsChanged(project, paths) {
     || /\/threads\/(?:\.deleted\/)?t\d+\/?$/.test(p));
 }
 
-// thread ごとに、動いている terminal・見出し・要約を付け、見出しの順（同じ見出しの中は新しい id が上）に並べる
+// thread ごとに、動いている terminal・見出し・要約を付け、見出しの順（同じ見出しの中は新しい id が上）に並べる。
+// 引き継いだ thread（supersededBy）には terminal を結ばない。message・見張り・cleanup はどれも引き継いだ thread を終わったものと
+// 扱い、ふだんは引き継ぎで claude を止めるので terminal も finished になる。止められなかったとき（hc kill の失敗、起動の引数の
+// 判定の食い違い）に terminal と報告の印で決めると、送れない thread が要対応に出続ける。止めたときと同じく、止まった thread として
+// 最後の報告（superseded の要約）を出し、行を押すと前の報告の詳細を開く
 export function rowsOf(threads, terminals) {
   return threads
     .map((thread) => {
-      const terminal = terminals.find((x) => x.address === thread.terminal && x.state === "live") ?? null;
+      const terminal = typeof thread.supersededBy === "string"
+        ? null
+        : terminals.find((x) => x.address === thread.terminal && x.state === "live") ?? null;
       return { thread, terminal, group: groupOf(terminal, hasQuestion(thread), thread.current), summary: summaryOf(terminal, thread.report, thread.current) };
     })
     .sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || b.thread.id.localeCompare(a.thread.id));
