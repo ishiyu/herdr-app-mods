@@ -11,7 +11,8 @@
 //     ただし cleanupOnMerge の PR は、user が --merged で片付けを頼んだものなので、ここで cleanup --pr-merged を呼んで片付ける。
 //     手元で取り込んで push した PR（merge commit の committedViaWeb が false。GitHub が merge commit を作っていない）は知らせない。
 //     coordinator が手元で取り込んで push した PR の「マージされた」が、coordinator に返ってくるだけになるため（user が決めた）。
-//     merge commit が取れない（null の）PR は知らせる
+//     merge commit が取れない（null の）PR は知らせる。早送りで取り込んだときは、GitHub が PR の head のコミットを merge commit
+//     にする見込みで（確かめていない）、そのコミットを GitHub の画面で作っていれば、手元の push でも知らせる
 //   - マージされずに close された・merge queue に入った・マージされずに merge queue から外れた
 //   - thread の最後の報告が done のときに、CI（PR の最後のコミットの statusCheckRollup）が失敗に変わった。
 //     done でない thread は自分で CI を見ている前提で知らせない
