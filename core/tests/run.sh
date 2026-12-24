@@ -7900,7 +7900,7 @@ test_handoff_plugin_command_holds_procedure() {
   grep -qF '[local-projects cache]' "$prompt" || ng "prompt に引き継ぎの提案の知らせの扱いが無い"
   # exit の補助が progress に足す節を、開き直した会話が会話を始めるときに読む
   local note_heading
-  note_heading="$(grep '^EXIT_NOTE_HEADING=' "$BIN/handoff" | cut -d"'" -f2)"
+  note_heading="$(grep '^const EXIT_NOTE_HEADING = ' "$BIN/handoff.ts" | cut -d'"' -f2)"
   [[ -n "$note_heading" ]] || ng "handoff に progress に足す節の見出しが無い"
   grep -qF "「${note_heading}」があれば" "$prompt" || ng "prompt の「会話を始めるとき」が、exit の補助が足す節（${note_heading}）を指していない"
 }
