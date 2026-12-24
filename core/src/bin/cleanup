@@ -12,8 +12,11 @@
 #   - terminal が作業中・許可待ち・エラーでない。claude がターンを終えていて、バックグラウンドのコマンドか subagent が
 #     動いているだけ（hc には working と出る）なら作業中とみなさず、terminal と一緒に止める
 #   - worktrees.txt に記録した worktree がどれも、未コミットの変更（追跡していないファイルを含む）が無く、
-#     ブランチが取り込み済み。取り込み済みは、先頭のコミットが default branch の祖先か、先頭のコミットを含む PR がマージ済み
-#     （コミットの associatedPullRequests を見る。squash merge も拾う）
+#     ブランチが取り込み済みか、未マージでも push 済みで open の PR が無い。取り込み済みは、先頭のコミットが default branch の
+#     祖先か、先頭のコミットを含む PR がマージ済み（コミットの associatedPullRequests を見る。squash merge も拾う）。
+#     push 済みで open の PR が無いは、先頭のコミットが手元のどれかのリモートのブランチに含まれ、GitHub にもあり
+#     （associatedPullRequests と同じ問い合わせの object が null でない）、先頭のコミットを含む open の PR・merge queue 中の
+#     PR が無いこと。マージしない前提のブランチ（試し・閉じた PR・やめた作業）を消しても、リモートのブランチから戻せる
 #   - 未回答の質問（question.md）が無い。片付けると一覧から消え、user が読めなくなる
 #   - thread.json の terminal が、この thread のフォルダで起動したもの（もう無い terminal は見ない）
 # ask で作った質問だけの行（thread.json の kind が question）は、質問が回答済みなら消せる（--merged では消さない）。
@@ -31,7 +34,8 @@
 # --merged を付けると、マージ後の片付けをする。user が PR のマージを伝えたときに coordinator が呼ぶ。消せるかの判定は
 # 上と同じで、違うのは次の 3 つだけ:
 #   - 一覧を出さずに、消せる thread をその場で消す（user の承認を省く。user が決めた）
-#   - 取り込み済みを確かめた worktree が 1 つも無い thread（worktrees.txt が無い・記録した worktree がもう無い）は消さない
+#   - 取り込み済みを確かめた worktree が 1 つも無い thread（worktrees.txt が無い・記録した worktree がもう無い・未マージで
+#     push 済みの worktree だけ）は消さない。未マージで push 済みの worktree は、ほかに取り込み済みの worktree があれば一緒に消す
 #   - 残す理由が「merge queue 中の PR」だけの thread は、その PR を thread の prs.json に「マージされたら片付ける」印
 #     （cleanupOnMerge）つきで書く。見張り（bin/pr-watch）がマージを確かめたら --pr-merged で消し、結果を coordinator に送る
 #
@@ -123,7 +127,8 @@ PROBLEM_KINDS="" # 残す理由の種類（1 行に 1 つ、重ねない）。�
 PROBLEM_COUNT=0  # 残す理由の数。merge queue の待ちだけで残すのかを、QUEUE_COUNT と比べて決める
 ACTIONS=""       # 消すものの説明（" / " 区切り）
 NOTES=""         # 短い一覧に出す、消すものの説明（" / " 区切り）。どの thread にも決まって行うことは入れない
-WT_COUNT=0       # 消す worktree の数（取り込み済みを確かめた worktree の数）
+WT_COUNT=0       # 消す worktree の数（取り込み済みを確かめた worktree と、未マージで push 済みの worktree）
+PUSHED_COUNT=0   # そのうち未マージで push 済みの worktree の数。--merged は、マージと結び付けられないので取り込み済みに数えない
 WT_PATHS=()
 WT_REPOS=()      # worktree とブランチを消すときに git -C で使う元の checkout
 WT_BRANCHES=()
@@ -410,23 +415,28 @@ default_refs() { # <repo>
   fi
 }
 
-# 先頭のコミットを GitHub の PR で確かめ、REPLY に「merged <PR の番号>」「queued <PR の番号>」「unmerged」のどれかを入れる。
+# 先頭のコミットを GitHub の PR で確かめ、REPLY に「merged <PR の番号>」「queued <PR の番号>」「open」「unmerged」「missing」のどれかを入れる。
 # gh が失敗したら、REPLY にその出力を入れて失敗する。gh を 1 回だけ呼び、先頭のコミットを含む PR（コミットの associatedPullRequests）を取る。
 # ブランチを head に持つ PR のほか、自分の PR を持たないブランチ（検証用のブランチ、統合ブランチに merge commit で入った agent slot の
 # ブランチ）と、PR の head より遅れたローカルのブランチも拾う。squash merge で default branch に入らなかったコミットでも、マージ済みの PR を返す。
 # PR の検索（is:pr <SHA>）は使わない。本文やコメントに SHA が書かれているだけの PR も返し、未マージのブランチをマージ済みと誤るため。
-# GitHub に無いコミット（push していない）は object が null になり、未マージになる。
-# マージ済みの PR があれば merged、無くて merge queue 中の PR があれば queued
+# GitHub に無いコミット（push していない・push したブランチを GitHub で消した）は object が null になり、missing。
+# マージ済みの PR があれば merged、無くて merge queue 中の PR があれば queued、無くて open の PR があれば open、どれも無ければ unmerged。
+# 閉じた（マージしていない）PR は、その先頭のコミットにも associatedPullRequests が返さないので、unmerged になる
 PR_QUERY='query($owner: String!, $name: String!, $oid: GitObjectID!) {
   repository(owner: $owner, name: $name) {
     object(oid: $oid) { ... on Commit { associatedPullRequests(first: 50) { nodes { number state isInMergeQueue } } } }
   }
 }'
 PR_FILTER='
-  [.data.repository.object.associatedPullRequests.nodes[]?] as $prs
-  | first($prs[] | select(.state == "MERGED") | "merged \(.number)")
-    // first($prs[] | select(.state == "OPEN" and .isInMergeQueue) | "queued \(.number)")
-    // "unmerged"'
+  .data.repository.object as $commit
+  | [$commit.associatedPullRequests.nodes[]?] as $prs
+  | if $commit == null then "missing"
+    else first($prs[] | select(.state == "MERGED") | "merged \(.number)")
+      // first($prs[] | select(.state == "OPEN" and .isInMergeQueue) | "queued \(.number)")
+      // first($prs[] | select(.state == "OPEN") | "open")
+      // "unmerged"
+    end'
 pr_merge_state() { # <元の checkout> <先頭のコミット>
   local out
   # {owner}・{repo} は gh が作業フォルダの repo に置き換える。-F は数字に見える値を数にするので、コミットは -f で渡す
@@ -441,7 +451,7 @@ pr_merge_state() { # <元の checkout> <先頭のコミット>
 }
 
 judge_worktree() { # <worktrees.txt に記録された path>
-  local path="$1" out top common branch repo real sha ref merged="" number i
+  local path="$1" out top common branch repo real sha ref merged="" pushed="" number i
   local -a refs=()
   # 記録の誤りや git の失敗は、まれで中身がまちまちなので、短い一覧では 1 つの種類にまとめる
   local broken="記録した worktree を確かめられない"
@@ -514,6 +524,20 @@ judge_worktree() { # <worktrees.txt に記録された path>
         QUEUE_PRS+="$repo"$'\t'"$number"$'\n'
         return
         ;;
+      # マージしない前提のブランチ（試し・閉じた PR・やめた作業）でも、push 済みで GitHub にもあり、open の PR が無ければ、
+      # 消して失うものは無い（リモートのブランチは消さないので git worktree add <path> <リモート>/<ブランチ> で戻せる）。
+      # GitHub にコミットが無い（missing）なら、手元の remote-tracking の参照が古いだけかもしれないので、push 済みとみなさない
+      unmerged)
+        if ! out="$(git -C "$repo" rev-list --count "$sha" --not --remotes 2>&1)"; then
+          add_problem "ブランチ $branch が push 済みかを git で確かめられない: ${out:0:200}" "$broken"
+          return
+        fi
+        if [[ "$out" != 0 ]]; then
+          add_problem "ブランチ $branch が未マージ" "未マージ"
+          return
+        fi
+        pushed=1
+        ;;
       *)
         add_problem "ブランチ $branch が未マージ" "未マージ"
         return
@@ -525,14 +549,21 @@ judge_worktree() { # <worktrees.txt に記録された path>
   WT_BRANCHES[WT_COUNT]="$branch"
   WT_COUNT=$((WT_COUNT + 1))
   # 短い一覧では、worktree をフォルダの名前（thread が作る worktree なら <repo の名前>=tmp-<slug>）で示す
-  add_action "worktree $top とブランチ $branch を消す（${merged}）" "worktree ${top##*/} とブランチ $branch を消す（${merged}）"
-  MERGED_NOTES="${MERGED_NOTES:+$MERGED_NOTES / }ブランチ $branch は ${merged}"
+  if [[ -n "$pushed" ]]; then
+    PUSHED_COUNT=$((PUSHED_COUNT + 1))
+    add_action "worktree $top とブランチ $branch を消す（未マージ・push 済み。リモートのブランチは残る）" \
+      "worktree ${top##*/} とブランチ $branch を消す（未マージ・push 済み。リモートのブランチは残る）"
+    MERGED_NOTES="${MERGED_NOTES:+$MERGED_NOTES / }ブランチ $branch は未マージ・push 済み（リモートのブランチは残る）"
+  else
+    add_action "worktree $top とブランチ $branch を消す（${merged}）" "worktree ${top##*/} とブランチ $branch を消す（${merged}）"
+    MERGED_NOTES="${MERGED_NOTES:+$MERGED_NOTES / }ブランチ $branch は ${merged}"
+  fi
 }
 
 judge_thread() { # <thread の id>
   local dir="$PROJECT_DIR/threads/$1" got rc report_status report_at="" status line successor kind meta
   local -a paths=()
-  PROBLEMS="" PROBLEM_KINDS="" PROBLEM_COUNT=0 ACTIONS="" NOTES="" WT_COUNT=0 WT_PATHS=() WT_REPOS=() WT_BRANCHES=() WT_RECORDED=""
+  PROBLEMS="" PROBLEM_KINDS="" PROBLEM_COUNT=0 ACTIONS="" NOTES="" WT_COUNT=0 PUSHED_COUNT=0 WT_PATHS=() WT_REPOS=() WT_BRANCHES=() WT_RECORDED=""
   QUEUE_COUNT=0 QUEUE_PRS="" MERGED_NOTES="" TERMINAL="" TERMINAL_STATE="" AWAITS_SUCCESSOR="" QUESTION_ONLY=""
   # 空になりうる欄を 1 行で読む。区切りは空白でない文字にする（タブや改行は続くと 1 つにまとまる・末尾が $(...) で落ちる）
   meta="$(jq -r '[.terminal // "", .supersededBy // "", .kind // ""] | join("\u001f")' "$dir/thread.json")"
@@ -640,9 +671,11 @@ queued_only() {
 # --merged で、消せる判定の thread を消さない理由を残す理由（PROBLEMS）に足す。消してよければ失敗する。
 # 取り込み済みを確かめた worktree が 1 つも無い thread は、マージと結び付けられない
 merged_unconfirmed() {
-  [[ "$WT_COUNT" -eq 0 ]] || return 1
+  [[ $((WT_COUNT - PUSHED_COUNT)) -eq 0 ]] || return 1
   if [[ -n "$QUESTION_ONLY" ]]; then
     add_problem "回答済みの質問だけの行（マージと関係しないので、引き継ぎのときに片付ける）" "回答済みの質問だけの行（引き継ぎで片付ける）"
+  elif [[ "$PUSHED_COUNT" -gt 0 ]]; then
+    add_problem "worktree が未マージ・push 済みのものだけで、マージを確かめられない（引き継ぎのときに片付ける）" "未マージ・push 済みだけでマージを確かめられない（引き継ぎで片付ける）"
   elif [[ -n "$WT_RECORDED" ]]; then
     add_problem "記録した worktree がもう無く、マージを確かめられない" "記録した worktree がもう無くマージを確かめられない"
   else

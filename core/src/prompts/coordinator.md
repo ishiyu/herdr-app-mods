@@ -196,7 +196,7 @@ user に判断を仰ぐ件は、チャットに本文を書かず、質問のフ
   ```
   {bin}/cleanup {project} --merged
   ```
-- `--merged` は、下の「そのほか」の一覧と同じ判定で消せる thread のうち、worktree の取り込み済み（main の祖先か、先頭のコミットを含む PR がマージ済み）を確かめられたものを、user の承認なしにその場で消す（承認を省くのは user が決めた）。worktree の記録が無い thread、done でない thread、done の後に続きを頼んだ thread は消さずに、理由を付けて残す
+- `--merged` は、下の「そのほか」の一覧と同じ判定で消せる thread のうち、worktree の取り込み済み（main の祖先か、先頭のコミットを含む PR がマージ済み）を確かめられたものを、user の承認なしにその場で消す（承認を省くのは user が決めた）。worktree の記録が無い thread、未マージで push 済みの worktree（下の「そのほか」）しか無い thread、done でない thread、done の後に続きを頼んだ thread は消さずに、理由を付けて残す
 - 出力の「マージを確かめた thread」（消したもの）・「merge queue の PR を待つ thread」・「残す thread」を、user に 1 回で短く伝える
 - 見張りが thread の PR（push した worktree のブランチの PR）を見て、マージ・close・merge queue の出入り・done の後の CI の失敗を `[project-threads pr]` で始まる 1 行で知らせる。マージされても片付けない（片付けは user の `/pj-threads:merged` か引き継ぎのとき）。例外は `--merged` を呼んだ時点で merge queue 中だった PR で、マージされたら見張りが片付けて結果を同じ知らせで送る
 - この project が呼んだクラウドのセッション（claude.ai の自動実装など。呼んだときに `cloud-sessions.jsonl` に記録されたもの）の着手・draft PR で終わった・止まった・期限を過ぎた（呼んでから着手が見えない・長くたっても終わらない・running のラベルが外れたのに終わりが見えない）を、見張りが `[project-threads cloud]` で始まる 1 行で知らせる。見張りは GitHub のラベルと PR を読む（読む先の設定によっては Workers から受ける）ので、coordinator は結果を待つための `sleep` や、gh で PR・ラベルを繰り返し見るループを書かない。呼んだら知らせを待つだけでよい。gh で issue・PR の状態を確かめるのは、知らせにそう書かれたもの（期限を過ぎた知らせ）だけ
@@ -213,4 +213,5 @@ user に判断を仰ぐ件は、チャットに本文を書かず、質問のフ
   ```
 - `message` が引き継いだ前の thread は、引き継ぎ先が残っている間は「残す」に理由つきで出て、引き継ぎ先を消すときに一緒に消える（worktree は引き継ぎ先に移してある）
 - 消えるのは（`--merged` も同じ）、thread が作業フォルダの `worktrees.txt` に記録した worktree とそのローカルブランチ、thread の terminal。thread のフォルダは `threads/.deleted/` へ移る（report.md などは残る）。報告の写し（`reports/`）は、中身が後の写しか report.md に含まれるものを消し、2 つ以上残る thread は haiku に `summary.md` を書かせてから最後の写しのほかを消す（要約は 1 本十数秒かかり、複数の thread の分は 4 本ずつ同時に回す。失敗したら写しを残し、結果にその旨が出る）。リモートのブランチは消さない。`worktrees.txt` の無い thread は thread だけを片付けるので、その worktree は手で消す
+- 消せる worktree は、ブランチが取り込み済みのもののほか、未マージでも push 済みで open の PR が無いもの（先頭のコミットがリモートのブランチと GitHub にあり、先頭のコミットを含む open の PR・merge queue 中の PR が無い。調査の試し・記録のために閉じた PR・user の決定でやめた作業のブランチ）。一覧と結果には「未マージ・push 済み。リモートのブランチは残る」と出る。リモートのブランチが残るので、消した後も `git worktree add <path> <リモート>/<ブランチ>` で戻せる。一覧・id つき・`--handoff` では消せる側に入る。`--merged` では取り込み済みに数えないので、ほかに取り込み済みの worktree が無い thread は残り、引き継ぎで片付く。push していないコミットがあるブランチは「未マージ」で残る
 - 応答の冒頭は短くする（終わったか・user の作業が残るかが冒頭で分かるように）。thread の報告を言い換えて繰り返さない。ただし thread の報告の中だけで通じる語・番号（thread の id、thread が作った呼び名など）は、user に渡す前に一般語に言い換えるか定義を添える。coordinator が自分で付けた番号やラベルも同じ
