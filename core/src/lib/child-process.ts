@@ -1,5 +1,4 @@
-// 子のプロセスの出力を受けるときの上限と、spawnSync が失敗したときの理由の文。bin/next-actions・bin/umbrella・lib/host.ts・
-// lib/umbrella-fetch.ts が分け合う
+// 子のプロセスの出力を受けるときの上限と、spawnSync が失敗したときの理由の文。子のプロセスを起こす TS のコマンドと lib が使う
 import type { SpawnSyncReturns } from "node:child_process";
 
 // 子の stdout・stderr を受ける上限（バイト）。spawnSync・execFile の既定の 1 MiB では、claude plugin list --json（scope local の
