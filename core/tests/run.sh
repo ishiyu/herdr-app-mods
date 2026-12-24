@@ -4954,6 +4954,29 @@ test_cloud_notice_keeps_pending_until_sent() {
   not_logged '"send"'
 }
 
+# 手で書き足すなどして改行で終わらない cloud-notice-pending も、最後の行まで知らせとして読む
+test_cloud_notice_reads_last_pending_line_without_newline() {
+  open_project 2>/dev/null
+  printf '%s\n%s' "実装 #1（o/r）のセッションが着手した" "実装 #2（o/r）のセッションが着手した" > "$PROJECT/cloud-notice-pending"
+  fails "$BIN/cloud-notice" "$PROJECT" "実装 #3（o/r）のセッションが着手した"
+  eq "実装 #1（o/r）のセッションが着手した
+実装 #2（o/r）のセッションが着手した
+実装 #3（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "残した知らせ"
+}
+
+# 送れずに残すこともできなかった（予期しない失敗）ときは 1 ではなく 2 で終える。常駐（cloud-watch/common.mjs の runCloudNotice）は
+# 1 を「残した」と読んで知らせを作り直さないので、1 で終えると残していない知らせを失う。cloud-notice-pending がフォルダだと、
+# 読むときは飛ばし、送れずに書くときの置き換えが失敗する
+test_cloud_notice_exits_2_when_it_cannot_keep_notice() {
+  open_project 2>/dev/null
+  mkdir "$PROJECT/cloud-notice-pending"
+  : > "$STUB_LOG"
+  "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  eq 2 "$?" "残せなかったときの終了コード"
+  [[ "$(cat "$T/err")" == "cloud-notice: "* ]] || ng "理由が出ていない: $(cat "$T/err")"
+  not_logged '"send"'
+}
+
 # thread の外の PR のマージ・close を Workers の issue の表に書く。トークンは引数に載せない。書けなければ残して次に書き直し、
 # 断られた本文は捨てる
 test_pr_watch_writes_merge_and_close_to_cloud_hub() {
@@ -5946,6 +5969,7 @@ test_relay_received_fails_when_send_fails() {
   peer_alive
   touch "$STUB_STATE/send-fails"
   fails received_as t100 "$PROJECT" "$PEER" 20261113T053012Z "進めます"
+  [[ "$ERR" == *"送れませんでした"*peer*t200* ]] || ng "理由が出ていない: $ERR"
 }
 
 test_relay_received_rejects_bad_input() {
@@ -9638,11 +9662,15 @@ thread-count@1@usage: $BIN/thread-count <自分の project のフォルダ> [日
 resend-reports@2@usage: $BIN/resend-reports <project のフォルダ> [<thread の id>]
 overview@1@usage: $BIN/overview <project のフォルダ>
 umbrella-status@1@usage: $BIN/umbrella-status <project のフォルダ>
+relay@1@usage: $BIN/relay <送り元の project のフォルダ> <送り先の project のフォルダ> (<本文> | --file <本文のファイル>) [--attach <ファイルかフォルダの絶対パス>]...
+relay-received@1@usage: $BIN/relay-received <自分の project のフォルダ> <送り元の project のフォルダ> <回送 id> <何の依頼として受け取り、どう進めるかを 1 行で>
+cloud-notice@2@usage: $BIN/cloud-notice <project のフォルダ> [<知らせの 1 件>...]
 EOF
 }
 
 # 引数のフォルダの project.json の有無を調べられない（フォルダに権限が無い）ときは、usage やスタックトレースではなく、
-# <コマンド名>: <理由> の 1 行と終了コード 1 で止まる
+# <コマンド名>: <理由> の 1 行と予期しない失敗の終了コードで止まる。cloud-notice だけは 2（呼び出し元の常駐が 1 を
+# 「送れずに残した」と読み、知らせを作り直さないため）
 test_ts_commands_report_unreadable_project_json_in_one_line() {
   local locked="$T/locked"
   mkdir -p "$locked"
@@ -9650,13 +9678,15 @@ test_ts_commands_report_unreadable_project_json_in_one_line() {
   chmod 000 "$locked"
   # 権限を戻さないと、setup の後始末（rm -rf）がフォルダの中を消せない
   trap 'chmod 755 "$T/locked"; rm -rf "$T"' EXIT
-  local args argv name lines
-  for args in "describe|説明" "umbrella|me/demo#1" "connectors" "ask|題名|$T/question.md" "close-question|t001|結末" \
-    "memory|check" "next-actions" "overview" "umbrella-status" "projects" "thread-count" "resend-reports"; do
+  local args argv name code lines
+  for args in "describe|1|説明" "umbrella|1|me/demo#1" "connectors|1" "ask|1|題名|$T/question.md" "close-question|1|t001|結末" \
+    "memory|1|check" "next-actions|1" "overview|1" "umbrella-status|1" "projects|1" "thread-count|1" "resend-reports|1" \
+    "relay|1|$T|本文" "relay-received|1|$T|20261113T053012Z|進めます" "cloud-notice|2"; do
     IFS='|' read -ra argv <<< "$args"
     name="${argv[0]}"
-    "$BIN/$name" "$locked" "${argv[@]:1}" 2> "$T/err" > /dev/null
-    eq 1 "$?" "$name の終了コード"
+    code="${argv[1]}"
+    "$BIN/$name" "$locked" "${argv[@]:2}" 2> "$T/err" > /dev/null
+    eq "$code" "$?" "$name の終了コード"
     lines="$(wc -l < "$T/err" | tr -d ' ')"
     eq 1 "$lines" "$name の stderr の行数（$(cat "$T/err")）"
     [[ "$(cat "$T/err")" == "$name: EACCES: "*"$locked/project.json"* ]] || ng "$name の理由: $(cat "$T/err")"
