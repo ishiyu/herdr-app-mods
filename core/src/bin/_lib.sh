@@ -16,24 +16,25 @@ render_prompt() { # <bin のフォルダ> <project のフォルダ> <repo の数
   bun "${BASH_SOURCE[0]%/*}/render-prompt.ts" "$1" "$2" "$RULES_DIR" "${@:3}"
 }
 
-# project memory の索引（memory/MEMORY.md）の 1 行の要約の上限の文字数。handoff と memory が数える
-# shellcheck disable=SC2034  # source する handoff と memory が使う
+# project memory の索引（memory/MEMORY.md）の 1 行の要約の上限の文字数。handoff と memory が数える。
+# ここから memory_index_entries までは memory（bun）が core/src/lib/memory-index.ts の写しを使うので、変えるときは両方を直す
+# shellcheck disable=SC2034  # source する handoff が使う
 SUMMARY_MAX_CHARS=120
 # 索引の行（`- [題名](<名前>.md) — <要約>`）を読む jq の定義。entry は索引の行でなければ何も返さない。summary_of は rest から
 # 先頭の — と前後の空白を除いた要約で、題名とリンクは数えない。数えるのは jq の length（Unicode の文字単位）。bash 3.2 の ${#var} は
 # C locale で、macOS の awk の length は常にバイト数になる
-# shellcheck disable=SC2034  # source する handoff と memory が使う
+# shellcheck disable=SC2034  # source する handoff が使う
 MEMORY_INDEX_JQ='
   def entry: capture("^(?<prefix>\\s*- \\[.*?\\]\\((?<link>[^)]*)\\))(?<rest>.*)$");
   def summary_of: sub("^\\s*(—\\s*)?"; "") | sub("\\s+$"; "");'
 
 # memory の整理の候補のファイルの名前（project のフォルダの中）。handoff が起動した thread が書き、memory が読む。
 # .local の *.md なので、一覧の pane の Docs タブにも出る
-# shellcheck disable=SC2034  # source する handoff と memory が使う
+# shellcheck disable=SC2034  # source する handoff が使う
 MEMORY_CANDIDATES_FILE=memory-cleanup.md
 # 前の memory の整理を終えた時点の索引の行数を書くファイルの名前（project のフォルダの中。数字 1 つの 1 行）。handoff が整理の
 # thread を起動するときと、memory apply が候補を行ったときに書き、handoff が前の整理から増えた行数を数えるのに読む
-# shellcheck disable=SC2034  # source する handoff と memory が使う
+# shellcheck disable=SC2034  # source する handoff が使う
 MEMORY_TIDIED_FILE=memory-tidied
 
 # 索引の行の数を stdout に出す
@@ -200,7 +201,8 @@ concurrent_threads_section() { # <project のフォルダ> [<除く id>...]
 }
 
 # threads/<id>/ を採番して作り、id を REPLY に入れる。start（thread）と ask（質問だけの行）が同じ番号の列を使う。
-# 採番は mkdir の成否で決める。並行して呼ばれても同じ id を取り合わない
+# 採番は mkdir の成否で決める。並行して呼ばれても同じ id を取り合わない。
+# ask（bun）は core/src/lib/new-thread-dir.ts の写しを使うので、変えるときは両方を直す
 new_thread_dir() { # <project のフォルダ>
   local n candidate
   REPLY=""
@@ -815,7 +817,7 @@ stop_unconfirmed_launch() { # <会話の id> <host_launch の出力>
 # env は user の env と鍵ごとに合わさり、同じ鍵は --settings が勝つ。テレメトリを送らない環境では使われない。
 # 値の区切りは , と = なので、どちらも入らない名前だけを渡す（project の名前は open が英小文字・数字・ハイフンに限り、
 # thread の id は t<番号>）。Claude Code は OTEL_* を Bash の子に渡さないので、thread が Bash から起動した claude -p には付かない
-# （親子は trace でつながる）
+# （親子は trace でつながる）。next-actions（bun）は core/src/lib/otel.ts の写しを使うので、変えるときは両方を直す
 otel_resource_attributes() { # <project のフォルダ> <local_projects.thread=<id> などの属性>
   printf 'local_projects.project=%s,%s' "${1##*/}" "$2"
 }
