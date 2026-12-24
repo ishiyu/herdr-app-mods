@@ -342,7 +342,7 @@ test_open_new_does_not_continue() {
 test_open_tells_reopen_command_before_claude() {
   local err
   err="$(open_project 2>&1 >/dev/null)" || ng "open が失敗"
-  [[ "$err" == *'新しい会話で開き直すときは `hc-pj demo --new`（alias が無ければ `'"$(cd "$BIN/.." && pwd)"'/bin/open demo --new`。repo の中で打つ） を打つ'* ]] ||
+  [[ "$err" == *'新しい会話で開き直すときは `pj open demo --new`（pj が無ければ `'"$(cd "$BIN/.." && pwd)"'/bin/pj open demo --new`。repo の中で打つ） を打つ'* ]] ||
     ng "開き直しのコマンドを出していない: $err"
 }
 
@@ -6617,7 +6617,7 @@ test_handoff_exit_starts_helper_and_tells_reopen_command() {
   logged '["hc","run","--bg","--rm","--no-notify","--json","--cwd","'"$PROJECT"'","--","'"$BIN"'/handoff","--after-turn","'"$PROJECT"'","t100","--exit"]'
   not_logged '"send"'
   # user が打つ開き直しのコマンドを、coordinator が user に伝える
-  [[ "$out" == *'`hc-pj demo --new`（alias が無ければ `'"$(cd "$BIN/.." && pwd)"'/bin/open demo --new`。repo の中で打つ）'* ]] || ng "開き直しのコマンドが出力に無い: $out"
+  [[ "$out" == *'`pj open demo --new`（pj が無ければ `'"$(cd "$BIN/.." && pwd)"'/bin/pj open demo --new`。repo の中で打つ）'* ]] || ng "開き直しのコマンドが出力に無い: $out"
   [[ "$out" == *"「引き継ぎ中なので、開き直した後の会話で扱います」とだけ返してください"* ]] || ng "終えるまでに届いた報告の扱いが出力に無い: $out"
   # 付けなければこれまでどおり clear の補助を起動する
   : > "$STUB_LOG"
