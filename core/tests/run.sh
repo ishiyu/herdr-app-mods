@@ -212,17 +212,18 @@ test_open_creates_project_and_starts_coordinator() {
   eq "true" "$(jq -r '.[index("--settings") + 1] | fromjson | .disableClaudeAiConnectors' "$args")" "coordinator で claude.ai の connector を切る"
   # --model opus のまま、opus の指す版を env で 5.5 に固定する（#20）
   eq '{"OTEL_RESOURCE_ATTRIBUTES":"local_projects.project=demo,local_projects.role=coordinator","ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-5-5"}' "$(jq -c '.[index("--settings") + 1] | fromjson | .env' "$args")" "coordinator のテレメトリの属性と Opus の版"
-  eq "[\"Bash($BIN/start *)\",\"Bash($BIN/message *)\",\"Bash($BIN/relay *)\",\"Bash($BIN/relay-received *)\",\"Bash($BIN/projects *)\",\"Bash($BIN/describe *)\",\"Bash($BIN/cleanup *)\",\"Bash($BIN/handoff *)\",\"Bash($BIN/umbrella *)\",\"Bash($BIN/next-actions *)\",\"Bash($BIN/close-question *)\",\"Bash($BIN/ask *)\",\"Bash($BIN/connectors *)\",\"Bash($BIN/thread-count *)\",\"Bash($BIN/memory *)\",\"Bash($BIN/overview *)\"]" "$(jq -r '.[index("--settings") + 1] | fromjson | .permissions.allow | tojson' "$args")" "許可リスト"
+  eq "[\"Bash($BIN/start *)\",\"Bash($BIN/message *)\",\"Bash($BIN/relay *)\",\"Bash($BIN/relay-received *)\",\"Bash($BIN/projects *)\",\"Bash($BIN/describe *)\",\"Bash($BIN/cleanup *)\",\"Bash($BIN/handoff *)\",\"Bash($BIN/umbrella *)\",\"Bash($BIN/next-actions *)\",\"Bash($BIN/close-question *)\",\"Bash($BIN/ask *)\",\"Bash($BIN/connectors *)\",\"Bash($BIN/thread-count *)\",\"Bash($BIN/memory *)\",\"Bash($BIN/overview *)\",\"Bash($BIN/status *)\"]" "$(jq -r '.[index("--settings") + 1] | fromjson | .permissions.allow | tojson' "$args")" "許可リスト"
   eq "null" "$(jq -r 'index("--continue")' "$args")" "初回は --continue を付けない"
   eq "$PROJECT/coordinator-plugin
 $(cd "$BIN/.." && pwd)/defer-artifact" "$(plugin_dirs "$(cat "$args")")" "/pj:clear などの plugin と Artifact を遅延ロードにする plugin"
   # command の本文のパスは許可（Bash(<bin>/handoff *) など）に前方一致する絶対パスでないと、実行のたびに確認が出る
   local plugin="$PROJECT/coordinator-plugin"
   eq "pj" "$(jq -r .name "$plugin/.claude-plugin/plugin.json")" "展開した plugin の名前（command の名前空間）"
-  eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md umbrella.md" "$(ls "$plugin/commands" | tr '\n' ' ' | xargs)" "展開した command"
+  eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md status.md umbrella.md" "$(ls "$plugin/commands" | tr '\n' ' ' | xargs)" "展開した command"
   grep -qF "$BIN/thread-count $PROJECT [日数]" "$plugin/commands/dashboard-thread-count.md" ||
     ng "dashboard-thread-count の command の {bin} と {project} が置き換わっていない"
   grep -qF '$ARGUMENTS' "$plugin/commands/dashboard-thread-count.md" || ng "dashboard-thread-count の command の引数が展開で消えた"
+  grep -qF "$BIN/status $PROJECT" "$plugin/commands/status.md" || ng "status の command の {bin} と {project} が置き換わっていない"
   grep -qF "$BIN/handoff $PROJECT" "$plugin/commands/clear.md" || ng "clear の command の {bin} と {project} が置き換わっていない"
   grep -qF "$PROJECT/memory/progress.md" "$plugin/commands/clear.md" || ng "clear の command に progress の場所が無い"
   grep -qF "$BIN/handoff --exit $PROJECT" "$plugin/commands/exit.md" || ng "exit の command の {bin} と {project} が置き換わっていない"
@@ -8147,12 +8148,13 @@ test_plugin_commands_are_named_pj() {
   # issue #60 の完了条件の git grep にこのテスト自身が掛からないようにするため
   ! grep -rqE 'pj-t[h]reads' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../templates" "$BIN/../../../README.md" \
     "$BIN/../../../herdr-mod/src" || ng "前の plugin の名前が残っている"
-  eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md umbrella.md" "$(ls "$BIN/../prompts/commands" | tr '\n' ' ' | xargs)" "command の雛形"
+  eq "clear.md dashboard-thread-count.md exit.md merged.md overview.md relay.md status.md umbrella.md" "$(ls "$BIN/../prompts/commands" | tr '\n' ' ' | xargs)" "command の雛形"
   ! grep -rqE 'pj-(handoff|umb)' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../../../README.md" || ng "古い command の名前が残っている"
   # 引き継ぎの command は clear と exit に分けた。前の名前は別名としても残さない
   ! grep -rqF 'pj:handoff' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../templates" "$BIN/../../../README.md" || ng "/pj:handoff が残っている"
   grep -qF '/pj:clear' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj:clear が無い"
   grep -qF '/pj:exit' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj:exit が無い"
+  grep -qF '`/pj:status` が打たれたとき' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj:status が無い"
 }
 
 # 開く入口は pj open に移したので、前の alias（hc の後ろに -pj）を案内に残さない。
@@ -9698,6 +9700,7 @@ test_pj_shows_usage_for_missing_or_unknown_subcommand() {
   [[ "$ERR" == *"pj ls <project のフォルダ> [--json]"* && "$ERR" == *"pj attach <project のフォルダ> <id>"* ]] || ng "usage が出ていない: $ERR"
   [[ "$ERR" == *"pj ls <project のフォルダ> --json --watch"* && "$ERR" == *"pj answer <project のフォルダ> <id> <1 行>"* ]] ||
     ng "usage に --watch・answer が出ていない: $ERR"
+  [[ "$ERR" == *"pj status <project のフォルダ> [--peek]"* ]] || ng "usage に status が出ていない: $ERR"
   fails "$BIN/pj" bogus
   [[ "$ERR" == *"pj open <name>"* ]] || ng "知らないサブコマンドで usage が出ていない: $ERR"
   fails pj_ls "$T/nowhere"
@@ -9706,6 +9709,12 @@ test_pj_shows_usage_for_missing_or_unknown_subcommand() {
   fails pj_ls "$PROJECT" --watch
   fails pj_ls "$PROJECT" --watch --json
   fails "$BIN/pj" attach "$PROJECT" .deleted
+  # status は project のフォルダと、あれば --peek だけを受ける
+  fails "$BIN/pj" status
+  fails "$BIN/pj" status "$T/nowhere"
+  fails "$BIN/pj" status "$PROJECT" --json
+  [[ "$ERR" == *"pj status <project のフォルダ> [--peek]"* ]] || ng "status の引数の誤りで usage が出ていない: $ERR"
+  fails "$BIN/pj" status "$PROJECT" --peek extra
 }
 
 # open・start・report・message は bin/ の同じ名前のスクリプトに引数をそのまま渡す。別の場所に置いた symlink から呼んでも
@@ -9728,6 +9737,12 @@ DIR=$PROJECT/threads/t001" "$out" "pj start の出力"
   out="$(STUB_LOG_FD9='' "$pj" ls "$PROJECT" --json)" || ng "pj ls が失敗"
   eq '{"要対応":1,"作業中":0,"待ち":0,"対応完了":0}' "$(jq -c .tabs <<<"$out")" "report の後のタブの件数"
   eq "t001 あなた待ち t900 案を選んでほしい" "$(jq -r '.threads[] | "\(.id) \(.group) \(.terminal) \(.summary)"' <<<"$out")" "report の後の行"
+  # pj status は project のフォルダと --peek を bin/status.ts に渡す。--peek なので見せた時刻を書かない
+  out="$(STUB_LOG_FD9='' "$pj" status "$PROJECT" --peek)" || ng "pj status が失敗"
+  [[ "$out" == *"## あなた待ち（1）
+- t001 あなた待ち README の修正
+  要約: 案を選んでほしい"* ]] || ng "pj status の出力: $out"
+  [[ ! -e "$PROJECT/status-shown-at" ]] || ng "pj status --peek が見せた時刻を書いた"
   : > "$STUB_LOG"
   "$pj" message "$PROJECT" t001 "案 1 で進めて" >/dev/null || ng "pj message が失敗"
   logged '["hc","send","t900","<hc from=\"t100\">案 1 で進めて</hc>"]'
@@ -10085,7 +10100,7 @@ test_pj_attach_fails_without_thread_or_live_terminal() {
 # hc の行の読み替え（lib/host.ts・hc-events.ts）は host の hc の実装の一部なので除く
 test_pj_does_not_call_hc_directly() {
   local found
-  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/thread-files.ts" || true)"
+  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/thread-files.ts" "$BIN/thread-listing.ts" "$BIN/status.ts" || true)"
   eq "" "$found" "pj の hc の直接の呼び出し"
 }
 
