@@ -17,6 +17,7 @@ import {
   hostGet,
   hostKeys,
   hostKill,
+  hostKillCaptured,
   hostLaunch,
   hostList,
   hostRemove,
@@ -151,6 +152,19 @@ test("hostKillCaptured・hostRemoveCaptured は hc の出力を呼び出し元�
     ["kill", "t1"],
     ["rm", "t1"],
   ]);
+});
+
+// cleanup は要約の claude -p も起動するので、呼び出し元とみなす terminal は hc kill の 1 回にだけ渡り、process.env に残らないこと
+test("hostKillCaptured は caller をその hc kill の HC_TERMINAL_ID にだけ渡し、省くか空なら環境のまま呼ぶ", () => {
+  delete process.env.HC_TERMINAL_ID;
+  hostKillCaptured("t1", "t9");
+  assert.equal(process.env.HC_TERMINAL_ID, undefined);
+  hostKillCaptured("t1");
+  process.env.HC_TERMINAL_ID = "t7";
+  hostKillCaptured("t1", "");
+  hostKillCaptured("t1");
+  assert.equal(process.env.HC_TERMINAL_ID, "t7");
+  assert.deepEqual(readFileSync(join(fake, "env"), "utf8").split("\n").filter(Boolean), ["t9", "unset", "t7", "t7"]);
 });
 
 test("hostGet は terminal が無ければ終了コード 3 を返し、ほかの失敗はその終了コードを返す", () => {
