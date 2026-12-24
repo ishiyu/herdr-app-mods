@@ -10,7 +10,7 @@
 import { watch as watchFolder } from "node:fs";
 import { join } from "node:path";
 import { hostEvents, hostTerminals, type ListTerminal } from "../lib/host.ts";
-import { hasQuestion, questionTitleOf, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
+import { hasQuestion, questionTitleOf, type Row, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
 import { ProjectFile } from "./project-file.ts";
 import { type Thread, ThreadFiles } from "./thread-files.ts";
 
@@ -22,9 +22,6 @@ const HOST_TIMEOUT_MS = 10000;
 const SWEEP_MS = 30000;
 // --watch: 動いている thread の terminal のうち thread.json をまだ読めていないものを読み直す間隔
 const UNREAD_MS = 1000;
-
-// state.js の rowsOf の 1 行。terminal は動いている terminal の様子（無ければ null）
-type Row = { thread: Thread; terminal: { address: string; status?: unknown } | null; group: string; summary: string };
 
 // thread が持つ terminal の番号（重なりを除く）
 function addressesOf(threads: Thread[]): string[] {

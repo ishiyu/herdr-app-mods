@@ -7,9 +7,11 @@
 import { Chalk, type ChalkInstance, type ForegroundColorName } from "chalk";
 import type { Key } from "ink";
 import {
-  TABS, tabColorOf, tabLabel, contextLabel, age, hasQuestion, questionCount, questionLabel, detailKindOf, reportSummaryText, textKey,
+  type Tab, TABS, tabColorOf, tabLabel, contextLabel, age, hasQuestion, questionCount, questionLabel, detailKindOf, reportSummaryText, textKey,
 } from "../../../core/src/state.js";
-import { choicesOf, withChoice, answerLine, answerStateFor, isSendingFor, answerDraftFor } from "../../../core/src/answer.js";
+import {
+  type AnswerState, choicesOf, withChoice, answerLine, answerStateFor, isSendingFor, answerDraftFor,
+} from "../../../core/src/answer.js";
 import { recommendedOf } from "../../../core/src/question-view.js";
 import { renderMarkdown } from "./markdown.ts";
 import { truncate, padEnd, widthOf } from "./text.ts";
@@ -24,11 +26,8 @@ export type ListedThread = {
 };
 export type Listing = { umbrella: string; tabs: Record<string, number>; threads: ListedThread[] };
 
-// 回答欄の送信の状態（一覧の mod の answerState と同じ形。中核の answer.js が読む）
-export type AnswerState =
-  | { id: string; kind: "sending"; text: ""; question: string | null; value: string }
-  | { id: string; kind: "sent"; text: ""; at: number; question: string | null }
-  | { id: string; kind: "error"; text: string; value?: string };
+// 回答欄の送信の状態。形は一覧の mod と同じく中核の answer.js が持つ
+export type { AnswerState };
 export type SendAction = { type: "send"; id: string; line: string; question: string | null; value: string };
 export type Action = SendAction | { type: "attach"; id: string } | { type: "quit" };
 export type SendResult = { ok: true } | { ok: false; error: string };
@@ -72,7 +71,7 @@ export class Screen {
   c: ChalkInstance;
   listing: Listing | null;
   errors: Record<string, string>;
-  tab: string;
+  tab: Tab;
   selected: string | null;
   listScroll: number;
   detail: Detail | null;
@@ -392,7 +391,8 @@ export class Screen {
       out.push(c.gray(truncate(`質問は回答済みになりました（threads/${thread.id}/questions/ に残っています）`, W)));
     }
     // 質問の文（無くなったら報告の要約。最後の報告のファイルを開くのは次の段）
-    const text = kind === "question" ? thread.questionText : reportSummaryText(thread.report);
+    // kind が question になるのは questionText が文字列のとき（detailKindOf が hasQuestion で決める）
+    const text = kind === "question" ? thread.questionText as string : reportSummaryText(thread.report);
     const recommended = kind === "question" ? recommendedOf(text) : [];
     const cacheKey = `${kind}-${thread.id}-${textKey(text)}-${W}`;
     if (this.bodyCache.key !== cacheKey) this.bodyCache = { key: cacheKey, lines: renderMarkdown(text, W, recommended, c) };
