@@ -16,7 +16,7 @@ import { writeJsonFile } from "../lib/json-file.ts";
 import { newThreadDir } from "../lib/new-thread-dir.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
 
-// 前の bash の版の [[ -s ]] と同じく、有って大きさが 0 でない
+// 有って大きさが 0 でない（bash の [[ -s ]] と同じ）。無い・途中がフォルダでないものは空とみなす
 function isNonEmpty(path: string): boolean {
   try {
     return statSync(path).size > 0;
@@ -38,7 +38,7 @@ function main(args: string[]): void {
   const id = newThreadDir(projectDir);
   if (id === null) process.exit(1);
   const threadDir = `${projectDir}/threads/${id}`;
-  // UTC の秒まで（ミリ秒を付けない）。前の版の date -u +%Y-%m-%dT%H:%M:%SZ と同じ形
+  // start（bash）が書く startedAt と同じ、UTC の秒までの形（ミリ秒を付けない）。一覧と thread-count が読む
   const startedAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
   writeJsonFile(`${threadDir}/thread.json`, { id, title, kind: "question", startedAt });
   // question.md を最後に置く。一覧は thread.json の無いフォルダを飛ばし、question.md の書き込みを読み直しのきっかけにする

@@ -50,7 +50,7 @@ export function compareCodePoints(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a), Buffer.from(b));
 }
 
-// ghq の root。前の bash の版の `while read … done < <(ghq root --all)` と同じく、ghq が無い・失敗するときも止めずに、出た行だけを使う。
+// ghq の root。ghq が無い・失敗するときも止めずに、出た行だけを使う（自分の project は ghq の外でも載せるため）。
 // 失敗の理由は ghq が stderr に出す
 export function ghqRoots(): string[] {
   const result = spawnSync("ghq", ["root", "--all"], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });

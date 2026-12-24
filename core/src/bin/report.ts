@@ -82,7 +82,7 @@ function parseArgs(args: string[]): Args {
 }
 
 // その見出し（どの段でもよく、後ろに補足があってもよい）があり、次の同じ段か上の段の見出しまでに空でない行があるか。
-// 前の bash の版（awk）と同じ規則: 見出しは「#」の並びの後に空白かタブが続く行、見出しの名前は前の空白とタブを除いて比べる
+// 見出しは「#」の並びの後に空白かタブが続く行、見出しの名前は前の空白とタブを除いて比べる
 function hasSection(markdown: string, want: string): boolean {
   let found = false;
   let body = false;
@@ -137,7 +137,7 @@ function requireDoneSections(detailFile: string): void {
   process.exit(1);
 }
 
-// 送れずに終わった前の報告の記録（status.json）。読めなければ null（前の bash の版と同じく、同じ報告ではないとみなして記録し直す）
+// 送れずに終わった前の報告の記録（status.json）。読めなければ null（同じ報告ではないとみなして記録し直す）
 function recordedReport(path: string): { status: string; summary: string; detail: string; at: string } | null {
   try {
     const recorded = readProjectConfig(path);
@@ -185,7 +185,7 @@ function main(argv: string[]): number {
 
   // 入力の hook が受けた最後の入力が、まだ会話の記録に渡っていないか。作業中に送られた入力は、hook が送った時点で動いて印を消し、
   // 記録には実行中のツールの結果の後ろに渡る。渡る前の報告はその入力より前の作業のもので、続きの依頼が残っている。
-  // 大きさのファイルが無い（この判定より前の版の hook が動いた）・会話の記録が読めないときは、前の版と同じく渡っているとみなす
+  // 大きさのファイルが無い（大きさを書かない古い hook が動いた）・会話の記録が読めないときは、渡っているとみなす
   let unreadableWarned = false;
   // まだ渡っていないとみたときの、見た値（report-unmarked.log の理由に書く）
   let pendingSeen = "";

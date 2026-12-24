@@ -2,7 +2,7 @@
 // start を移すまで bash の側も残る。採番は mkdir の成否で決める。並行して呼ばれても同じ id を取り合わない
 import { existsSync, mkdirSync } from "node:fs";
 
-// 取った id を返す。取れなければ bash の版と同じ文を stderr に出して null を返す
+// 取った id を返す。取れなければ _lib.sh の new_thread_dir と同じ文を stderr に出して null を返す
 export function newThreadDir(projectDir: string): string | null {
   const threads = `${projectDir}/threads`;
   mkdirSync(threads, { recursive: true });
@@ -14,7 +14,7 @@ export function newThreadDir(projectDir: string): string | null {
       mkdirSync(`${threads}/${id}`);
       return id;
     } catch {
-      // bash の版（mkdir … 2>/dev/null）と同じく、取れない理由を問わず次の番号を試し、取れなければ下の 1 文で失敗する
+      // _lib.sh の new_thread_dir と同じく、取れない理由を問わず次の番号を試し、取れなければ下の 1 文で失敗する
     }
   }
   console.error(`thread の id を採番できません: ${threads}`);

@@ -37,7 +37,7 @@ function main(args: string[]): void {
     return;
   }
 
-  // UTC の秒まで。前の版の date -u +%Y%m%dT%H%M%SZ と同じ形
+  // UTC の秒までの YYYYMMDDTHHMMSSZ。名前の順が閉じた順になる
   const now = new Date().toISOString().replace(/[-:]|\.\d{3}/g, "");
   mkdirSync(`${dir}/questions`, { recursive: true });
   let dest = `${dir}/questions/${now}.md`;
@@ -45,7 +45,7 @@ function main(args: string[]): void {
   for (let i = 2; existsSync(dest); i++) dest = `${dir}/questions/${now}-${i}.md`;
   // 先に移してから回答を足す。一覧は question.md が消えた時点で回答済みと出す
   renameSync(question, dest);
-  // 見出しの時刻は前の版と同じ文字にするため date に書かせる。Intl.DateTimeFormat のタイムゾーンの略称は libc と違う
+  // 見出しの時刻は手元の時刻とタイムゾーンの略称（JST など）で書くため date に書かせる。Intl.DateTimeFormat の略称は libc と違う
   // （Asia/Tokyo で JST でなく GMT+9 になる）
   const at = execFileSync("date", ["+%Y-%m-%d %H:%M %Z"], { encoding: "utf8" }).replace(/\n+$/, "");
   appendFileSync(dest, `\n\n## ${heading}（${at}）\n\n${text}\n`);

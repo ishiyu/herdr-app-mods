@@ -46,8 +46,8 @@ function main(): number {
     console.error(`prompt-submitted: ${(e as Error).message}`);
     written = false;
   }
-  // 大きさを測れなければ、前の入力の大きさを残さない（report は大きさが無ければ前の版と同じく印を置く）。新しい会話の最初の入力では
-  // 記録がまだ無く、この入力より前に書かれたものは無い
+  // 大きさを測れなければ、前の入力の大きさを残さない（report は大きさが無ければ、入力が会話の記録に渡っているとみなして印を置く）。
+  // 新しい会話の最初の入力では記録がまだ無く、この入力より前に書かれたものは無い
   const sizeFile = `${dir}/${INPUT_SIZE_FILE}`;
   if (transcript === "") {
     console.error("hook の入力に transcript_path が無いので、入力を受けた時点の会話の記録の大きさを残していません");

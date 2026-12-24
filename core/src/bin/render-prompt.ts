@@ -1,6 +1,6 @@
 // prompt の雛形の印を置き換えて書き出す。open は coordinator の prompt と command 7 個を、1 回の bun の起動で書く
 // （雛形ごとに起動すると、起動の時間が雛形の数だけ積み上がる）。start と handoff は 1 組で呼ぶ。
-// 出力は、前の bash の版（_lib.sh の render_prompt）を UTF-8 の locale で呼んだときとバイト単位で同じにしてある。
+// 多バイトの字は 1 字として扱う。出力のバイト列は tests/render-prompt.test.mjs の期待に固定してある。
 //
 // usage: bun render-prompt.ts <bin のフォルダ> <project のフォルダ> <決まりのフォルダ> <repo の数> [<repo>...] <元> <先> [<元> <先>...]
 //   印: {bin}・{project}・{rules_dir} はそのまま置き換える。{rules_repos} は <repo> の並び、{thread_rules} の行は thread 用の

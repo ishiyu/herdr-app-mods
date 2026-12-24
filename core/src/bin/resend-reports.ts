@@ -32,13 +32,13 @@ function currentAt(dir: string): string {
     const status = readProjectConfig(`${dir}/status.json`);
     return status.status === "superseded" ? "" : jqRawOrEmpty(status.at);
   } catch {
-    // 前の bash の版と同じく、読めない status.json の報告は古くなったものとして消す
+    // 読めない status.json の報告は古くなったものとして消す
     return "";
   }
 }
 
-// report-pending の行。一覧を作った後に、その thread の次の報告が消していたら（同じ秒の競合）、前の bash の版の
-// `read … < "$file" || true` と同じく空の行として読み、古くなった報告として扱って残りの thread の送り直しを続ける
+// report-pending の行。一覧を作った後に、その thread の次の報告が消していたら（同じ秒の競合）、空の行として読み、
+// 古くなった報告として扱って残りの thread の送り直しを続ける
 function pendingLines(file: string): string[] {
   try {
     return readFileSync(file, "utf8").split("\n");

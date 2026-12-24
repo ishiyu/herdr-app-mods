@@ -74,7 +74,7 @@ function addOp(ops: Op[], problems: string[], kind: Kind, given: string, text: s
   ops.push({ kind, name, text, label });
 }
 
-// 操作を検査し、通らない件を problems に足す。並びは前の bash の版と同じ（ファイル → 名前の重なり → 索引の行の数 → 要約）
+// 操作を検査し、通らない件を problems に足す。並びはファイル → 名前の重なり → 索引の行の数 → 要約
 function validate(paths: Paths, ops: Op[], problems: string[]): void {
   for (const op of ops) {
     if (op.kind !== "archive") continue;
@@ -129,7 +129,7 @@ function execute(paths: Paths, ops: Op[]): void {
     const text = rewrite.get(entry.link);
     return text === undefined ? [line] : [`${entry.prefix} — ${text}`];
   });
-  // 前の版の printf '%s\n' "$(…)" と同じく、末尾の改行をすべて落としてから 1 つ付ける
+  // 索引は末尾の空行を残さず、改行 1 つで終える
   writeFileSync(paths.index, `${lines.map((line) => `${line}\n`).join("").replace(/\n+$/, "")}\n`);
   for (const op of ops) {
     if (op.kind !== "archive") continue;

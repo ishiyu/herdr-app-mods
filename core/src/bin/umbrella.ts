@@ -20,7 +20,7 @@ const UMBRELLA_FORMS = [
 
 const USAGE = ["<project のフォルダ> <owner/repo#番号 | issue の URL>", "<project のフォルダ> --clear"];
 
-// 前の bash の版の $(gh …) と同じく、gh の stderr はそのまま流し、答えは末尾の改行だけを落とす。失敗したら null
+// gh の stderr はそのまま流し、答えは末尾の改行だけを落とす。失敗したら null
 function gh(args: string[], cwd?: string): string | null {
   const result = spawnSync("gh", args, { cwd, stdio: ["inherit", "pipe", "inherit"], encoding: "utf8" });
   if (result.error || result.status !== 0) return null;
@@ -32,8 +32,8 @@ function main(args: string[]): void {
   const [dir, given] = args;
   const path = resolve(dir, "project.json");
   const nextActions = resolve(dir, "next-actions.md");
-  // project は open が <repo>/.local/<置き場>/<name> に作る（置き場は _lib.sh の data_dir_of）。前の bash の版の cd と同じく、
-  // symlink をたどらずに字の上で上がる
+  // project は open が <repo>/.local/<置き場>/<name> に作る（置き場は _lib.sh の data_dir_of）。symlink を
+  // たどらずに字の上で上がる（.local が元の checkout への symlink の worktree でも、worktree の repo を指す）
   const repoRoot = resolve(dir, "../../..");
   const config = readProjectConfig(path);
   const previous = config.umbrella;

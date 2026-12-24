@@ -44,9 +44,9 @@ function readJson(threadsDir: string, rel: string): unknown {
   }
 }
 
-// project の thread。ファイルが 1 つでも読めなければ投げる（その project 全体を数えない）。名前が t<番号> でない t* のファイルも、
-// 前の bash の版と同じく読む。threads/ と .deleted/ の両方にある id は threads/ の側を使う。ask で作った質問だけの行
-// （kind が question）は claude を起動していないので数えない
+// project の thread。ファイルが 1 つでも読めなければ投げる（その project 全体を数えない）。名前が t<番号> でない t* のファイルも
+// 読む。threads/ と .deleted/ の両方にある id は threads/ の側を使う。ask で作った質問だけの行（kind が question）は
+// claude を起動していないので数えない
 function readProject(dir: string): ProjectRecord {
   const threadsDir = `${dir}/threads`;
   const config = readJson(threadsDir, "../project.json");

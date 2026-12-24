@@ -19,7 +19,7 @@ const RECENT_THREADS = 3;
 
 type JsonObject = Record<string, unknown>;
 
-// 前の bash の版は欄ごとの jq の失敗を無視していた。読めない・JSON のオブジェクトでないファイルは、どの欄も無いとみなす
+// 読めない・JSON のオブジェクトでないファイルは、どの欄も無いとみなす（壊れた project.json が 1 つあっても一覧を止めない）
 function readObject(path: string): JsonObject | null {
   try {
     const value: unknown = JSON.parse(readFileSync(path, "utf8"));
@@ -41,7 +41,7 @@ function jqRaw(value: unknown): string {
 }
 
 // 最近の thread の題名。片付けた thread（threads/.deleted/）も数える。thread の id は起動の順に増えるので、番号の大きい順に並べる。
-// 同じ番号は、前の bash の版の sort -rn と同じく行全体の逆順（threads/ の側が先）
+// 同じ番号は行全体の逆順（threads/ の側が先）
 function recentTitles(dir: string): string[] {
   const entries: { n: bigint; line: string; path: string }[] = [];
   for (const parent of [`${dir}/threads`, `${dir}/threads/.deleted`]) {
@@ -65,7 +65,7 @@ function recentTitles(dir: string): string[] {
   return titles;
 }
 
-// terminal の前面で、この project の prompt を渡された claude が動いているか。hc から読めなかったときは、前の bash の版と同じく
+// terminal の前面で、この project の prompt を渡された claude が動いているか。hc から読めなかったときは
 // 「動いていない」に数える
 function coordinatorAlive(terminal: string, dir: string): boolean {
   return isClaudeWith(terminal, `${dir}/coordinator-prompt.md`) === "running";
@@ -109,8 +109,8 @@ function projectLines(dir: string, repo: string, ownDir: string): string[] {
   return lines;
 }
 
-// repo のフォルダは、project のフォルダから最後の /.local/<置き場>/<名前> を除いたもの（前の bash の版の ${dir%/.local/*/*}。
-// 置き場の名前は見ない）。当たらなければフォルダのまま
+// repo のフォルダは、project のフォルダから最後の /.local/<置き場>/<名前> を除いたもの（置き場の名前は見ない）。
+// 当たらなければフォルダのまま
 function repoDirOf(dir: string): string {
   for (let i = dir.lastIndexOf("/.local/"); i >= 0; i = dir.lastIndexOf("/.local/", i - 1)) {
     if (dir.slice(i + "/.local/".length).includes("/")) return dir.slice(0, i);
