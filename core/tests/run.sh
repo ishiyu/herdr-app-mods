@@ -45,7 +45,7 @@ setup() {
   REPO="$T/repo"
   # テンプレート（hooks の見本など十数個のファイル）は使わないので写さない。open は repo の最上位を知るだけ
   git init -q --template= "$REPO"
-  PROJECT="$REPO/.local/hc-projects/demo"
+  PROJECT="$REPO/.local/local-projects/demo"
   export PATH="$HERE/stubs:$PATH"
   # このテスト自体が hc の terminal の中で動いていても、その番号を拾わせない
   unset HC_TERMINAL_ID
@@ -182,7 +182,7 @@ test_open_creates_project_and_starts_coordinator() {
   grep -qF "$XDG_CONFIG_HOME/local-projects/thread-rules.md" "$PROJECT/coordinator-prompt.md" || ng "prompt に全 project 共通の thread 用の決まりが無い"
   local rules
   for rules in repo-coordinator-rules.md repo-thread-rules.md; do
-    cmp -s "$BIN/../templates/$rules" "$REPO/.local/hc-projects/$rules" || ng "repo 固有の決まりの雛形 $rules を置いていない"
+    cmp -s "$BIN/../templates/$rules" "$REPO/.local/local-projects/$rules" || ng "repo 固有の決まりの雛形 $rules を置いていない"
   done
   # 全 project 共通の決まりは手で作る（user の ~/.config に雛形を置かない）
   for rules in rules.md coordinator-rules.md thread-rules.md; do
@@ -274,12 +274,40 @@ test_open_renders_prompts_with_one_node() {
 
 # repo 固有の決まりは同じ repo のほかの project と共有するので、新しい project を作っても書き換えない
 test_open_keeps_existing_repo_rules() {
-  mkdir -p "$REPO/.local/hc-projects"
-  echo "user が書いた coordinator 用" > "$REPO/.local/hc-projects/repo-coordinator-rules.md"
-  echo "user が書いた thread 用" > "$REPO/.local/hc-projects/repo-thread-rules.md"
+  mkdir -p "$REPO/.local/local-projects"
+  echo "user が書いた coordinator 用" > "$REPO/.local/local-projects/repo-coordinator-rules.md"
+  echo "user が書いた thread 用" > "$REPO/.local/local-projects/repo-thread-rules.md"
   open_project 2>/dev/null
-  eq "user が書いた coordinator 用" "$(cat "$REPO/.local/hc-projects/repo-coordinator-rules.md")" "既にある repo-coordinator-rules.md"
+  eq "user が書いた coordinator 用" "$(cat "$REPO/.local/local-projects/repo-coordinator-rules.md")" "既にある repo-coordinator-rules.md"
+  eq "user が書いた thread 用" "$(cat "$REPO/.local/local-projects/repo-thread-rules.md")" "既にある repo-thread-rules.md"
+}
+
+# 置き場を移す前の repo（古い名前の .local/hc-projects だけがある）では、既にある project を古い名前の側で開き、新しい名前の側に
+# 何も作らない。新しい側に決まりの雛形を作ると、state.js の policyPathsOf が新しい側を先に読み、user が古い側に書いた決まりが隠れる
+test_open_uses_old_place_name_before_migration() {
+  open_project 2>/dev/null || ng "open が失敗"
+  mv "$REPO/.local/local-projects" "$REPO/.local/hc-projects"
+  PROJECT="$REPO/.local/hc-projects/demo"
+  echo "user が書いた thread 用" > "$REPO/.local/hc-projects/repo-thread-rules.md"
+  open_project 2>/dev/null || ng "移す前の repo で open が失敗"
+  [[ ! -e "$REPO/.local/local-projects" ]] || ng "新しい名前の側に作った: $(find "$REPO/.local/local-projects")"
+  eq "$PROJECT" "$(cat "$STUB_STATE/claude-cwd")" "claude の作業フォルダ"
+  [[ "$(jq -r 'index("--continue")' "$STUB_STATE/claude-args.json")" != "null" ]] || ng "既にある project として開いていない"
   eq "user が書いた thread 用" "$(cat "$REPO/.local/hc-projects/repo-thread-rules.md")" "既にある repo-thread-rules.md"
+  # 新しい project も古い名前の側に作る
+  (cd "$REPO" && HC_TERMINAL_ID=t100 HOME="$T/home" "$BIN/open" other) 2>/dev/null || ng "移す前の repo で新しい project の open が失敗"
+  [[ -f "$REPO/.local/hc-projects/other/project.json" ]] || ng "古い名前の側に新しい project を作っていない"
+  [[ ! -e "$REPO/.local/local-projects" ]] || ng "新しい project を新しい名前の側に作った"
+}
+
+# 置き場を移した後の repo（古い名前は新しい名前への symlink）では、新しい名前の側で開く
+test_open_prefers_new_place_name_after_migration() {
+  mkdir -p "$REPO/.local/local-projects"
+  ln -s local-projects "$REPO/.local/hc-projects"
+  open_project 2>/dev/null || ng "open が失敗"
+  eq "$REPO/.local/local-projects/demo" "$(cat "$STUB_STATE/claude-cwd")" "claude の作業フォルダ"
+  eq "$REPO/.local/local-projects/demo/coordinator-prompt.md" \
+    "$(jq -r '.[index("--append-system-prompt-file") + 1]' "$STUB_STATE/claude-args.json")" "prompt のファイル"
 }
 
 test_open_again_continues_and_replaces_list_pane() {
@@ -1403,7 +1431,7 @@ test_stop_hook_keeps_recent_failures() {
 # 索引が無い repo では、読む物が無いので、索引を読む指示の行ごと書かない
 test_start_points_thread_to_auto_memory_index() {
   REPO="$T/my.repo_x=1"
-  PROJECT="$REPO/.local/hc-projects/demo"
+  PROJECT="$REPO/.local/local-projects/demo"
   git init -q --template= "$REPO"
   open_project 2>/dev/null
   start_thread >/dev/null || ng "start が失敗"
@@ -1425,7 +1453,7 @@ test_start_points_thread_to_auto_memory_index() {
 # 期待は、印をバイト列として置き換える perl で、元のファイルから作る
 test_open_and_start_write_multibyte_prompts_unchanged() {
   REPO="$T/日本語repo"
-  PROJECT="$REPO/.local/hc-projects/demo"
+  PROJECT="$REPO/.local/local-projects/demo"
   git init -q --template= "$REPO"
   local index
   index="$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$T" | tr -c '0-9A-Za-z' '-')----repo/memory/MEMORY.md"
@@ -1457,8 +1485,8 @@ test_start_embeds_thread_rules() {
     > "$XDG_CONFIG_HOME/local-projects/thread-rules.md"
   printf '%s\n' '## 自律的にやってよいこと' '- coordinator だけの行' > "$XDG_CONFIG_HOME/local-projects/coordinator-rules.md"
   printf '%s\n' '# この repo の thread の決まり' '## 自律的にやってよいこと' '' '## 確認すること' '' '- データの削除' '### 小見出し' '- その下' \
-    > "$REPO/.local/hc-projects/repo-thread-rules.md"
-  printf '%s\n' '## 確認すること' '- repo の coordinator だけの行' > "$REPO/.local/hc-projects/repo-coordinator-rules.md"
+    > "$REPO/.local/local-projects/repo-thread-rules.md"
+  printf '%s\n' '## 確認すること' '- repo の coordinator だけの行' > "$REPO/.local/local-projects/repo-coordinator-rules.md"
   start_thread >/dev/null || ng "start が失敗"
   local prompt="$PROJECT/threads/t001/system-prompt.md"
   eq "- skill の一覧に名前しか無い skill も、brief や決まりに名前があれば、その名前で Skill ツールから呼べる
@@ -1487,7 +1515,7 @@ test_start_embeds_thread_rules() {
 # 決まりのファイルが 1 つも無ければ、prompt に「決まり」の節を作らない
 test_start_without_rules_files_adds_nothing() {
   open_project 2>/dev/null
-  rm "$REPO/.local/hc-projects/repo-thread-rules.md" "$REPO/.local/hc-projects/repo-coordinator-rules.md"
+  rm "$REPO/.local/local-projects/repo-thread-rules.md" "$REPO/.local/local-projects/repo-coordinator-rules.md"
   start_thread >/dev/null || ng "start が失敗"
   eq "- skill の一覧に名前しか無い skill も、brief や決まりに名前があれば、その名前で Skill ツールから呼べる" \
     "$(tail -n 1 "$PROJECT/threads/t001/system-prompt.md")" "prompt の最後の行"
@@ -1497,11 +1525,11 @@ test_start_without_rules_files_adds_nothing() {
 # 読み、同じ repo を重ねて渡しても 1 回だけ写す。写した repo は thread.json に残す
 test_start_with_repo_embeds_its_rules() {
   open_project 2>/dev/null
-  printf '%s\n' '## 確認すること' '- project の repo の行' > "$REPO/.local/hc-projects/repo-thread-rules.md"
+  printf '%s\n' '## 確認すること' '- project の repo の行' > "$REPO/.local/local-projects/repo-thread-rules.md"
   local wt prompt="$PROJECT/threads/t001/system-prompt.md"
   wt="$(make_worktree feature)"
-  mkdir -p "$T/work/.local/hc-projects"
-  printf '%s\n' '## 自律的にやってよいこと' '- 作業する repo の行' > "$T/work/.local/hc-projects/repo-thread-rules.md"
+  mkdir -p "$T/work/.local/local-projects"
+  printf '%s\n' '## 自律的にやってよいこと' '- 作業する repo の行' > "$T/work/.local/local-projects/repo-thread-rules.md"
   start_thread --repo "$wt" --model sonnet --repo "$T/work" >/dev/null || ng "start --repo が失敗"
   eq "[\"$T/work\"]" "$(jq -c .repos "$PROJECT/threads/t001/thread.json")" "thread.json の repos"
   grep -qF "repo 固有のうち \`$T/work\` の分は" "$prompt" || ng "写した repo が無い: $(grep 'repo 固有のうち' "$prompt")"
@@ -2540,7 +2568,7 @@ test_thread_count_skips_question_only_rows() {
   count_thread me/tools pj threads t2 "{\"kind\":\"question\",\"startedAt\":\"$(jst_started_at 0 10 0 0)\"}"
   count_thread me/tools pj threads/.deleted t3 "{\"kind\":\"question\",\"startedAt\":\"$(jst_started_at 0 11 0 0)\"}"
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/hc-projects/pj" 1)" || ng "thread-count が失敗: $out"
+  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj" 1)" || ng "thread-count が失敗: $out"
   [[ "$out" == *"| $(jst_label 0) | 1 | 1 |"* ]] || ng "質問だけの行を数えた: $out"
   [[ "$out" == *"- model の内数: opus 1
 "* ]] || ng "model の内数: $out"
@@ -2555,7 +2583,7 @@ test_projects_recent_threads_skip_question_only_rows() {
   count_thread me/tools pj threads t4 '{"title":"自動実装の順序","kind":"question"}'
   count_thread me/tools pj threads/.deleted t5 '{"title":"回送の範囲","kind":"question"}'
   local out
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "projects が失敗"
+  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
   [[ "$out" == *"最近の thread: 通知を足す / README を直す / 最初の調査"* ]] || ng "最近の題名: $out"
 }
 
@@ -3212,7 +3240,7 @@ test_cleanup_keeps_thread_whose_terminal_is_not_its_own() {
   cp "$STUB_STATE/get-t900.json" "$own"
   # 終わった terminal も、別の thread のものなら消さない
   local state
-  for cwd in /elsewhere "$PROJECT/threads/t002" "$T/other/.local/hc-projects/demo2/threads/t001"; do
+  for cwd in /elsewhere "$PROJECT/threads/t002" "$T/other/.local/local-projects/demo2/threads/t001"; do
     for state in live finished; do
       jq --arg cwd "$cwd" --arg state "$state" '.cwd = $cwd | .state = $state' "$own" > "$STUB_STATE/get-t900.json"
       : > "$STUB_LOG"
@@ -3224,7 +3252,7 @@ test_cleanup_keeps_thread_whose_terminal_is_not_its_own() {
     done
   done
   # worktree の .local は元の checkout への symlink なので、同じ thread のフォルダが別のパスで記録されることがある。正しい片付けは残さない
-  jq --arg cwd "$T/repo=feature/.local/hc-projects/demo/threads/t001" '.cwd = $cwd' "$own" > "$STUB_STATE/get-t900.json"
+  jq --arg cwd "$T/repo=feature/.local/local-projects/demo/threads/t001" '.cwd = $cwd' "$own" > "$STUB_STATE/get-t900.json"
   [[ "$(cleanup)" == *"消せる thread（1 件）"* ]] || ng "別のパスで起動した thread を残した: $(cleanup)"
   cleanup t001 >/dev/null || ng "別のパスで起動した thread を消せない"
   logged '["hc","kill","t900"]'
@@ -4075,8 +4103,8 @@ test_pr_watch_outside_skips_thread_prs_and_hands_over() {
   own="$(make_project_worktree tmp/12-own)"
   unpushed="$(make_project_worktree feature/12-no-upstream --no-upstream)"
   done_thread t900 "$own" "$unpushed"
-  mkdir -p "$REPO/.local/hc-projects/other/threads/t001"
-  echo '{"prs":[{"repo":"'"$REPO"'","number":91}]}' > "$REPO/.local/hc-projects/other/threads/t001/prs.json"
+  mkdir -p "$REPO/.local/local-projects/other/threads/t001"
+  echo '{"prs":[{"repo":"'"$REPO"'","number":91}]}' > "$REPO/.local/local-projects/other/threads/t001/prs.json"
   gh_prs "[$(pr_entry 90 tmp/12-own OPEN false SUCCESS), $(pr_entry 91 tmp/13-other OPEN false SUCCESS),
     $(pr_entry 92 feature/13-auto-impl OPEN true SUCCESS), $(pr_entry 94 feature/14-auto-impl OPEN false SUCCESS),
     $(pr_entry 95 feature/12-no-upstream OPEN false SUCCESS)]"
@@ -4088,7 +4116,7 @@ test_pr_watch_outside_skips_thread_prs_and_hands_over() {
   eq '[90,95]' "$(jq -c '[.prs[].number]' "$PROJECT/threads/t001/prs.json")" "thread が控えた PR"
   eq '[92,94]' "$(project_pr_numbers)" "thread の外の PR"
   # ほかの project の thread が後から控えた PR は、黙って控えから消す
-  echo '{"prs":[{"repo":"'"$REPO"'","number":91},{"repo":"'"$REPO"'","number":94}]}' > "$REPO/.local/hc-projects/other/threads/t001/prs.json"
+  echo '{"prs":[{"repo":"'"$REPO"'","number":91},{"repo":"'"$REPO"'","number":94}]}' > "$REPO/.local/local-projects/other/threads/t001/prs.json"
   # thread が #92 のブランチの worktree を作ったら、記録ごと移り、queue に入ったことを知らせ直さない
   routine="$(make_project_worktree feature/13-auto-impl)"
   done_thread t901 "$routine"
@@ -4484,7 +4512,7 @@ test_cleanup_keeps_scratchpad_outside_expected_place() {
 test_cleanup_keeps_scratchpad_of_unsure_folder_name() {
   local name dir before out
   for REPO in "$T/$(printf '%0150d' 0)/repo" "$T/作業/repo"; do
-    PROJECT="$REPO/.local/hc-projects/demo"
+    PROJECT="$REPO/.local/local-projects/demo"
     git init -q --template= "$REPO"
     open_project 2>/dev/null
     done_thread t900
@@ -5393,8 +5421,8 @@ test_message_hands_off_with_repos_of_thread() {
   open_project 2>/dev/null
   local wt updated
   wt="$(make_worktree feature)"
-  mkdir -p "$T/work/.local/hc-projects"
-  printf '%s\n' '## 自律的にやってよいこと' '- 作業する repo の行' > "$T/work/.local/hc-projects/repo-thread-rules.md"
+  mkdir -p "$T/work/.local/local-projects"
+  printf '%s\n' '## 自律的にやってよいこと' '- 作業する repo の行' > "$T/work/.local/local-projects/repo-thread-rules.md"
   start_thread --repo "$wt" >/dev/null
   answered_ago t001 56 300000
   rm "$STUB_STATE/get-t900.json"
@@ -5541,7 +5569,7 @@ $KEPT_HINT" "$out" "--merged の結果"
 
 # 送り先の project（別の repo の peer）を作る。coordinator は t200 に記録する
 peer_project() {
-  PEER="$T/other/.local/hc-projects/peer"
+  PEER="$T/other/.local/local-projects/peer"
   mkdir -p "$PEER"
   echo '{"name":"peer","coordinator":{"terminal":"t200"}}' > "$PEER/project.json"
 }
@@ -5713,7 +5741,7 @@ test_relay_refuses_unattached_thread_paths() {
   [[ "$ERR" == *"scratchpad/a.py"* ]] || ng "一時フォルダの行が出ていない: $ERR"
   # ~ で書いた形も
   relay_with_home() { HOME="$T" relay_as "$@"; }
-  fails relay_with_home t100 "$PROJECT" "$PEER" "詳しくは ~/repo/.local/hc-projects/demo/threads/t001/report.md"
+  fails relay_with_home t100 "$PROJECT" "$PEER" "詳しくは ~/repo/.local/local-projects/demo/threads/t001/report.md"
   # 添えていても、別のファイルを指していれば送らない
   fails relay_as t100 "$PROJECT" "$PEER" "$PROJECT/threads/t001/report.md と $PROJECT/threads/t001/brief.md" \
     --attach "$PROJECT/threads/t001/report.md"
@@ -5855,21 +5883,21 @@ test_relay_received_rejects_bad_input() {
 
 # --- projects
 
-# ghq の root の下に <host>/<owner>/<repo>/.local/hc-projects/<名前> の project を作る
+# ghq の root の下に <host>/<owner>/<repo>/.local/local-projects/<名前> の project を作る
 ghq_project() { # <owner/repo> <名前> <project.json>
-  local dir="$T/ghq/github.com/$1/.local/hc-projects/$2"
+  local dir="$T/ghq/github.com/$1/.local/local-projects/$2"
   mkdir -p "$dir"
   printf '%s\n' "$3" > "$dir/project.json"
 }
 # thread の記録を作る。<場所> は threads か threads/.deleted
 ghq_thread() { # <owner/repo> <名前> <場所> <thread の id> <題名>
-  local dir="$T/ghq/github.com/$1/.local/hc-projects/$2/$3/$4"
+  local dir="$T/ghq/github.com/$1/.local/local-projects/$2/$3/$4"
   mkdir -p "$dir"
   jq -n --arg title "$5" '{title: $title}' > "$dir/thread.json"
 }
 # coordinator の claude が <terminal> の前面で、その project の prompt を渡されて動いている形にする
 ghq_alive() { # <terminal> <owner/repo> <名前>
-  jq -n --arg prompt "$T/ghq/github.com/$2/.local/hc-projects/$3/coordinator-prompt.md" --arg t "$1" \
+  jq -n --arg prompt "$T/ghq/github.com/$2/.local/local-projects/$3/coordinator-prompt.md" --arg t "$1" \
     '{address: $t, state: "live", foreground: {argv: ["claude", "--append-system-prompt-file", $prompt]}}' \
     > "$STUB_STATE/get-$1.json"
 }
@@ -5884,7 +5912,7 @@ test_projects_lists_projects_across_repos() {
   ghq_alive t200 acme/app search
   # notify の terminal には、coordinator が終わった後のシェルが残っている
   echo '{"address":"t300","state":"live","foreground":{"argv":["/bin/zsh","-l"]}}' > "$STUB_STATE/get-t300.json"
-  local out own="$T/ghq/github.com/me/tools/.local/hc-projects/pj"
+  local out own="$T/ghq/github.com/me/tools/.local/local-projects/pj"
   out="$("$BIN/projects" "$own")" || ng "projects が失敗"
   # 自分の project を先頭に置き、印を付ける
   [[ "$out" == "- pj（自分）
@@ -5894,7 +5922,7 @@ test_projects_lists_projects_across_repos() {
   説明: mod を作る
 "* ]] || ng "自分の project が先頭に無い: $out"
   [[ "$out" == *"- search
-  フォルダ: $T/ghq/github.com/acme/app/.local/hc-projects/search
+  フォルダ: $T/ghq/github.com/acme/app/.local/local-projects/search
   repo: acme/app
   coordinator: 動いている（t200）
   説明: 検索を作り直す"* ]] || ng "別の project が無い: $out"
@@ -5914,7 +5942,7 @@ test_projects_falls_back_to_umbrella_and_recent_threads() {
   ghq_thread acme/app notify threads t11 "購読の表を作る"
   ghq_thread acme/app notify threads t2 "最初の調査"
   local out
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "projects が失敗"
+  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
   [[ "$out" == *"- notify"*"  説明: （未設定。umbrella と最近の thread の題名で代える）
   umbrella: acme/app#12 通知を届ける
   最近の thread: 購読の表を作る / メールの文面を決める / 古い調査"* ]] || ng "代わりの説明が違う: $out"
@@ -5947,7 +5975,9 @@ test_projects_skips_symlinked_worktree_and_keeps_own_outside_ghq() {
 # への symlink（置き場を移した repo）でも、同じ project を 2 回出さない
 test_projects_lists_projects_under_both_place_names() {
   echo "$T/ghq" > "$STUB_STATE/ghq-roots"
-  ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
+  # 自分の project は置き場を移す前の repo（古い名前だけがある）にある
+  mkdir -p "$T/ghq/github.com/me/tools/.local/hc-projects/pj"
+  echo '{"name":"pj","coordinator":{}}' > "$T/ghq/github.com/me/tools/.local/hc-projects/pj/project.json"
   mkdir -p "$T/ghq/github.com/acme/app/.local/local-projects/search" "$T/ghq/github.com/acme/web/.local/local-projects/shop"
   echo '{"name":"search","coordinator":{}}' > "$T/ghq/github.com/acme/app/.local/local-projects/search/project.json"
   echo '{"name":"shop","coordinator":{}}' > "$T/ghq/github.com/acme/web/.local/local-projects/shop/project.json"
@@ -5979,7 +6009,7 @@ test_projects_rejects_bad_input() {
 
 # thread.json を置く。<場所> は threads か threads/.deleted
 count_thread() { # <owner/repo> <名前> <場所> <thread の id> <thread.json>
-  local dir="$T/ghq/github.com/$1/.local/hc-projects/$2/$3/$4"
+  local dir="$T/ghq/github.com/$1/.local/local-projects/$2/$3/$4"
   mkdir -p "$dir"
   printf '%s\n' "$5" > "$dir/thread.json"
 }
@@ -6020,7 +6050,7 @@ test_thread_count_counts_by_jst_day_and_project() {
   count_thread acme/app search threads t2 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 20 8 0 0)\"}"
   count_thread acme/infra iac threads/.deleted t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 30 8 0 0)\"}"
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "thread-count が失敗: $out"
+  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
   [[ "$out" == "thread の起動本数（JST の日ごと。"*"の 14 日。全 4 project のうち、期間に起動のあった 2 project を列に出す）
 
 | 日付 | pj | search | 合計 |
@@ -6050,7 +6080,7 @@ test_thread_count_takes_days_and_keeps_empty_days() {
   ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
   count_thread me/tools pj threads t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 1 12 0 0)\"}"
   count_thread me/tools pj threads t2 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 5 12 0 0)\"}"
-  local own="$T/ghq/github.com/me/tools/.local/hc-projects/pj" out
+  local own="$T/ghq/github.com/me/tools/.local/local-projects/pj" out
   out="$("$BIN/thread-count" "$own" 3)" || ng "thread-count が失敗: $out"
   [[ "$out" == *"の 3 日。全 1 project のうち、期間に起動のあった 1 project を列に出す）
 
@@ -6083,7 +6113,7 @@ test_thread_count_reports_unreadable_project() {
   count_thread me/tools pj threads t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 0 1 0 0)\"}"
   count_thread acme/app search threads t1 '{"startedAt":'
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "thread-count が失敗: $out"
+  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
   [[ "$out" == *"| $(jst_label 0) | 1 | 1 |"* ]] || ng "読める project を数えていない: $out"
   [[ "$out" == *"
 - thread.json を読めないので数えていない project: search（jq: "*"）。数えた分だけを表にしています。このことを user に伝えてください" ]] ||
@@ -8249,24 +8279,24 @@ test_adopt_report_labels_marks_threads_reported_before_the_switch() {
   [[ "$("$BIN/adopt-report-labels")" == *"0 件" && ! -e "$dir/report-current" ]] || ng "古い報告のラベルから印を作った"
 }
 
-# project の置き場を新しい名前（.local/local-projects）に移した形にする。thread の terminal の作業フォルダも新しい名前の下
-move_project_to_new_place_name() {
-  mv "$REPO/.local/hc-projects" "$REPO/.local/local-projects"
-  PROJECT="$REPO/.local/local-projects/demo"
+# project を、置き場を移す前の repo（古い名前の .local/hc-projects だけがある）に置いた形にする。thread の terminal の作業フォルダも古い名前の下
+move_project_to_old_place_name() {
+  mv "$REPO/.local/local-projects" "$REPO/.local/hc-projects"
+  PROJECT="$REPO/.local/hc-projects/demo"
   jq --arg cwd "$PROJECT/threads/t001" '.cwd = $cwd' "$STUB_STATE/get-t900.json" > "$STUB_STATE/moved.json"
   mv "$STUB_STATE/moved.json" "$STUB_STATE/get-t900.json"
 }
 
 # 置き場の名前が新旧のどちらでも、thread の terminal と見分ける
-test_adopt_report_labels_marks_thread_under_new_place_name() {
+test_adopt_report_labels_marks_thread_under_old_place_name() {
   open_project 2>/dev/null
   start_thread >/dev/null
   report_as t900 done "終わった" >/dev/null
   local at
   at="$(jq -r .at "$PROJECT/threads/t001/status.json")"
   clear_report
-  move_project_to_new_place_name
-  [[ "$("$BIN/adopt-report-labels")" == "demo/t001 done $at"$'\n'*"1 件" ]] || ng "新しい名前の下の thread に印を作っていない"
+  move_project_to_old_place_name
+  [[ "$("$BIN/adopt-report-labels")" == "demo/t001 done $at"$'\n'*"1 件" ]] || ng "古い名前の下の thread に印を作っていない"
   eq "done $at" "$(cat "$PROJECT/threads/t001/report-current")" "作った報告の印"
 }
 
@@ -8390,15 +8420,15 @@ test_check_report_labels_lists_mismatches() {
 }
 
 # 置き場の名前が新旧のどちらでも、thread の terminal と見分ける
-test_check_report_labels_lists_thread_under_new_place_name() {
+test_check_report_labels_lists_thread_under_old_place_name() {
   open_project 2>/dev/null
   start_thread >/dev/null
   report_as t900 done "終わった" >/dev/null
-  move_project_to_new_place_name
+  move_project_to_old_place_name
   hc label t900 report= report.at= >/dev/null
   local out
-  out="$("$BIN/check-report-labels")" && ng "新しい名前の下の thread の食い違いを見落とした"
-  [[ "$out" == *"印だけがある: demo/t001"* ]] || ng "新しい名前の下の thread が出ていない: $out"
+  out="$("$BIN/check-report-labels")" && ng "古い名前の下の thread の食い違いを見落とした"
+  [[ "$out" == *"印だけがある: demo/t001"* ]] || ng "古い名前の下の thread が出ていない: $out"
 }
 
 # 読むファイルや hc の出力が壊れた thread・書けない thread があっても、ほかの thread の印は作り、最後に失敗で終わる。
@@ -8715,7 +8745,7 @@ test_next_actions_fails_when_devflow_is_not_found() {
   fails "$BIN/next-actions" "$PROJECT"
   [[ "$ERR" == *"devflow@agent-plugins を読めません"* ]] || ng "読めない出力を受けた: $ERR"
   # 登録はあるが、どれも project を置いた repo に当てはまらない（ほかのフォルダや repo の下のフォルダの local の登録だけ）
-  jq -c --arg a "$T/a" --arg other "$T/other" --arg sub "$REPO/.local/hc-projects/demo/threads/t1" '
+  jq -c --arg a "$T/a" --arg other "$T/other" --arg sub "$REPO/.local/local-projects/demo/threads/t1" '
     map(select(.id != "devflow@agent-plugins"))
     + [{"id":"devflow@agent-plugins","installPath":$a,"scope":"local","projectPath":$other},
        {"id":"devflow@agent-plugins","installPath":$a,"scope":"local","projectPath":$sub}]' \
@@ -8748,7 +8778,7 @@ test_next_actions_picks_registration_loaded_in_repo() {
   # 当てはまらないもの（ほかのフォルダ・repo の下のフォルダ・名前の先頭だけ同じフォルダ）を前に置く
   local entries
   entries="$(jq -nc --arg d "$T/plugins/devflow" --arg other "$T/other" \
-    --arg sub "$REPO/.local/hc-projects/demo/threads/t1" --arg prefix "${REPO%?}" '[
+    --arg sub "$REPO/.local/local-projects/demo/threads/t1" --arg prefix "${REPO%?}" '[
     {"id":"devflow@agent-plugins","installPath":"\($d)/other","scope":"local","projectPath":$other},
     {"id":"devflow@agent-plugins","installPath":"\($d)/sub","scope":"local","projectPath":$sub},
     {"id":"devflow@agent-plugins","installPath":"\($d)/prefix","scope":"local","projectPath":$prefix},

@@ -20,7 +20,7 @@ CONFIG="$PROJECT_DIR/project.json"
 
 # shellcheck source=SCRIPTDIR/_lib.sh
 source "${BASH_SOURCE[0]%/*}/_lib.sh"
-# project は open が <repo>/.local/hc-projects/<name> に作る
+# project は open が <repo>/.local/<置き場>/<name> に作る（置き場は _lib.sh の data_dir_of）
 REPO_ROOT="$(cd "$PROJECT_DIR/../../.." && pwd)"
 PREVIOUS="$(jq -r '.umbrella // empty' "$CONFIG")"
 

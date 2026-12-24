@@ -18,7 +18,7 @@
 # thread の外の PR（クラウドの自動実装のルーチンや、user が thread を通さずに作った PR）: project に umbrella があれば、
 # project を置いた repo の open の PR のうち、gh にログインしている user が作り、umbrella か、その sub-issue か、その sub-issue の
 # sub-issue を指す（closes する issue か、ブランチ名の `<番号>-`）PR を、<project>/prs.json に控える（user が決めた）。
-#   - thread が控えた PR（同じ .local/hc-projects/ のほかの project の thread も）と、thread の worktree のブランチの PR は控えない。
+#   - thread が控えた PR（同じ置き場のほかの project の thread も）と、thread の worktree のブランチの PR は控えない。
 #     upstream の無い（-u を付けずに push した）ブランチの PR は、ブランチで探していないので、ここで見つけたらその thread の PR にする。
 #     thread の worktree のブランチが控えた PR と同じになったら（thread が引き継いだら）、記録をその thread の prs.json へ移す
 #     （thread の側で初めて見た PR として知らせ直さないため）
@@ -284,7 +284,7 @@ done
 # thread の外の PR は、thread の添字の後ろの PT に集める
 PT=${#THREAD_DIRS[@]}
 OBS[PT]="[]"
-# thread が控えた PR（同じ .local/hc-projects/ のほかの project の thread も）。thread の外の PR として探さず、控えにあれば黙って消す
+# thread が控えた PR（同じ置き場のほかの project の thread も）。thread の外の PR として探さず、控えにあれば黙って消す
 # （ほかの project の thread が、こちらより後に同じ PR を控えたとき）
 thread_prs='[]'
 if [[ -n "$PROJECT_REPO" || -n "$project_known" ]]; then

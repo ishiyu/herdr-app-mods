@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { App, PJ } from "../src/lib/app.mjs";
 
 const FAKE_PJ = fileURLToPath(new URL("./fixtures/fake-pj", import.meta.url));
-const P = "/repo/.local/hc-projects/p";
+const P = "/repo/.local/local-projects/p";
 const QUESTION = "# t002 の質問\n\n### A: 右\n";
 const listing = (threads) => ({ version: 1, project: P, umbrella: "", tabs: { 要対応: threads.length, 作業中: 0, 待ち: 0, 対応完了: 0 }, threads });
 const thread = (id, over = {}) => ({

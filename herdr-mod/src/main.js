@@ -427,7 +427,7 @@ export default class ProjectThreads extends View {
           h_flex().flex_none().pt(i ? 8 : 0).gap(6).items_center()
             .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child(`${p.repo.split("/").pop()} の ${p.label}`))
             .when(p.allow.length + p.confirm.length === 0, (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
-              .child(`未設定（${tilde(p.repo)}/.local/hc-projects/${p.file}）`))),
+              .child(`未設定（${tilde(p.repo)}/.local/local-projects/${p.file}）`))),
           ...policyItems("やってよい", t.ansi2, p.allow),
           ...policyItems("確認する", t.blocked, p.confirm),
         ]));

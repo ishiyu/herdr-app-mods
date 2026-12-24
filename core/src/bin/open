@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# project を開く: 無ければ <repo>/.local/hc-projects/<name>/ を作り、この terminal で coordinator の claude を起動する。
+# project を開く: 無ければ repo の置き場（_lib.sh の data_dir_of）の <name>/ を作り、この terminal で coordinator の claude を起動する。
 # hc の terminal の中で実行する。Herdr アプリの terminal の中なら、右に thread の一覧の pane も開く（<repo>/herdr-mod/src/bin/open-list）。
 #
 # usage: open <name> [--new] [--config-dir <絶対パス> | --config-dir default]
@@ -40,7 +40,9 @@ source "$MOD_DIR/bin/_lib.sh"
 host_self || exit 1
 OWN_TERMINAL="$REPLY"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-PROJECT_DIR="$REPO_ROOT/.local/hc-projects/$NAME"
+data_dir_of "$REPO_ROOT"
+DATA_DIR="$REPLY"
+PROJECT_DIR="$DATA_DIR/$NAME"
 
 # coordinator を動かす Claude の設定フォルダ（アカウント）を、project の値（--config-dir で渡せば、その値）にそろえる。
 # coordinator は open を打った terminal の環境を受け継ぐので、terminal の CLAUDE_CONFIG_DIR に任せると、別のアカウントで
@@ -98,8 +100,8 @@ if [[ ! -d "$PROJECT_DIR" ]]; then
   cp "$MOD_DIR/templates/MEMORY.md" "$PROJECT_DIR/memory/MEMORY.md"
   # repo 固有の決まりの雛形（coordinator 用と thread 用）。その repo のほかの project と共有するので、既にあれば触らない
   for rules in repo-coordinator-rules.md repo-thread-rules.md; do
-    if [[ ! -e "$REPO_ROOT/.local/hc-projects/$rules" ]]; then
-      cp "$MOD_DIR/templates/$rules" "$REPO_ROOT/.local/hc-projects/$rules"
+    if [[ ! -e "$DATA_DIR/$rules" ]]; then
+      cp "$MOD_DIR/templates/$rules" "$DATA_DIR/$rules"
     fi
   done
   # 新しい project の thread は claude.ai の connector を切って始める（使う作業が出たら bin/connectors で on にする）。
@@ -197,7 +199,7 @@ ARGS=(
   # coordinator はブラウザを操作しない（thread に任せる）のに、Claude in Chrome の指示とツールの名前が毎回の入力に載る
   --no-chrome
   # coordinator は MCP のツールを使わない（調べる作業は thread に任せる）のに、MCP の指示と遅延ツールの名前が毎回の入力に載る。
-  # 作業フォルダ（repo の .local/hc-projects/<name>）から上へたどって repo の .mcp.json が読まれる（zumen-engine の Datadog・
+  # 作業フォルダ（repo の .local/local-projects/<name>）から上へたどって repo の .mcp.json が読まれる（zumen-engine の Datadog・
   # Terraform）。--strict-mcp-config は --mcp-config で渡したもののほかの MCP を読まない（user・project・plugin の MCP とも）。
   # thread の起動は coordinator の引数を受け継がないので、thread はこれまでどおり読む
   --strict-mcp-config

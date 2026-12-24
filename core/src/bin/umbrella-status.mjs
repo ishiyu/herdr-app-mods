@@ -147,7 +147,7 @@ async function main() {
   const projectDir = resolve(projectArg);
   const config = JSON.parse(await readFile(join(projectDir, "project.json"), "utf8"));
   if (!config.umbrella) throw new Error("umbrella が登録されていません（/pj:umbrella で登録します）");
-  // project は <repo>/.local/hc-projects/<name> に置かれる（bin/open）
+  // project は <repo>/.local/<置き場>/<name> に置かれる（bin/open。置き場は _lib.sh の data_dir_of）
   const repoRoot = resolve(projectDir, "../../..");
   const projectRepo = (await run("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], { cwd: repoRoot })).trim();
   const branches = (await run("git", ["-C", repoRoot, "for-each-ref", "--format=%(refname:short)", "refs/heads"])).split("\n").filter(Boolean);
