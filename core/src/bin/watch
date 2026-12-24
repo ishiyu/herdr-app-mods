@@ -255,8 +255,10 @@ stalled_threads() {
     fi
     if ((now - last >= STALL_MIN * 60)); then
       STALLED+="$dir"$'\t'"$transcript"$'\t'"$last"$'\n'
-    else
-      printf '%s\n' $((last + STALL_MIN * 60)) > "$dir/$STALL_DUE"
+    # 片付け（bin/cleanup）が thread のフォルダを移した直後などで書けなくても、set -e で見張りを終わらせない。
+    # 書けなければ次の周期で読み直すだけで、判定は変わらない
+    elif ! { printf '%s\n' $((last + STALL_MIN * 60)) > "$dir/$STALL_DUE"; } 2>/dev/null; then
+      echo "${dir##*/} の ${STALL_DUE} を書けません（thread のフォルダが移ったか消えた）。次の周期で記録を読み直します" >&2
     fi
   done
 }

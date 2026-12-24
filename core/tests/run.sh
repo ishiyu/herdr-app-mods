@@ -6239,6 +6239,20 @@ test_watch_does_not_tell_stalled_thread_without_line_time() {
   [[ "$(cat "$T/err")" == *"t001 の会話の記録から最後の行の時刻を読めません（時刻を持つ行が無いか、記録を読めない）"* ]] || ng "理由: $(cat "$T/err")"
 }
 
+# stall-due を書けなくても（片付けが thread のフォルダを移した直後など）、見張りは set -e で終わらずに続け、理由を stderr に書く。
+# 書けない状態は、stall-due と同じ名前のフォルダを置いて作る
+test_watch_keeps_running_when_stall_due_cannot_be_written() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  stall_line_ago 5 "$stall_user_line"
+  mkdir "$PROJECT/threads/t001/stall-due"
+  : > "$STUB_LOG"
+  watch_once >/dev/null 2>"$T/err" || ng "watch が失敗: $(cat "$T/err")"
+  not_logged '"send"'
+  [[ "$(cat "$T/err")" == *"t001 の stall-due を書けません（thread のフォルダが移ったか消えた）"* ]] || ng "理由: $(cat "$T/err")"
+}
+
 # --- handoff
 
 write_progress() {
