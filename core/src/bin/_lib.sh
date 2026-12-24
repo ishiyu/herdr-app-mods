@@ -385,20 +385,6 @@ last_api_call_epoch() { # <会話の id>
     | max | numbers | floor'
 }
 
-# 会話の記録に本体の会話の行が最後に足された時刻（epoch 秒）。timestamp を持つ行（user・assistant・api-request・attachment・
-# system など）の最新の時刻で取る。記録の更新時刻では決めない: Claude Code は止まっている会話の記録も先頭の metadata の行を
-# 書き直し、行が増えないまま更新時刻が進む。subagent（isSidechain）の行は数えない。応答の行に限らないのは、API への送信が
-# 記録に入った後、応答が返る前に取り消された会話（最後の行が api-request かそれより前）も、行が足されなくなった時刻を返すため。
-# last_api_call_epoch と違い、会話の id でなく記録のパスを受け取る（呼び出し側が transcript_of で引いてある）。
-# 記録には 1 行が数 MB の行があるので、末尾の固定バイト数では読まず、timestamp を持つ行だけを grep で拾ってから jq で読む。
-# 時刻を持つ行が無い・読めなければ失敗する
-last_line_epoch() { # <会話の記録>
-  grep -F '"timestamp":"' "$1" | tail -n 50 | jq -Rnre '
-    [inputs | fromjson? | select(type == "object" and (.isSidechain | not) and (.timestamp | type) == "string")
-      | .timestamp | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch empty]
-    | max | numbers | floor'
-}
-
 # トークン数を claude の statusline と同じ丸めで書く（150k、94.4k、901）。state.js の contextLabel と揃える。
 # TS の写しは core/src/lib/handoff-proposal.ts の formatTokens。変えるときは両方を直す
 format_tokens() { # <トークン数>
@@ -461,95 +447,6 @@ cloud_watch_source() {
       return 1
       ;;
   esac
-}
-
-# TS の写しは core/src/lib/handoff-proposal.ts の coordinatorSessionOf。変えるときは両方を直す
-coordinator_session_of() { # <project のフォルダ>
-  REPLY=""
-  [[ -f "$1/coordinator-session" ]] || return 1
-  read -r REPLY < "$1/coordinator-session" || true
-  [[ -n "$REPLY" ]]
-}
-
-# coordinator に引き継ぎを提案させる知らせ（bin/watch）と報告への添え書き（bin/report）が共有する決まり。
-# 同じ会話では、前の提案から context がこれだけ増えるまで次の提案を出さない。断られた提案を、作業が進むまで繰り返さないため。
-# ここから handoff_proposal_line までは、report（bun）が core/src/lib/handoff-proposal.ts の写しを使うので、変えるときは両方を直す
-HANDOFF_PROPOSE_STEP_TOKENS=50000
-# 引き継いだ直後の coordinator の context。再開のターン（progress と status.json を読む）の後の実測の中央値は 108k（t053）
-HANDOFF_FRESH_TOKENS=110000
-
-# coordinator の context が <閾値> 以上で、同じ会話でまだ提案していないか、前の提案から HANDOFF_PROPOSE_STEP_TOKENS 以上
-# 増えたかを確かめる。印（project の handoff-proposed。「会話の id context」の 1 行）は bin/watch と bin/report で共有する
-handoff_proposal_due() { # <project のフォルダ> <会話の id> <context> <閾値>
-  local session="" tokens=0
-  (($3 >= $4)) || return 1
-  if [[ -f "$1/handoff-proposed" ]]; then read -r session tokens < "$1/handoff-proposed" || true; fi
-  [[ "$session" != "$2" ]] || (($3 >= tokens + HANDOFF_PROPOSE_STEP_TOKENS))
-}
-
-mark_handoff_proposed() { # <project のフォルダ> <会話の id> <context>
-  printf '%s %s\n' "$2" "$3" > "$1/handoff-proposed"
-}
-
-# coordinator が user に返す、引き継ぎの提案の 1 行
-handoff_proposal_line() { # <context>
-  printf '「context が %s です。席を外すなら先に引き継ぐと、prompt cache が切れた後に書き直す会話が約 %s に減ります（引き継ぐなら「引き継いで」）」' \
-    "$(format_tokens "$1")" "$(format_tokens "$HANDOFF_FRESH_TOKENS")"
-}
-
-# 見張り（bin/watch）が coordinator の prompt cache を切れる前に延ばす時間帯の設定（user が手で書く。無くてもよい）。
-# 「<曜日の範囲> <時刻の範囲>」の 1 行で、曜日は 1（月）〜7（日）、時刻は終わりを含まない（例 1-5 09:00-21:00）。
-# off の 1 行で延ばさない。# から後ろは読まない。無ければ KEEPALIVE_DEFAULT_HOURS（user が決めた営業時間。祝日は考えない）。
-# XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため（手元では ~/.config と同じ）
-KEEPALIVE_HOURS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/coordinator-keepalive.txt"
-KEEPALIVE_DEFAULT_HOURS="1-5 09:00-21:00"
-
-# 延ばす時間帯を REPLY に入れる。off なら空。書式が違えば失敗する
-keepalive_hours() {
-  local line days times rest found=""
-  REPLY="$KEEPALIVE_DEFAULT_HOURS"
-  [[ -f "$KEEPALIVE_HOURS_FILE" ]] || return 0
-  REPLY=""
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    read -r days times rest <<<"${line%%#*}" || true
-    [[ -n "$days" ]] || continue
-    [[ -z "$found" && -z "$rest" ]] || return 1
-    found=1
-    if [[ "$days" == off && -z "$times" ]]; then continue; fi
-    [[ "$days" =~ ^[1-7]-[1-7]$ && "$times" =~ ^[0-2][0-9]:[0-5][0-9]-[0-2][0-9]:[0-5][0-9]$ ]] || return 1
-    REPLY="$days $times"
-  done < "$KEEPALIVE_HOURS_FILE"
-  [[ -n "$found" ]]
-}
-
-# <時間帯>（keepalive_hours の形）が <曜日>（date +%u）の <時刻>（date +%H%M）を含むか
-hours_cover() { # <時間帯> <曜日> <時刻>
-  local days="${1%% *}" times="${1#* }" from to
-  from="${times%-*}"
-  to="${times#*-}"
-  ((${days%-*} <= $2 && $2 <= ${days#*-} && 10#${from/:/} <= 10#$3 && 10#$3 < 10#${to/:/}))
-}
-
-# <epoch 秒> の手元の時刻を、hours_cover に渡す「<曜日> <時刻>」の形で出す。
-# date -r <秒> は BSD にしか無い（GNU の -r はファイルを取る）ので jq でする
-weekday_hhmm_at() { # <epoch 秒>
-  jq -nr --argjson t "$1" '$t | strflocaltime("%u %H%M")'
-}
-
-# 会話の最後の要求の cache の寿命（cacheControl の最後の ttl。読めなければ unknown）と、最後の応答が API のエラーかを
-# 「<寿命> <true|false>」で出す。利用枠を超えて usage credits を使う間は寿命が 5m になり、延ばす入力を送る前に切れている。
-# 利用枠の上限などで断られている間は、送っても断られる
-last_request_cache_of() { # <会話の記録>
-  grep -E '"type":"(assistant|api-request)"' "$1" | tail -n 50 | jq -Rnr '
-    [inputs | fromjson? | select(type == "object" and (.isSidechain | not))] as $rows
-    | ([$rows[] | select(.type == "api-request")] | last | [.cacheControl[]?.value.ttl] | last) // "unknown"
-    | "\(.) \([$rows[] | select(.type == "assistant")] | last | .isApiErrorMessage == true)"'
-}
-
-# prompt cache を延ばした・延ばさなかったことを、project の keepalive.log に 1 行足す。列はタブ区切りで、時刻・project・
-# 結果（sent / skipped）・理由・最後の応答からの分・context・会話の id・相手（coordinator か thread の id）
-keepalive_log() { # <project のフォルダ> <結果> <理由> <分> <context> <会話の id> <相手>
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "${1##*/}" "$2" "$3" "$4" "$5" "$6" "$7" >> "$1/keepalive.log"
 }
 
 # 会話の記録の、そのバイト数より後ろに、本体の会話の人の入力（HUMAN_INPUT_JQ_DEFS の human_input）があれば成功、無ければ 1、

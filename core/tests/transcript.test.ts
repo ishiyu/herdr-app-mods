@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { contextTokensOf, humanInputAfter, lastApiCallEpoch, linesContaining, transcriptOf, turnEnded } from "../src/lib/transcript.ts";
+import { contextTokensOf, humanInputAfter, lastApiCallEpoch, lastLineEpoch, linesContaining, transcriptOf, turnEnded } from "../src/lib/transcript.ts";
 
 let config = "";
 const saved = process.env.CLAUDE_CONFIG_DIR;
@@ -178,4 +178,21 @@ test("lastApiCallEpoch は読めない時刻の行を飛ばし、数える行が
   transcript("s2", [answered("昨日"), { type: "user", timestamp: "2026-12-24T05:00:00.000Z" }]);
   assert.equal(lastApiCallEpoch("s2"), null);
   assert.equal(lastApiCallEpoch("none"), null);
+});
+
+// 2026-11-10T03:00:00Z からの秒数の時刻の行
+const atSec = (seconds: number, fraction = ""): string => new Date(Date.UTC(2026, 10, 10, 3, 0, seconds)).toISOString().replace(/\.000Z$/, `${fraction}Z`);
+const epochAtSec = (seconds: number): number => Date.UTC(2026, 10, 10, 3, 0, seconds) / 1000;
+
+test("lastLineEpoch は時刻を持つ本体の会話の行（応答に限らない）の最新の時刻で、subagent の行と時刻の無い記録を数えない", () => {
+  const file = transcript("s1", [
+    { type: "user", timestamp: atSec(10) },
+    { type: "assistant", timestamp: atSec(20, ".5"), message: {} },
+    { type: "api-request", timestamp: atSec(30) },
+    { type: "assistant", isSidechain: true, timestamp: atSec(90), message: {} },
+    { type: "mode" },
+  ]);
+  assert.equal(lastLineEpoch(file), epochAtSec(30));
+  assert.equal(lastLineEpoch(transcript("s2", [{ type: "mode" }, { type: "user", message: { content: "brief" } }])), null);
+  assert.equal(lastLineEpoch(join(config, "none.jsonl")), null);
 });

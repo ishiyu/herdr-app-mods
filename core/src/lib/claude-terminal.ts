@@ -1,6 +1,6 @@
 // claude が前面で動いている terminal を見分け、その terminal に本文を送る。_lib.sh の claude_with_in・is_claude_with・DRAFT_WAIT_SEC・
 // DRAFT_POLL_SEC・DRAFT_GIVE_UP_SEC・input_box_of・input_box_is_empty・input_box_stashed・draft_to_stash・send_keeping_draft の写しで、
-// bash のコマンド（watch・answer など）が使うので bash の側も残る。変えるときは両方を直す。
+// bash のコマンド（answer・handoff・pr-watch など）が使うので bash の側も残る。変えるときは両方を直す。
 // なぜ送る前に確かめるか・なぜ書きかけを退避するかは _lib.sh の説明のとおり
 import { spawnSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
@@ -124,7 +124,7 @@ export function sleepSeconds(seconds: number): void {
   if (result.error) throw result.error;
 }
 
-// bash の $(...) と同じく、画面の末尾の改行を落とす
+// bash の $(...) と同じく、画面の末尾の改行を落とす。inputBoxOf・inputBoxStashed に渡す画面はこれで読む
 export function screenOf(terminal: string): string | null {
   const read = hostScreen(terminal);
   return read.ok ? read.screen.replace(/\n+$/, "") : null;
