@@ -282,10 +282,9 @@ export class Screen {
     return { lines, cursor };
   }
 
-  // 中核の state.js の tabColorOf は allowJs の推論で any になり、THEME に無い名前が来ても型の検査は気づかないので、ここで確かめる。
-  // THEME に無い名前なら色を付けない（落ちずに描けるよう、chalk の連鎖は使える形で返す）
-  color(name: string): ChalkInstance {
-    return Object.hasOwn(THEME, name) ? this.c[THEME[name as ThemeColor]] : this.c;
+  // 名前は THEME の鍵に縛る。中核の state.js の tabColorOf が返す色の名前を THEME に無いものに変えると、型の検査が落ちる
+  color(name: ThemeColor): ChalkInstance {
+    return this.c[THEME[name]];
   }
 
   headerLines(all: ListedThread[], W: number, now: number): string[] {

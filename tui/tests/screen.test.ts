@@ -176,13 +176,10 @@ test("一覧: 見出しの印は見出しの色で描き、pj ls が知らない
   assert.ok(lines.includes(`● ${COLOR.gray("知らない見出し 1")}`), JSON.stringify(lines));
 });
 
-// タブの色の名前は中核の state.js の tabColorOf が返し、型の検査が縛れないので、THEME に無い名前でも落ちずに描けることを確かめる
-test("色: THEME の名前は theme の色にし、THEME に無い名前は色を付けず、選んだタブの反転にも使える", () => {
+test("色: THEME の名前は theme の色にし、選んだタブの反転にも使える", () => {
   const s = new Screen({ project: P, chalk: COLOR });
   assert.equal(s.color("blocked")("x"), COLOR.red("x"));
-  assert.equal(s.color("知らない色")("x"), "x");
-  assert.equal(s.color("toString")("x"), "x");
-  assert.equal(s.color("知らない色").inverse.bold("x"), COLOR.inverse.bold("x"));
+  assert.equal(s.color("blocked").inverse.bold("x"), COLOR.red.inverse.bold("x"));
 });
 
 test("一覧: 質問の無い行で Enter を押すと、thread の画面を開く action を返す。質問のある行では質問を開く", () => {
