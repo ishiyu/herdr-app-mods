@@ -41,14 +41,14 @@ function rendered(t, claudeConfigDir, args) {
 test("日本語を含む prompt は、印だけを置き換えたバイト列になる。索引のフォルダの名前は日本語 1 字を - 1 つにし、全角の空白だけの行は空行に数える", () => {
   const t = tempDir();
   const repo = join(t, "日本語repo");
-  const project = join(repo, ".local/hc-projects/demo");
+  const project = join(repo, ".local/local-projects/demo");
   const rulesDir = join(t, "config/local-projects");
   const config = join(t, "claude-config");
   gitInit(repo);
   mkdirSync(project, { recursive: true });
   mkdirSync(rulesDir, { recursive: true });
   writeFileSync(join(rulesDir, "thread-rules.md"), lines("## 確認すること", "- 一つ目", "　", "- 二つ目"));
-  writeFileSync(join(repo, ".local/hc-projects/repo-thread-rules.md"), lines("## 自律的にやってよいこと", "- 日本語の行"));
+  writeFileSync(join(repo, ".local/local-projects/repo-thread-rules.md"), lines("## 自律的にやってよいこと", "- 日本語の行"));
   // 「/日本語」の 4 字が - 4 つになる（C の locale の bash なら、日本語の 9 バイトが - 9 つになっていた）
   const indexDir = join(config, "projects", `${t.replace(/[^0-9A-Za-z]/g, "-")}----repo`, "memory");
   mkdirSync(indexDir, { recursive: true });
@@ -136,7 +136,7 @@ test("project を worktree に置いても、元の checkout の auto-memory の
   execFileSync("git", ["-C", main, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"]);
   const wt = join(t, "wt");
   execFileSync("git", ["-C", main, "worktree", "add", "-q", wt, "-b", "demo"]);
-  const project = join(wt, ".local/hc-projects/demo");
+  const project = join(wt, ".local/local-projects/demo");
   mkdirSync(project, { recursive: true });
   const indexDir = join(config, "projects", main.replace(/[^0-9A-Za-z]/g, "-"), "memory");
   mkdirSync(indexDir, { recursive: true });

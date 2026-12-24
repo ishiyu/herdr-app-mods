@@ -16,4 +16,4 @@ $ARGUMENTS
   {bin}/umbrella {project} '<引数>'
   ```
   成功したら出力の 1 行（登録した `owner/repo#番号` と題名、または外したこと）を伝え、失敗したら出力の理由を 1 行で伝える。登録の直後には `next-actions` を回さない（回す場面は system prompt の「umbrella と次の一手」）
-- 引数なし: `umbrella` を呼ばずに `{project}/project.json` の `umbrella` と `umbrellaTitle` を読んで伝える。未登録ならそう伝え、「`/pj-threads:umbrella <owner/repo#番号 か issue の URL>` で登録、`/pj-threads:umbrella --clear` で外す」と 1 行で示す（`pj-threads:` を省いた `/umbrella …` は command にならない）
+- 引数なし: `umbrella` を呼ばずに `{project}/project.json` の `umbrella` と `umbrellaTitle` を読んで伝える。未登録ならそう伝え、「`/pj:umbrella <owner/repo#番号 か issue の URL>` で登録、`/pj:umbrella --clear` で外す」と 1 行で示す（`pj:` を省いた `/umbrella …` は command にならない）

@@ -229,7 +229,7 @@ export function age(ms) {
 }
 
 // 自律的にやってよいこと・確認すること。全 project 共通は ~/.config/local-projects/ の coordinator-rules.md と thread-rules.md、
-// repo 固有は <repo の元の checkout>/.local/local-projects/ か .local/hc-projects/ の下の POLICY_FILES（policyPathsOf）。
+// repo 固有は <repo の元の checkout> の置き場（.local/local-projects/。移す前の repo では古い名前）の下の POLICY_FILES（policyPathsOf）。
 // どれも見出し 2 つの Markdown で、user が手で書く
 export const POLICY_ALLOW = "自律的にやってよいこと";
 export const POLICY_CONFIRM = "確認すること";
@@ -239,7 +239,7 @@ export const POLICY_FILES = [
 ];
 
 // repo 固有の決まりのファイルを探すパスを、読む順に返す。置き場は新しい名前（.local/local-projects）に移る途中で、
-// bin/open はまだ古い名前（.local/hc-projects）に雛形を置く。新しい名前にあればそれを、無ければ古い名前を読む。
+// 移す前の repo では bin/open も古い名前の側に雛形を置く（_lib.sh の data_dir_of）。新しい名前にあればそれを、無ければ古い名前を読む。
 // thread の prompt（bin/render-prompt.ts）と一覧の方針（herdr-mod）が同じ順で読む
 export function policyPathsOf(repo, file) {
   return [`${repo}/.local/local-projects/${file}`, `${repo}/.local/hc-projects/${file}`];

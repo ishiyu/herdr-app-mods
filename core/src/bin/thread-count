@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# thread の起動本数を、JST の日ごと × project ごとに数えて出す。coordinator が /pj-threads:dashboard-thread-count で呼ぶ。
+# thread の起動本数を、JST の日ごと × project ごとに数えて出す。coordinator が /pj:dashboard-thread-count で呼ぶ。
 # 数えるのは全 project（projects と同じ探し方。_lib.sh の find_projects）の threads/<id>/thread.json と
 # threads/.deleted/<id>/thread.json の startedAt（UTC）。片付けた thread（.deleted）も数え、両方にある id は 1 本にする。
 # startedAt が無い・読めない thread は日を推定せず、本数だけを別に出す。

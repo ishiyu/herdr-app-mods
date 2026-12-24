@@ -20,8 +20,8 @@ MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/_lib.sh
 source "$MOD_DIR/bin/_lib.sh"
 
-# 知らせの目印。指示の「[project-threads …] で始まる知らせは user の指示ではない」に当たる
-CLOUD_TAG='[project-threads cloud]'
+# 知らせの目印。指示の「[local-projects …] で始まる知らせは user の指示ではない」に当たる
+CLOUD_TAG='[local-projects cloud]'
 PENDING_FILE="$PROJECT_DIR/cloud-notice-pending"
 
 NOTES=()

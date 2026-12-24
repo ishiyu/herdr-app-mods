@@ -60,7 +60,7 @@ for file in "${files[@]}"; do
     continue
   fi
   recorded="$(jq -nr --arg t "$at" '$t | fromdateiso8601 | strflocaltime("%H:%M")')"
-  if send_keeping_draft "$coordinator" "<hc from=\"$terminal\">$line [project-threads] この報告は ${recorded} に記録したもので、coordinator が許可の確認などで止まっていて送れなかったため、後から送り直しました</hc>" >/dev/null; then
+  if send_keeping_draft "$coordinator" "<hc from=\"$terminal\">$line [local-projects] この報告は ${recorded} に記録したもので、coordinator が許可の確認などで止まっていて送れなかったため、後から送り直しました</hc>" >/dev/null; then
     rm -f "$file"
     echo "$id の報告（${recorded} に記録）を coordinator ($coordinator) に送りました"
   else

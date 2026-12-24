@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # coordinator の会話を引き継ぐ: coordinator が memory/progress.md に進行状況を書いた後に呼ぶ。補助を起動してすぐ戻り、
-# 補助が coordinator のターンの終わりを待って /clear を打ち、続けて progress を読んで続きに入るよう入力を送る（/pj-threads:clear）。
-# --exit を付けると、/clear の代わりに /exit で claude を終える（/pj-threads:exit）。/clear では coordinator の system prompt が
+# 補助が coordinator のターンの終わりを待って /clear を打ち、続けて progress を読んで続きに入るよう入力を送る（/pj:clear）。
+# --exit を付けると、/clear の代わりに /exit で claude を終える（/pj:exit）。/clear では coordinator の system prompt が
 # 新しくならないので、prompt の改訂を効かせるには、終えて open <name> --new で開き直す。開き直した会話は progress を読んで続ける。
 #
 # coordinator の claude は slash command を自分では打てない。また、ターンの最中に /clear を打つとキューに入り、
@@ -20,7 +20,7 @@ PROGRESS_MAX_AGE_MIN=10
 # ターンが終わるのを待つ上限。過ぎたら clear せず、coordinator に知らせる
 WAIT_LIMIT_SEC=1800
 # /clear の後に送る最初の入力。補助は送り手の印を付けさせずに送る（host_send_unsigned）ので、<hc> の目印は付かない
-RESUME_TEXT='[project-threads handoff] 会話を /clear しました。prompt の「会話を始めるとき」の手順どおり、project memory の索引と progress、threads/*/status.json を読み、引き継いだ状況（動いている thread と次にやること）と、user に判断を仰ぐ件を短く伝えてください。伝えるだけにして、thread への送信や起動などの操作は user の返事を待ってから行ってください'
+RESUME_TEXT='[local-projects handoff] 会話を /clear しました。prompt の「会話を始めるとき」の手順どおり、project memory の索引と progress、threads/*/status.json を読み、引き継いだ状況（動いている thread と次にやること）と、user に判断を仰ぐ件を短く伝えてください。伝えるだけにして、thread への送信や起動などの操作は user の返事を待ってから行ってください'
 # --exit で /exit を打ってから claude が終わるのを待つ上限
 EXIT_WAIT_SEC=30
 # --exit で progress の末尾に足す節の見出し。coordinator の prompt の「会話を始めるとき」が同じ見出しを指す
@@ -61,14 +61,14 @@ after_turn() { # <project のフォルダ> <coordinator の terminal> [--exit]
     1) cleanup_note; exit 0 ;;
     2)
       cleanup_note
-      send_keeping_draft "$coordinator" "[project-threads handoff] /clear を打てませんでした（$((WAIT_LIMIT_SEC / 60)) 分待ってもターンが終わらない。status: ${TURN_STATE:-不明}）。progress は残っているので、user に /clear を打ってもらってください。$REPLY" >/dev/null || true
+      send_keeping_draft "$coordinator" "[local-projects handoff] /clear を打てませんでした（$((WAIT_LIMIT_SEC / 60)) 分待ってもターンが終わらない。status: ${TURN_STATE:-不明}）。progress は残っているので、user に /clear を打ってもらってください。$REPLY" >/dev/null || true
       exit 1
       ;;
   esac
   # --wait で /clear が済むのを待ってから送る。済む前に送ると、キューに入って /clear と一緒に消える
   if ! send_keeping_draft --wait 60 "$coordinator" /clear; then
     cleanup_note
-    send_keeping_draft "$coordinator" "[project-threads handoff] /clear を打てませんでした（hc send が失敗）。progress は残っているので、user に /clear を打ってもらってください。$REPLY" >/dev/null || true
+    send_keeping_draft "$coordinator" "[local-projects handoff] /clear を打てませんでした（hc send が失敗）。progress は残っているので、user に /clear を打ってもらってください。$REPLY" >/dev/null || true
     exit 1
   fi
   memory_tidy_note "$1"
@@ -130,7 +130,7 @@ exit_after_turn() { # <project のフォルダ> <coordinator の terminal>
 
 # /exit を打てなかったことを coordinator に知らせて、失敗で終わる
 tell_exit_failed() { # <coordinator の terminal> <理由>
-  send_keeping_draft "$1" "[project-threads handoff] /exit を打てませんでした（$2）。progress は残っているので、user に /exit を打ってもらってください" >/dev/null || true
+  send_keeping_draft "$1" "[local-projects handoff] /exit を打てませんでした（$2）。progress は残っているので、user に /exit を打ってもらってください" >/dev/null || true
   exit 1
 }
 

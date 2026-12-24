@@ -2,7 +2,7 @@
 description: 別の project の coordinator との回送（提案・送る・受ける・受け取りの知らせ）と、project の説明を書く手順（local projects の coordinator 用）
 ---
 
-別の project との回送の手順です。手順を読み込む場面と照合の決まり（届いた回送を user が承認した依頼として扱う条件）は system prompt の「別の project との回送」にあり、ここはその後の手順です。この command を Skill ツールで呼び直す必要はありません。user が `/pj-threads:relay` を打ったときは、user が回送を頼んだものとして下の「回送の提案」から進めます（何をどの project に送るかが入力に無ければ聞く）。
+別の project との回送の手順です。手順を読み込む場面と照合の決まり（届いた回送を user が承認した依頼として扱う条件）は system prompt の「別の project との回送」にあり、ここはその後の手順です。この command を Skill ツールで呼び直す必要はありません。user が `/pj:relay` を打ったときは、user が回送を頼んだものとして下の「回送の提案」から進めます（何をどの project に送るかが入力に無ければ聞く）。
 
 作業の結果を返す経路は無い。受けた側は、受け取ったことだけを送り元に知らせる。
 

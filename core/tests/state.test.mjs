@@ -269,14 +269,14 @@ test("POLICY_FILES: bin/open が repo に置く雛形と同じ名前の、coordi
 });
 
 test("policyReposOf: project を置いた repo を先頭に、worktree の元の repo を重ねずに並べる", () => {
-  const project = "/g/herdr-app-config/.local/hc-projects/pj-mod";
+  const project = "/g/herdr-app-config/.local/local-projects/pj-mod";
   const texts = ["/g/herdr-app-mods=tmp-a\n", null, "/g/herdr-app-config=tmp-b\n/g/herdr-app-mods=tmp-c\n\n", "/g/other\nrelative\n"];
   assert.deepEqual(policyReposOf(project, texts), ["/g/herdr-app-config", "/g/herdr-app-mods", "/g/other"]);
 });
 
-test("policyReposOf: 置き場の新しい名前（.local/local-projects）の下の project でも、置いた repo を先頭にする", () => {
-  assert.deepEqual(policyReposOf("/g/herdr-app-config/.local/local-projects/pj-mod", []), ["/g/herdr-app-config"]);
-  assert.deepEqual(policyReposOf("/g/herdr-app-config/.local/local-projects/pj-mod/", []), ["/g/herdr-app-config"]);
+test("policyReposOf: 置き場の古い名前（.local/hc-projects）の下の project でも、置いた repo を先頭にする", () => {
+  assert.deepEqual(policyReposOf("/g/herdr-app-config/.local/hc-projects/pj-mod", []), ["/g/herdr-app-config"]);
+  assert.deepEqual(policyReposOf("/g/herdr-app-config/.local/hc-projects/pj-mod/", []), ["/g/herdr-app-config"]);
 });
 
 test("policyPathsOf: 新しい名前の置き場を先に、古い名前の置き場を後に読む", () => {

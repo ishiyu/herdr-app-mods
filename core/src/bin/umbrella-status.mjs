@@ -1,5 +1,5 @@
 // bin/umbrella-status の本体。project の umbrella の配下を GitHub から取り、<project>/umbrella/status.json に書く。
-// 一覧の mod を props { view: "umbrella" } で開いた pane（/pj-threads:overview が開く）が、このフォルダを監視して描き直す。
+// 一覧の mod を props { view: "umbrella" } で開いた pane（/pj:overview が開く）が、このフォルダを監視して描き直す。
 // GitHub は読むだけ。木は段ごとに GraphQL で取る（入れ子の 1 回の問い合わせは GitHub の 50 万ノードの上限に当たる）。
 import { execFile } from "node:child_process";
 import { readFile, writeFile, mkdir, rename, readdir, rm } from "node:fs/promises";
@@ -146,8 +146,8 @@ async function main() {
   if (!projectArg) throw new Error("usage: umbrella-status <project のフォルダ>");
   const projectDir = resolve(projectArg);
   const config = JSON.parse(await readFile(join(projectDir, "project.json"), "utf8"));
-  if (!config.umbrella) throw new Error("umbrella が登録されていません（/pj-threads:umbrella で登録します）");
-  // project は <repo>/.local/hc-projects/<name> に置かれる（bin/open）
+  if (!config.umbrella) throw new Error("umbrella が登録されていません（/pj:umbrella で登録します）");
+  // project は <repo>/.local/<置き場>/<name> に置かれる（bin/open。置き場は _lib.sh の data_dir_of）
   const repoRoot = resolve(projectDir, "../../..");
   const projectRepo = (await run("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], { cwd: repoRoot })).trim();
   const branches = (await run("git", ["-C", repoRoot, "for-each-ref", "--format=%(refname:short)", "refs/heads"])).split("\n").filter(Boolean);

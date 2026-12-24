@@ -4,7 +4,7 @@ import { Chalk } from "chalk";
 import { Screen, isSendKey, SELECTED_STYLE } from "../src/lib/screen.mjs";
 import { widthOf } from "../src/lib/text.mjs";
 
-const P = "/repo/.local/hc-projects/p";
+const P = "/repo/.local/local-projects/p";
 const NOW = Date.parse("2026-12-05T01:00:00Z");
 const QUESTION = "# t002 の質問: どちらにするか\n\n## 選択肢\n\n### A: 右に置く\n\n### B: 浮かべる\n\n## 推奨\n\nB。理由。\n";
 

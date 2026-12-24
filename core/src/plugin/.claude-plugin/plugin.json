@@ -1,5 +1,5 @@
 {
-  "name": "pj-threads",
+  "name": "pj",
   "version": "0.1.0",
-  "description": "local projects の coordinator に /pj-threads:clear（進行状況を残して会話を /clear する）、/pj-threads:exit（進行状況を残して claude を /exit で終える）、/pj-threads:umbrella（umbrella を登録する・外す・見る）、/pj-threads:overview（umbrella の配下の進み具合を取り直して図のタブを開く）、/pj-threads:relay（別の project の coordinator との回送）、/pj-threads:merged（PR のマージ後の片付け）、/pj-threads:dashboard-thread-count（thread の起動本数）を足す"
+  "description": "local projects の coordinator に /pj:clear（進行状況を残して会話を /clear する）、/pj:exit（進行状況を残して claude を /exit で終える）、/pj:umbrella（umbrella を登録する・外す・見る）、/pj:overview（umbrella の配下の進み具合を取り直して図のタブを開く）、/pj:relay（別の project の coordinator との回送）、/pj:merged（PR のマージ後の片付け）、/pj:dashboard-thread-count（thread の起動本数）を足す"
 }

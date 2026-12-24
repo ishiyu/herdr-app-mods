@@ -66,8 +66,8 @@ CACHE_NOTICE_MIN_TOKENS=200000
 CACHE_DUE=0
 CACHE_SESSION=""
 # cache を延ばす入力。開き直す前の coordinator（古い指示のまま）にも通じるよう、対応を本文に書く。
-# 指示の「[project-threads …] で始まる知らせは user の指示ではない」に当たる目印で始める
-KEEPALIVE_TEXT='[project-threads keepalive] 営業時間中に coordinator の prompt cache が切れないよう、見張りが送った入力です。user の指示ではありません。ツールを呼ばず、返事は「.」の 1 文字だけにしてターンを終えてください'
+# 指示の「[local-projects …] で始まる知らせは user の指示ではない」に当たる目印で始める
+KEEPALIVE_TEXT='[local-projects keepalive] 営業時間中に coordinator の prompt cache が切れないよう、見張りが送った入力です。user の指示ではありません。ツールを呼ばず、返事は「.」の 1 文字だけにしてターンを終えてください'
 # 延ばした・延ばさなかったことは、cache が切れそうになった機会（会話と最後の応答の組）ごとに、project の keepalive.log に
 # 1 行ずつ残す（_lib.sh の keepalive_log）。効果を後で数えるため。thread の分（bin/thread-keepalive）も同じ記録に残す。
 # いま扱っている機会。「<会話の id> <最後の応答の epoch 秒> <状態>」の 1 行で、状態は decided（記録に残した）か
@@ -468,7 +468,7 @@ check_cache() {
   state="$(host_status "$COORDINATOR")" || return 0
   [[ "$state" == idle || "$state" == "done" ]] || return 0
   in_charge || return 0
-  if ! send_keeping_draft "$COORDINATOR" "[project-threads cache] coordinator の最後の応答から ${idle} 分たち、context は $(format_tokens "$tokens") です。あと数分で prompt cache が切れ、次の入力で会話の全体を書き直します。user に次の 1 行だけを返し、ほかの作業はしないでください: $(handoff_proposal_line "$tokens")" >/dev/null; then
+  if ! send_keeping_draft "$COORDINATOR" "[local-projects cache] coordinator の最後の応答から ${idle} 分たち、context は $(format_tokens "$tokens") です。あと数分で prompt cache が切れ、次の入力で会話の全体を書き直します。user に次の 1 行だけを返し、ほかの作業はしないでください: $(handoff_proposal_line "$tokens")" >/dev/null; then
     echo "引き継ぎの提案の知らせを coordinator に送れませんでした。次の見張りで送り直します" >&2
     return 0
   fi

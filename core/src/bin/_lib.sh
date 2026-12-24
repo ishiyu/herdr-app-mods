@@ -5,8 +5,8 @@
 source "${BASH_SOURCE[0]%/*}/_host.sh"
 
 # 全 project 共通の決まり（user が手で書く。無くてもよい）のフォルダ。coordinator-rules.md は coordinator だけが従い、
-# thread-rules.md は thread が従う（start が thread の prompt に写す）。repo 固有は <repo の元の checkout>/.local/local-projects/
-# か .local/hc-projects/ の repo-coordinator-rules.md と repo-thread-rules.md（読む順は state.js の policyPathsOf）。
+# thread-rules.md は thread が従う（start が thread の prompt に写す）。repo 固有は <repo の元の checkout> の置き場（data_dir_of）の
+# repo-coordinator-rules.md と repo-thread-rules.md（読む順は state.js の policyPathsOf）。
 # XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
 RULES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects"
 
@@ -218,9 +218,21 @@ new_thread_dir() { # <project のフォルダ>
   return 1
 }
 
+# repo の project と repo 固有の決まりを置くフォルダ（置き場）を REPLY に入れる。新しい名前（.local/local-projects）があればそれ、
+# 無くて古い名前（.local/hc-projects）があればそれ、どちらも無ければ新しい名前（作るのは呼び出し側）。置き場を移す前の repo で
+# 新しい名前の側に project や決まりの雛形を作ると、state.js の policyPathsOf が新しい側を先に読み、user が古い側に書いた
+# repo 固有の決まりが空の雛形に隠れる。open が project のフォルダと決まりの雛形の両方をここで決める
+data_dir_of() { # <repo>
+  if [[ ! -d "$1/.local/local-projects" && -d "$1/.local/hc-projects" ]]; then
+    REPLY="$1/.local/hc-projects"
+  else
+    REPLY="$1/.local/local-projects"
+  fi
+}
+
 # いまある project のフォルダ（実パス）を PROJECT_DIRS に、ghq の root を GHQ_ROOTS に入れる。projects（一覧）と
 # thread-count（起動本数）が同じ探し方をする。project は <repo>/.local/local-projects/<名前> か、古い名前の
-# <repo>/.local/hc-projects/<名前> にある（open はまだ古い名前の下に作る）。repo はすべて ghq の下にある前提で、ghq の root
+# <repo>/.local/hc-projects/<名前> にある。repo はすべて ghq の下にある前提で、ghq の root
 # から探す（ghq の外の repo の project は、自分の project のほかは載らない）。
 # 自分の project を先頭に置く。worktree の .local は元の checkout への symlink のことがあり、古い名前のフォルダは新しい名前の
 # フォルダへの symlink のことがあるので、実パスで重ねない
@@ -810,8 +822,8 @@ stop_unconfirmed_launch() { # <会話の id> <host_launch の出力>
 # 値の区切りは , と = なので、どちらも入らない名前だけを渡す（project の名前は open が英小文字・数字・ハイフンに限り、
 # thread の id は t<番号>）。Claude Code は OTEL_* を Bash の子に渡さないので、thread が Bash から起動した claude -p には付かない
 # （親子は trace でつながる）
-otel_resource_attributes() { # <project のフォルダ> <hc.thread=<id> などの属性>
-  printf 'hc.project=%s,%s' "${1##*/}" "$2"
+otel_resource_attributes() { # <project のフォルダ> <local_projects.thread=<id> などの属性>
+  printf 'local_projects.project=%s,%s' "${1##*/}" "$2"
 }
 
 # thread の claude を hc の terminal で起動し、terminal の番号を stdout に返す。
@@ -861,7 +873,7 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   settings="$(jq -nc --arg report "Bash($bin/report *)" \
     --arg clear "$(printf '%q' "$bin/prompt-submitted")" --arg restore "$(printf '%q' "$bin/turn-stopped")" \
     --argjson connectorsOff "$connectors_off" \
-    --arg otel "$(otel_resource_attributes "${dir%/threads/*}" "hc.thread=${dir##*/}")" \
+    --arg otel "$(otel_resource_attributes "${dir%/threads/*}" "local_projects.thread=${dir##*/}")" \
     --arg opusModel "$PINNED_OPUS_MODEL" \
     '{permissions: {allow: [$report]},
       hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: $clear}]}], Stop: [{hooks: [{type: "command", command: $restore}]}]},

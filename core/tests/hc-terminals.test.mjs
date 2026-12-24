@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyHcMessage, listTerminal } from "../src/bin/hc-terminals.mjs";
 
-const P = "/repo/.local/hc-projects/p";
+const P = "/repo/.local/local-projects/p";
 const term = (address, cwd, extra = {}) => ({ address, cwd, state: "live", status: null, labels: {}, argv: ["claude"], ...extra });
 const event = (type, terminal, data = {}) => ({ jsonrpc: "2.0", method: "event", params: { type, terminal, data, seq: 1 } });
 

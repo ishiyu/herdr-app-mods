@@ -31,7 +31,7 @@ user が会話の引き継ぎ（clear）を頼みました。次の手順で進�
    ```
 3. 「引き継ぎます。このターンの後に会話を /clear します」とだけ返してターンを終える。ほかの作業を始めない
 
-`handoff` が起動した補助が、ターンの終わりを待って `/clear` を打ち、続けて `[project-threads handoff]` で始まる入力を送る。`/clear` の後の会話は、その入力を受けて続きに入る。
+`handoff` が起動した補助が、ターンの終わりを待って `/clear` を打ち、続けて `[local-projects handoff]` で始まる入力を送る。`/clear` の後の会話は、その入力を受けて続きに入る。
 
 - `handoff` を呼んでから `/clear` までの間に thread の報告が届いたら、「引き継ぎ中なので /clear の後に扱います」とだけ返し、ほかには何もしない。報告は status.json に残り、`/clear` の後の会話が拾う
-- `[project-threads handoff] /clear を打てませんでした` が届いたら、そのまま user に伝え、`/clear` を打ってもらう（progress は残っている）
+- `[local-projects handoff] /clear を打てませんでした` が届いたら、そのまま user に伝え、`/clear` を打ってもらう（progress は残っている）
