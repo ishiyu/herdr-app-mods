@@ -82,10 +82,10 @@ INPUT_SIZE_FILE=input-transcript-size
 
 # 会話の記録の 1 行が人の入力か（jq の定義。行を入力に取る）。user の行（isMeta でなく、本文が文字列か text の塊）と、作業中に
 # 送られて順番待ちから渡った入力（queued_command の attachment。本文は .attachment.prompt）。バックグラウンドの作業の終わりの
-# 知らせ（<task-notification>）と、見張りが cache を延ばす入力（[project-threads keepalive] か [local-projects keepalive]。
-# bin/thread-keepalive）は、bin/prompt-submitted が印を消さない入力なので数えない。bin/turn-stopped は user の行だけを
-# 数える（queued_command を数えると、作業中に送った質問に同じターンで返事だけで答えたときに done を付け直すが、そのターンの
-# 前に使ったツールで続きの作業と見分けられない）。
+# 知らせ（<task-notification>）と、バックグラウンドの subagent の結果の受け渡し（<agent-message）と、見張りが cache を延ばす
+# 入力（[project-threads keepalive] か [local-projects keepalive]。bin/thread-keepalive）は、bin/prompt-submitted が印を消さない
+# 入力なので数えない。bin/turn-stopped は user の行だけを数える（queued_command を数えると、作業中に送った質問に同じターンで
+# 返事だけで答えたときに done を付け直すが、そのターンの前に使ったツールで続きの作業と見分けられない）。
 # report・turn-stopped-judge（bun）は core/src/lib/transcript.ts の写し（inputText・fromHuman・humanUserLine・humanInput）を使うので、
 # 変えるときは両方を直す
 # shellcheck disable=SC2016  # jq の式
@@ -93,7 +93,7 @@ HUMAN_INPUT_JQ_DEFS='
   def input_text:
     if type == "string" then . else [.[]? | select(.type == "text") | .text] | first end;
   def from_human:
-    . != null and (startswith("<task-notification>") or startswith("[project-threads keepalive]") or startswith("[local-projects keepalive]") | not);
+    . != null and (startswith("<task-notification>") or startswith("<agent-message") or startswith("[project-threads keepalive]") or startswith("[local-projects keepalive]") | not);
   def human_user_line:
     .type == "user" and .isMeta != true and (.message.content | input_text | from_human);
   def human_input:

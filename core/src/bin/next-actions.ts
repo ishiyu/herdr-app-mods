@@ -6,7 +6,7 @@
 // 入口は拡張子の無い next-actions（open が書く許可の規則 Bash(<bin>/next-actions *) がパスを名前で指すため）で、import されたら動く。
 //
 // usage: next-actions <project のフォルダ>
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
@@ -15,6 +15,7 @@ import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { otelResourceAttributes } from "../lib/otel.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
+import { spawnWithTimeout } from "../lib/spawn-with-timeout.ts";
 
 // 1 回の実行の打ち切り（秒）。local-projects の実測で 1〜2 分
 const TIMEOUT = 600;
@@ -137,36 +138,6 @@ function section(actions: Action[], mode: Action["mode"], label: string): string
   return lines.length === 0 ? `${label}: なし` : `${label}:\n${lines.join("\n")}`;
 }
 
-// claude -p を起動して、stdout と終了コードを返す。timeoutSec を過ぎたら claude を止めて timedOut を返す。
-// spawnSync でなく非同期で待つのは、待つ間もシグナルの処理（実行中の印を消す）を動かすため
-function runClaude(
-  args: string[],
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-  timeoutSec: number,
-): Promise<{ timedOut: true } | { timedOut: false; code: number; stdout: string }> {
-  return new Promise((done, fail) => {
-    const child = spawn("claude", args, { cwd, env, stdio: ["ignore", "pipe", "inherit"] });
-    const chunks: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-    // 待ち続ける handle を残さないよう、終わったら timer を外す
-    const timer = setTimeout(() => {
-      child.kill("SIGTERM");
-      done({ timedOut: true });
-    }, timeoutSec * 1000);
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      fail(e);
-    });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      // シグナルで止まったときは、シェルと同じく 128 + シグナルの番号を終了コードにする
-      const status = code ?? 128 + (signal === null ? 0 : constants.signals[signal]);
-      done({ timedOut: false, code: status, stdout: Buffer.concat(chunks).toString("utf8") });
-    });
-  });
-}
-
 async function main(args: string[]): Promise<void> {
   if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ>"]);
   const projectDir = resolve(args[0]);
@@ -269,7 +240,8 @@ scan.sh は \`bash ${scan} <番号>\` の形で、cd・パイプ・リダイレ�
   // DEVFLOW_SCAN_RESULT は claude -p の起動の環境に置く（走査まで届く）。model がコマンドの前に置くと許可の形に当たらない。
   // PWD も作業フォルダにそろえる（cd してから起動したときと同じ環境にする）
   const versionsDir = devflowRoot.slice(0, devflowRoot.lastIndexOf("/"));
-  const ran = await runClaude(
+  const ran = await spawnWithTimeout(
+    "claude",
     [
       "-p",
       `/next-actions ${number}`,
@@ -301,9 +273,7 @@ scan.sh は \`bash ${scan} <番号>\` の形で、cd・パイプ・リダイレ�
       "Glob",
       "Skill",
     ],
-    repoRoot,
-    { ...process.env, DEVFLOW_SCAN_RESULT: scanResult, PWD: repoRoot },
-    TIMEOUT,
+    { cwd: repoRoot, env: { ...process.env, DEVFLOW_SCAN_RESULT: scanResult, PWD: repoRoot }, timeoutSec: TIMEOUT },
   );
 
   if (ran.timedOut) reject(`claude -p が ${TIMEOUT / 60} 分で終わらないので打ち切りました`);
