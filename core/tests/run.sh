@@ -8497,251 +8497,6 @@ test_thread_keepalive_prompt_with_new_tag_keeps_report_mark() {
   thread_keepalive_prompt_keeps_report_mark "[local-projects keepalive]"
 }
 
-# 報告の印を hc のラベルで持っていた版の thread に、印のファイルを作る。入れ替えの後に入力を受けた thread には作らない
-test_adopt_report_labels_marks_threads_reported_before_the_switch() {
-  open_project 2>/dev/null
-  start_thread >/dev/null
-  report_as t900 done "終わった" >/dev/null
-  local dir="$PROJECT/threads/t001" at out
-  at="$(jq -r .at "$dir/status.json")"
-  clear_report
-  out="$("$BIN/adopt-report-labels" --dry-run)" || ng "確認だけの呼び出しが失敗"
-  [[ "$out" == "demo/t001 done $at"$'\n'*"1 件" ]] || ng "対象が違う: $out"
-  [[ ! -e "$dir/report-current" ]] || ng "確認だけで印を作った"
-  "$BIN/adopt-report-labels" >/dev/null || ng "adopt-report-labels が失敗"
-  eq "done $at" "$(cat "$dir/report-current")" "作った報告の印"
-  [[ "$("$BIN/adopt-report-labels")" == *"0 件" ]] || ng "2 回目も作った"
-  # 入力を受けた（写しのラベルを消す前の形）
-  clear_report
-  echo id-1 > "$dir/input-id"
-  [[ "$("$BIN/adopt-report-labels")" == *"0 件" && ! -e "$dir/report-current" ]] || ng "入力を受けた thread に印を作った"
-  # ラベルが status.json の報告のものでない
-  rm "$dir/input-id"
-  hc label t900 report=done report.at=2026-01-01T00:00:00Z >/dev/null
-  [[ "$("$BIN/adopt-report-labels")" == *"0 件" && ! -e "$dir/report-current" ]] || ng "古い報告のラベルから印を作った"
-}
-
-# project を、置き場を移す前の repo（古い名前の .local/hc-projects だけがある）に置いた形にする。thread の terminal の作業フォルダも古い名前の下
-move_project_to_old_place_name() {
-  mv "$REPO/.local/local-projects" "$REPO/.local/hc-projects"
-  PROJECT="$REPO/.local/hc-projects/demo"
-  jq --arg cwd "$PROJECT/threads/t001" '.cwd = $cwd' "$STUB_STATE/get-t900.json" > "$STUB_STATE/moved.json"
-  mv "$STUB_STATE/moved.json" "$STUB_STATE/get-t900.json"
-}
-
-# 置き場の名前が新旧のどちらでも、thread の terminal と見分ける
-test_adopt_report_labels_marks_thread_under_old_place_name() {
-  open_project 2>/dev/null
-  start_thread >/dev/null
-  report_as t900 done "終わった" >/dev/null
-  local at
-  at="$(jq -r .at "$PROJECT/threads/t001/status.json")"
-  clear_report
-  move_project_to_old_place_name
-  [[ "$("$BIN/adopt-report-labels")" == "demo/t001 done $at"$'\n'*"1 件" ]] || ng "古い名前の下の thread に印を作っていない"
-  eq "done $at" "$(cat "$PROJECT/threads/t001/report-current")" "作った報告の印"
-}
-
-# t001 が needs-you を報告し、印のファイルはまだ無い（入れ替える前に報告した）形
-reported_before_the_switch() {
-  open_project 2>/dev/null
-  start_thread >/dev/null
-  report_as t900 needs-you "どちらにしますか" >/dev/null
-  clear_report
-}
-
-# hc から読めない thread を「報告なし」と同じに飛ばすと、印の無いまま移行が済んだように見える
-test_adopt_report_labels_fails_when_terminal_unreadable() {
-  reported_before_the_switch
-  touch "$STUB_STATE/get-error"
-  fails "$BIN/adopt-report-labels"
-  [[ "$ERR" == *"$PROJECT/threads/t001"* && "$ERR" == *"もう一度流して"* ]] || ng "読めなかった thread と次の手が出ていない: $ERR"
-  # 読めるようになってから流し直せば作る
-  rm "$STUB_STATE/get-error"
-  "$BIN/adopt-report-labels" >/dev/null || ng "流し直しが失敗"
-  eq "needs-you $(jq -r .at "$PROJECT/threads/t001/status.json")" "$(cat "$PROJECT/threads/t001/report-current")" "流し直しで作った報告の印"
-  # 一覧を取った後に消えた terminal は、読めなかったことに数えない
-  clear_report
-  eval "real_$(declare -f hc)"
-  hc() { if [[ "$1" == get ]]; then return 3; fi; real_hc "$@"; }
-  export -f hc real_hc
-  local out
-  out="$("$BIN/adopt-report-labels")" || ng "消えた terminal で失敗した"
-  [[ "$out" == *"0 件" ]] || ng "消えた terminal の thread に印を作った: $out"
-}
-
-# 入れ替えの前に始まった前の版の入力の hook は、input-id を書かずにラベルだけを消す。印を作った後にラベルを読み直して気づく
-test_adopt_report_labels_rereads_label_after_marking() {
-  reported_before_the_switch
-  local dir="$PROJECT/threads/t001" at out
-  at="$(jq -r .at "$dir/status.json")"
-  export AFTER_LN=clear-label RACE_DIR="$dir"
-  # 印を作った直後に割り込ませる
-  ln() {
-    /bin/ln "$@" || return
-    case "$AFTER_LN" in
-      clear-label) hc label t900 report= report.at= >/dev/null ;;
-      report)
-        echo "done 2099-01-01T00:00:00Z" > "$RACE_DIR/report-current"
-        hc label t900 report=done report.at=2099-01-01T00:00:00Z >/dev/null
-        ;;
-      hc-fails) touch "$STUB_STATE/get-error" ;;
-    esac
-  }
-  export -f ln
-  [[ "$("$BIN/adopt-report-labels")" == *"0 件" ]] || ng "続きを受けた thread を数えた"
-  [[ ! -e "$dir/report-current" ]] || ng "続きを受けた thread に印を残した"
-  # その間に次の報告をしていたら、置き換わった印は消さない
-  AFTER_LN=report
-  hc label t900 report=needs-you "report.at=$at" >/dev/null
-  "$BIN/adopt-report-labels" >/dev/null || ng "次の報告が割り込んだときに失敗した"
-  eq "done 2099-01-01T00:00:00Z" "$(cat "$dir/report-current")" "割り込んだ次の報告の印"
-  # 読み直せなければ、続きを受けたかが分からないので印を残さず、失敗で終わる
-  AFTER_LN=hc-fails
-  clear_report
-  hc label t900 report=needs-you "report.at=$at" >/dev/null
-  fails "$BIN/adopt-report-labels"
-  [[ ! -e "$dir/report-current" ]] || ng "ラベルを読み直せない thread に印を残した"
-  [[ "$ERR" == *"$dir"*"もう一度流して"* ]] || ng "対象の thread と次の手が出ていない: $ERR"
-}
-
-# hc ls の失敗と空の出力を「移すものが無い」と読まない
-test_adopt_report_labels_fails_when_list_unreadable() {
-  reported_before_the_switch
-  touch "$STUB_STATE/ls-fails"
-  fails "$BIN/adopt-report-labels"
-  [[ "$ERR" == *"connection refused"*"もう一度流して"* ]] || ng "hc ls の失敗の理由と次の手が出ていない: $ERR"
-  rm "$STUB_STATE/ls-fails"
-  eval "real_$(declare -f hc)"
-  hc() { if [[ "$1" == ls ]]; then return 0; fi; real_hc "$@"; }
-  export -f hc real_hc
-  fails "$BIN/adopt-report-labels"
-  [[ "$ERR" == *"もう一度流して"* ]] || ng "hc ls の出力が空のときの次の手が出ていない: $ERR"
-  # terminal が 1 つも無いのは失敗ではない
-  hc() { if [[ "$1" == ls ]]; then echo '{"terminals":[]}'; else real_hc "$@"; fi; }
-  export -f hc
-  [[ "$("$BIN/adopt-report-labels")" == *"0 件" ]] || ng "terminal が無いときに失敗した"
-}
-
-# 入れ替えの前後に見る食い違い: 続きの作業中・ラベルだけが残る・印だけがある
-test_check_report_labels_lists_mismatches() {
-  open_project 2>/dev/null
-  start_thread >/dev/null
-  report_as t900 done "終わった" >/dev/null
-  local dir="$PROJECT/threads/t001" out rc=0
-  set_status t900 working
-  # 報告と印とラベルが合っていれば、バックグラウンドのコマンドで working と出ていても挙げない
-  out="$("$BIN/check-report-labels")" || ng "食い違いが無いのに失敗した: $out"
-  "$BIN/check-report-labels" --working >/dev/null || ng "続きを受けていないのに作業中とした"
-  # 続きを受け、ラベルを消せなかった
-  touch "$STUB_STATE/label-fails"
-  submit_prompt "README も直して" 2>/dev/null
-  rm "$STUB_STATE/label-fails"
-  out="$("$BIN/check-report-labels")" || rc=$?
-  eq 1 "$rc" "食い違いがあるときの終了コード"
-  [[ "$out" == *"続きの作業中: demo/t001"* && "$out" == *"ラベルだけが残っている: demo/t001"*"hc label t900 report= report.at="* ]] || ng "食い違いが出ていない: $out"
-  # 前の版は印を書かず、ラベルだけで判定する
-  hc label t900 report= report.at= >/dev/null
-  out="$("$BIN/check-report-labels" --working)" && ng "前の版の続きの作業中を見落とした"
-  [[ "$out" == *"続きの作業中: demo/t001"* ]] || ng "前の版の続きの作業中が出ていない: $out"
-  # 前の版の hook がラベルだけを消した
-  set_status t900 idle
-  echo "done $(jq -r .at "$dir/status.json")" > "$dir/report-current"
-  out="$("$BIN/check-report-labels")" && ng "印だけがある thread を見落とした"
-  [[ "$out" == *"印だけがある: demo/t001"* && "$out" != *"続きの作業中"* ]] || ng "印だけがあることが出ていない: $out"
-  # 読めないものを「食い違いなし」にしない
-  printf '{' > "$dir/status.json"
-  rc=0
-  "$BIN/check-report-labels" >/dev/null 2>"$T/err" || rc=$?
-  eq 2 "$rc" "読めない thread があるときの終了コード"
-  grep -qF "$dir" "$T/err" || ng "読めない thread が出ていない: $(cat "$T/err")"
-  touch "$STUB_STATE/ls-fails"
-  rc=0
-  "$BIN/check-report-labels" >/dev/null 2>&1 || rc=$?
-  eq 2 "$rc" "hc ls が失敗したときの終了コード"
-}
-
-# 置き場の名前が新旧のどちらでも、thread の terminal と見分ける
-test_check_report_labels_lists_thread_under_old_place_name() {
-  open_project 2>/dev/null
-  start_thread >/dev/null
-  report_as t900 done "終わった" >/dev/null
-  move_project_to_old_place_name
-  hc label t900 report= report.at= >/dev/null
-  local out
-  out="$("$BIN/check-report-labels")" && ng "古い名前の下の thread の食い違いを見落とした"
-  [[ "$out" == *"印だけがある: demo/t001"* ]] || ng "古い名前の下の thread が出ていない: $out"
-}
-
-# 読むファイルや hc の出力が壊れた thread・書けない thread があっても、ほかの thread の印は作り、最後に失敗で終わる。
-# bash は [[ ]] や <<< の中の $(...) の失敗で止まらないので、壊し方ごとに確かめる
-adopt_fails_only_for_t001() { # <壊し方の名前>
-  local good="$PROJECT/threads/t002"
-  rm -f "$good/report-current"
-  fails "$BIN/adopt-report-labels"
-  [[ "$ERR" == *"$PROJECT/threads/t001"* && "$ERR" == *"1 件あります"* ]] || ng "$1: 対象の thread と件数が出ていない: $ERR"
-  [[ ! -e "$PROJECT/threads/t001/report-current" ]] || ng "$1: 確かめられない thread に印を作った"
-  eq "done $(jq -r .at "$good/status.json")" "$(cat "$good/report-current")" "$1: ほかの thread の印"
-}
-test_adopt_report_labels_fails_on_broken_files() {
-  open_project 2>/dev/null
-  start_thread >/dev/null
-  report_as t900 done "終わった" >/dev/null
-  echo t901 > "$STUB_STATE/next-address"
-  start_thread >/dev/null
-  report_as t901 done "終わった" >/dev/null
-  clear_report
-  local dir="$PROJECT/threads/t001" file
-  for file in status.json thread.json; do
-    cp "$dir/$file" "$T/keep"
-    printf '{"at": ' > "$dir/$file"
-    adopt_fails_only_for_t001 "$file が途中まで"
-    : > "$dir/$file"
-    adopt_fails_only_for_t001 "$file が空"
-    cp "$T/keep" "$dir/$file"
-  done
-  cp "$dir/status.json" "$T/keep"
-  echo '{"status":"done"}' > "$dir/status.json"
-  adopt_fails_only_for_t001 "status.json に at が無い"
-  cp "$T/keep" "$dir/status.json"
-  chmod u-w "$dir"
-  adopt_fails_only_for_t001 "thread のフォルダに書けない"
-  chmod u+w "$dir"
-  eval "real_$(declare -f hc)"
-  hc() { if [[ "$1 $2" == "get t900" ]]; then printf '{'; else real_hc "$@"; fi; }
-  export -f hc real_hc
-  adopt_fails_only_for_t001 "hc get の出力が途中まで"
-  # 報告していない thread（ラベルが無い）は、status.json を読めなくても移すものが無い
-  hc() { real_hc "$@"; }
-  export -f hc
-  hc label t900 report= report.at= >/dev/null
-  printf '{' > "$dir/status.json"
-  "$BIN/adopt-report-labels" >/dev/null || ng "移すものの無い thread で失敗した"
-}
-
-# ラベルを確かめてから印を作るまでの間に、thread が次の報告をした・入力を受けた形。印を作るコマンド（mv か ln）の前後に割り込ませる
-test_adopt_report_labels_yields_to_report_and_input() {
-  reported_before_the_switch
-  export RACE_DIR="$PROJECT/threads/t001" RACE_WITH=report
-  race_before() {
-    if [[ "$1" == */report-current && "$RACE_WITH" == report ]]; then echo "done 2099-01-01T00:00:00Z" > "$RACE_DIR/report-current"; fi
-  }
-  race_after() {
-    if [[ "$1" == */report-current && "$RACE_WITH" == input ]]; then echo id-1 > "$RACE_DIR/input-id"; fi
-  }
-  mv() { race_before "${*: -1}"; /bin/mv "$@" || return; race_after "${*: -1}"; }
-  ln() { race_before "${*: -1}"; /bin/ln "$@" || return; race_after "${*: -1}"; }
-  export -f race_before race_after mv ln
-  [[ "$("$BIN/adopt-report-labels")" == *"0 件" ]] || ng "次の報告をした thread を数えた"
-  eq "done 2099-01-01T00:00:00Z" "$(cat "$RACE_DIR/report-current")" "割り込んだ次の報告の印"
-  clear_report
-  RACE_WITH=input
-  [[ "$("$BIN/adopt-report-labels")" == *"0 件" ]] || ng "入力を受けた thread を数えた"
-  [[ -e "$RACE_DIR/input-id" ]] || ng "入力を割り込ませられていない"
-  [[ ! -e "$RACE_DIR/report-current" ]] || ng "入力を受けた thread に印を残した"
-  [[ -z "$(find "$RACE_DIR" -name 'report-current.tmp.*')" ]] || ng "一時ファイルが残っている"
-}
-
 test_thread_prompt_tells_how_to_answer_keepalive() {
   grep -qF '`[local-projects keepalive]` で始まる入力は、見張りが prompt cache を延ばすために送ったもので、依頼ではない。ツールを呼ばず、報告もせず、「.」だけを返してターンを終える' \
     "$BIN/../prompts/thread.md" || ng "thread の prompt に延ばす入力への答え方が無い"
@@ -9220,6 +8975,34 @@ test_next_actions_ignores_stale_lock() {
   "$BIN/next-actions" "$PROJECT" >/dev/null || ng "古い印で止まった"
 }
 
+# claude -p を待つ間に止められても、実行中の印と走査の成否のファイルを残さない。残すと 11 分のあいだ次の実行を断る
+test_next_actions_cleans_up_when_terminated() {
+  make_next_actions_project
+  # claude -p が終わらない形。偽物の claude は関数でなくスクリプトなので、PATH の先に置いて差し替える
+  mkdir -p "$T/slow-bin"
+  cat > "$T/slow-bin/claude" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == plugin ]]; then cat "$STUB_STATE/claude-plugin-list.json"; exit 0; fi
+printf '%s\n' "$DEVFLOW_SCAN_RESULT" > "$STUB_STATE/claude-print-scan-result-path"
+while [[ ! -e "$STUB_STATE/claude-release" ]]; do /bin/sleep 0.1; done
+EOF
+  chmod +x "$T/slow-bin/claude"
+  PATH="$T/slow-bin:$PATH" "$BIN/next-actions" "$PROJECT" >/dev/null 2>&1 &
+  local pid=$! code=0 scan_result="" i
+  for ((i = 0; i < 100; i++)); do
+    [[ -s "$STUB_STATE/claude-print-scan-result-path" ]] && break
+    /bin/sleep 0.1
+  done
+  read -r scan_result < "$STUB_STATE/claude-print-scan-result-path" || ng "claude -p を起動していない"
+  [[ -d "$PROJECT/next-actions.lock" && -e "$scan_result" ]] || ng "実行中の印か走査の成否のファイルが無い"
+  kill -TERM "$pid"
+  wait "$pid" || code=$?
+  touch "$STUB_STATE/claude-release"
+  eq 143 "$code" "止められたときの終了コード"
+  [[ ! -e "$PROJECT/next-actions.lock" ]] || ng "実行中の印が残っている"
+  [[ ! -e "$scan_result" ]] || ng "走査の成否のファイルが残っている: $scan_result"
+}
+
 test_next_actions_rejects_bad_input() {
   make_next_actions_project
   fails "$BIN/next-actions"
@@ -9305,7 +9088,12 @@ test_thread_json_kept_when_write_fails() {
   fails start_thread
   eq "${written[*]}" "$(echo "$PROJECT"/threads/t*/thread.json)" "start が失敗した後の thread.json"
   draft_question
+  # ask は bun で動き mv を呼ばないので、threads/ に書けなくして採番の mkdir を失敗させる。書きかけの一時ファイルを消すことは
+  # tests/json-file.test.ts
+  chmod u-w "$PROJECT/threads"
   fails ask_row
+  chmod u+w "$PROJECT/threads"
+  [[ "$ERR" == *"thread の id を採番できません: $PROJECT/threads"* ]] || ng "失敗の理由が出ていない: $ERR"
   eq "${written[*]}" "$(echo "$PROJECT"/threads/t*/thread.json)" "ask が失敗した後の thread.json"
 }
 

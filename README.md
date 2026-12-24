@@ -150,41 +150,6 @@ project と repo 固有の決まりの置き場は `<repo>/.local/local-projects
 2. `core/src/bin/migrate-data-dir` を流す。repo ごとに前の名前の置き場を `.local/local-projects` へ移し、前の名前を `local-projects` への相対の symlink にする。前のパスを書いた会話の記録・memory・prompt は書き換えず、symlink を通して読ませる。worktree の `.local`（元の checkout の `.local` への symlink）は元の checkout と同じものとして 1 回だけ扱う。既に symlink になっている repo は飛ばすので、何度流してもよい。両方の名前が実体のフォルダの repo は触らずに理由を出し、ほかの repo を移してから 1 で終わる。中身を 1 つにまとめ、前の名前のフォルダを消してから流し直す
 3. 動いている coordinator をすべて、「終わらせて」と頼んで終え（取り込む前に開いた coordinator は前の名前の plugin を読み込んでいるので、新しい command の名前は通らない）、`pj open <名前> --new` で開き直す。`--new` が要るのは、置き場を移すと coordinator の作業フォルダのパスが変わり、`--continue` が前の会話を見つけられないため。開き直すと見張りも起動し直し、前の名前の目印の知らせは届かなくなる
 
-## local projects の報告の印の版の入れ替え
-
-報告の印をファイル（`report-current`）で持つ版と、hc のラベルだけで持つ前の版を入れ替える手順。coordinator と thread は main の checkout の `bin/` を直接使うので、main を変えた瞬間に、動いている thread の全部に効く。衝突の解消や revert のやり直しは main の checkout で行わず、作業用の worktree で済ませてから取り込む。見張り・coordinator・thread の開き直しは、どの向きでも要らない。
-
-以下の `bin/` は `core/src/bin/`。`bin/check-report-labels` は、報告・印・ラベルの食い違いを挙げる（読むだけ）。
-
-### 取り込む
-
-1. 取り込むブランチの worktree の `bin/check-report-labels --working` を流し、「続きの作業中」が出たら、その thread のターンが終わるまで待つ。切り替えの瞬間に次の入力が順番待ちだと、続きの依頼を受けた thread に done の印が付き、`cleanup` の消せる側に入る
-2. `git merge-tree --write-tree main <ブランチ>` が 0 で終わる（衝突しない）ことを見てから、main に `git merge --no-ff <ブランチ>` で取り込む
-3. **間を空けずに** `bin/adopt-report-labels` を流す（`--dry-run` で対象を先に見られる）。失敗したら、出た理由に沿って直すか少し待って、流し直す。1 分おいてもう一度流し、取り込みの瞬間に動いていた報告を拾う（何度流してもよい）
-4. `bin/check-report-labels` を流す。「印だけがある」thread は、会話を見て、続きを受けていたら `report-current` を消す。「ラベルだけが残っている」thread は、続きを受けていたら出力の `hc label` でラベルを消し、受けていなければ 3 を流し直す
-5. 一覧の mod（`local-projects`）と `my-agents` を置き直す。置き直すまでは、写しのラベルを読んでこれまでどおり動く。3 より先に置き直すと、報告済みの thread が未報告に出る
-6. 動いている TUI を開き直す
-
-2 から 4 が済むまで、`cleanup`・`start`・引き継ぎを使わない。印がまだ無いので、`cleanup` は終わった thread も残し、`start` は終わった thread を「動いている」に並べる。この間に、見張りから自動の片付けを取り消した知らせが来たら（理由は「追加の依頼を受けている」と出る）、4 の後に `cleanup <project> --merged` を呼び直す。
-
-### 前の版に戻す
-
-1. `bin/check-report-labels` を流す。「続きの作業中」はターンの終わりを待つ。「ラベルだけが残っている」thread は、出力の `hc label` でラベルを消す（前の版の `cleanup` はラベルで判定するので、残すと、続きの依頼を受けた thread が消せる側に入る）。「印だけがある」thread は、前の版では未報告に出るだけなので、そのままでよい
-2. 一覧の mod と `my-agents` を、取り込む前のコミットのものに置き直す。ラベルはこの版の `bin/` も付けるので、先に戻してもそのまま動く。逆に mod を残すと、前の版の `bin/` が書きも消しもしない印を読み続ける
-3. main で `git revert -m 1 <取り込みのマージコミット>` を行い、できた revert のコミットを控える
-4. 動いている TUI を開き直す
-
-### 戻した後に、もう一度入れる
-
-1. **main に取り込む前に**、残った印を消す。前の版の hook は印を消さないので、続きの依頼を受けた thread にも古い印が残っている。取り込んだ瞬間から `cleanup` が印を読むため、残っていると、引き継ぎの片付けやマージの後の自動の片付けが、作業の残る thread を片付ける。前の版は印を読み書きしないので、先に消しても困らない。project のある repo ごとに、次の `-print` で対象を見てから `-delete` に替えて流し、もう一度 `-print` で 0 件を確かめる
-
-   ```
-   find <repo>/.local/local-projects -maxdepth 4 -path '*/threads/t*' \( -name report-current -o -name input-id \) -print
-   ```
-
-2. 作業用の worktree で、main から切ったブランチに `git revert <控えた revert のコミット>` をしてから、直しのあるブランチを取り込む。revert をやり直さないと、同じブランチは `Already up to date` で何も入らず、直しを足したブランチは、`bin/` が衝突するか、衝突せずに直しの分だけが入る。`git diff --stat <直しのあるブランチ> HEAD -- core tui herdr-mod` に、main がその後に進めた分のほかの差が無いことを見る
-3. できたブランチを、上の「取り込む」の 1 から取り込む
-
 ## local projects のキャッシュ切れの引き継ぎ
 
 claude の prompt cache は、最後の要求から 1 時間で切れる。切れた会話に送ると、次の要求で会話全体を cache に書き直し、入力単価の 2 倍がかかる（300k の会話なら入力 600k トークン分）。起動直後の thread は約 80k なので、大きな会話は再開せず、最後の報告を材料に新しい thread で続けるほうが安い。
