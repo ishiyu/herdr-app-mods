@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # local projects のテスト。bin/ のスクリプトは hc・claude・herdr-app・gh を偽物（stubs/）に差し替えて、
-# 渡した引数と書いたファイルを確かめる。cleanup の git は本物を一時フォルダの repo に対して動かす。一覧の状態の判定（state.js）は node のテストで確かめる。
+# 渡した引数と書いたファイルを確かめる。cleanup の git は本物を一時フォルダの repo に対して動かす。一覧の状態の判定（state.js）などは最後に bun test で流す単体テストで確かめる。
 #
 # usage: tests/run.sh [名前の一部...]   名前の一部（grep の正規表現）を渡すと、bin/ のテストのうち名前がどれかに合うものだけを動かす。
 #        CI は tests/select-tests.mjs が選んだテストを ^test_<名前>$ の形で並べて渡す。'^$' なら bin/ のテストは動かさない
@@ -14,10 +14,11 @@ HERDR_DIR="$(cd "$HERE/../../herdr-mod/src/bin" && pwd)"
 # 参照を探すので、こう書くと、install.sh が写す中核のファイル（core/src/state.js など）の変更から install.sh のテストに届く
 HERDR_INSTALL="$HERE/../../herdr-mod/install.sh"
 
-# node の実体のフォルダを PATH の先頭に置く。open が prompt の書き出しに node を使うので、bin/ のテストの多くが node を起動する。
-# PATH の node が mise の shim だと、setup が XDG_STATE_HOME などを差し替えた後は shim が設定を読めずに落ちる
+# node と bun の実体のフォルダを PATH の先頭に置く。open が prompt の書き出しに bun を使うので、bin/ のテストの多くが bun を起動する。
+# node は bin/ の .mjs が使う。PATH の node・bun が mise の shim だと、setup が XDG_STATE_HOME などを差し替えた後は shim が設定を読めずに落ちる
 NODE_EXEC="$(node -p process.execPath)" || exit 1
-export PATH="${NODE_EXEC%/*}:$PATH"
+BUN_EXEC="$(bun -e 'console.log(process.execPath)')" || exit 1
+export PATH="${BUN_EXEC%/*}:${NODE_EXEC%/*}:$PATH"
 
 # 偽物の hc・gh・herdr-app・ghq・uuidgen・sleep は関数として export し、bin/ のスクリプトに PATH より先に使わせる。
 # テストは Microsoft Defender などの検査を受け、新しいプロセスの起動が重い。偽物は全件で数千回呼ばれるので、
@@ -256,15 +257,15 @@ test_open_rerenders_coordinator_plugin_only_when_changed() {
   [[ -z "$(find "$PROJECT" -maxdepth 1 -name '.coordinator-plugin.*')" ]] || ng "展開の途中のフォルダが残っている"
 }
 
-# open は coordinator の prompt と command を、まとめて 1 回の node の起動で書く。node の起動は 1 回 30〜50 ms かかり、
-# 雛形ごとに起動すると、置き換えを node に移して縮めた分を食う
-test_open_renders_prompts_with_one_node() {
-  mkdir -p "$T/node-wrap"
-  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$T/node-calls" "$NODE_EXEC" > "$T/node-wrap/node"
-  chmod +x "$T/node-wrap/node"
-  export PATH="$T/node-wrap:$PATH"
+# open は coordinator の prompt と command を、まとめて 1 回の bun の起動で書く。雛形ごとに起動すると、起動の時間が
+# 雛形の数だけ積み上がる
+test_open_renders_prompts_with_one_bun() {
+  mkdir -p "$T/bun-wrap"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$T/bun-calls" "$BUN_EXEC" > "$T/bun-wrap/bun"
+  chmod +x "$T/bun-wrap/bun"
+  export PATH="$T/bun-wrap:$PATH"
   open_project 2>/dev/null || ng "open が失敗"
-  eq 1 "$(grep -c '/render-prompt\.ts ' "$T/node-calls")" "prompt を書いた node の起動の回数"
+  eq 1 "$(grep -c '/render-prompt\.ts ' "$T/bun-calls")" "prompt を書いた bun の起動の回数"
   [[ -s "$PROJECT/coordinator-prompt.md" ]] || ng "coordinator の prompt が無い"
   local template
   for template in "$BIN/../prompts/commands"/*.md; do
@@ -9621,7 +9622,7 @@ for name in $(declare -F | awk '{print $3}' | grep '^test_' | grep "${PATTERNS[@
 done
 echo "bin: $COUNT 件中 $FAILED 件失敗"
 
-node --test "$HERE/state.test.mjs" "$HERE/answer.test.mjs" "$HERE/question-view.test.mjs" "$HERE/cloud-watch.test.mjs" "$HERE/umbrella.test.mjs" "$HERE/select-tests.test.mjs" \
-  "$HERE/thread-files.test.mjs" "$HERE/hc-terminals.test.mjs" "$HERE/render-prompt.test.mjs" || FAILED=$((FAILED + 1))
+# 単体テスト（tests/ の *.test.mjs・*.test.ts）。フォルダを渡すと、bun はその下のテストのファイルだけを流す
+bun test "$HERE" || FAILED=$((FAILED + 1))
 
 [[ "$FAILED" -eq 0 ]]

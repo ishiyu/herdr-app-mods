@@ -122,7 +122,7 @@ PLUGIN_DIR="$PROJECT_DIR/coordinator-plugin"
 NEW_PLUGIN_DIR="$(mktemp -d "$PROJECT_DIR/.coordinator-plugin.XXXXXX")"
 mkdir -p "$NEW_PLUGIN_DIR/.claude-plugin" "$NEW_PLUGIN_DIR/commands"
 cp "$MOD_DIR/plugin/.claude-plugin/plugin.json" "$NEW_PLUGIN_DIR/.claude-plugin/plugin.json"
-# coordinator の prompt と command は 1 回の render_prompt で書く（node の起動を 1 回で済ませる）
+# coordinator の prompt と command は 1 回の render_prompt で書く（bun の起動を 1 回で済ませる）
 PROMPTS=("$MOD_DIR/prompts/coordinator.md" "$PROJECT_DIR/coordinator-prompt.md")
 for template in "$MOD_DIR/prompts/commands"/*.md; do
   PROMPTS+=("$template" "$NEW_PLUGIN_DIR/commands/${template##*/}")

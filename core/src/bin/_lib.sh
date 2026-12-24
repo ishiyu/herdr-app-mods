@@ -11,9 +11,9 @@ source "${BASH_SOURCE[0]%/*}/_host.sh"
 RULES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects"
 
 # 雛形の印を置き換えて prompt を書き出す。claude に渡すコマンドとファイルを絶対パスで示すため。本体と印の意味は render-prompt.ts。
-# 元と先の組を並べて渡すと、node を 1 回だけ起動して全部書く。<repo> は thread 用の決まりを写す repo の元の checkout（thread の prompt だけ）
+# 元と先の組を並べて渡すと、bun を 1 回だけ起動して全部書く。<repo> は thread 用の決まりを写す repo の元の checkout（thread の prompt だけ）
 render_prompt() { # <bin のフォルダ> <project のフォルダ> <repo の数> [<repo>...] <元> <先> [<元> <先>...]
-  node "${BASH_SOURCE[0]%/*}/render-prompt.ts" "$1" "$2" "$RULES_DIR" "${@:3}"
+  bun "${BASH_SOURCE[0]%/*}/render-prompt.ts" "$1" "$2" "$RULES_DIR" "${@:3}"
 }
 
 # project memory の索引（memory/MEMORY.md）の 1 行の要約の上限の文字数。handoff と memory が数える

@@ -1,13 +1,14 @@
-// prompt の雛形の印を置き換えて書き出す。open は coordinator の prompt と command 7 個を、1 回の node の起動で書く
-// （node の起動は 1 回 30〜50 ms かかり、雛形ごとに起動すると縮めた分を食う）。start と handoff は 1 組で呼ぶ。
+// prompt の雛形の印を置き換えて書き出す。open は coordinator の prompt と command 7 個を、1 回の bun の起動で書く
+// （雛形ごとに起動すると、起動の時間が雛形の数だけ積み上がる）。start と handoff は 1 組で呼ぶ。
 // 出力は、前の bash の版（_lib.sh の render_prompt）を UTF-8 の locale で呼んだときとバイト単位で同じにしてある。
 //
-// usage: node render-prompt.ts <bin のフォルダ> <project のフォルダ> <決まりのフォルダ> <repo の数> [<repo>...] <元> <先> [<元> <先>...]
+// usage: bun render-prompt.ts <bin のフォルダ> <project のフォルダ> <決まりのフォルダ> <repo の数> [<repo>...] <元> <先> [<元> <先>...]
 //   印: {bin}・{project}・{rules_dir} はそのまま置き換える。{rules_repos} は <repo> の並び、{thread_rules} の行は thread 用の
 //   決まりの節、{auto_memory} は project を置いた repo の auto-memory の索引のパス。写す物・索引が無ければその行ごと書かない
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { isBlank } from "../lib/text.ts";
 import { policyPathsOf } from "../state.js";
 
 export type Context = {
@@ -23,9 +24,6 @@ export type Context = {
 function stripTrailingNewlines(text: string): string {
   return text.replace(/\n+$/, "");
 }
-
-// 前の bash の版の [[:space:]]（macOS の UTF-8 の locale）に入る字。JavaScript の \s と違い U+FEFF を含まない
-const NOT_SPACE = /[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u;
 
 // 指定の文字列をそのまま入れる。String.prototype.replace の置き換え先の $& などを解釈させない
 function replaceAll(text: string, mark: string, value: string): string {
@@ -85,7 +83,7 @@ export function rulesSectionsOf(content: string): string {
       heading = `##${text}\n\n`;
       body = "";
       blanks = "";
-    } else if (!NOT_SPACE.test(text)) {
+    } else if (isBlank(text)) {
       if (body !== "") blanks += "\n";
     } else {
       if (text.startsWith("###")) text = `##${text}`;
@@ -168,7 +166,7 @@ export function renderPrompt(src: string, ctx: Context): string {
 }
 
 const USAGE =
-  "usage: node render-prompt.ts <bin のフォルダ> <project のフォルダ> <決まりのフォルダ> <repo の数> [<repo>...] <元> <先> [<元> <先>...]";
+  "usage: bun render-prompt.ts <bin のフォルダ> <project のフォルダ> <決まりのフォルダ> <repo の数> [<repo>...] <元> <先> [<元> <先>...]";
 
 function main(args: string[]): void {
   const [bin, project, rulesDir, count, ...rest] = args;
@@ -181,9 +179,9 @@ function main(args: string[]): void {
   for (let i = 0; i < pairs.length; i += 2) writeFileSync(pairs[i + 1], renderPrompt(pairs[i], ctx));
 }
 
-// node は import.meta.url を symlink を解いたパスにし、process.argv[1] は解かない。呼ぶパスに symlink が入っても
+// node は import.meta.url を symlink を解いたパスにし、process.argv[1] は解かない（bun は両方を解く）。呼ぶパスに symlink が入っても
 // main を呼ぶよう、実体のパスどうしで比べる（呼ばれないと何も書かずに 0 で終わり、呼び出し側が気づけない）。
-// argv[1] が無い（node -e・REPL から import した）ときは CLI ではないので比べない。同じ判定が umbrella-status.mjs・select-tests.mjs にある
+// argv[1] が無い（bun -e・REPL から import した）ときは CLI ではないので比べない。同じ判定が umbrella-status.mjs・select-tests.mjs にある
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     main(process.argv.slice(2));
