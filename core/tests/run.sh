@@ -6001,6 +6001,27 @@ test_projects_lists_projects_under_both_place_names() {
 "* ]] || ng "古い名前の下の自分の project: $out"
 }
 
+# ほかの repo の project.json が壊れている・オブジェクトでない・欄の型が違っても一覧は止めず、その欄が無いとみなして出す
+test_projects_tolerates_broken_project_json() {
+  echo "$T/ghq" > "$STUB_STATE/ghq-roots"
+  ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
+  ghq_project acme/app broken '{"name":'
+  ghq_project acme/app list '[]'
+  ghq_project acme/app typed '{"name":null,"coordinator":"t1","description":3}'
+  local out
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗: $out"
+  local name
+  for name in broken list typed; do
+    [[ "$out" == *"- $name
+  フォルダ: $T/ghq/github.com/acme/app/.local/local-projects/$name
+  repo: acme/app
+  coordinator: 動いていない（terminal の記録なし）
+  説明: （未設定。umbrella と最近の thread の題名で代える）"* ]] || ng "$name の出力: $out"
+  done
+  # coordinator がオブジェクトでなければ terminal の記録なしで、hc に聞かない
+  not_logged '"get"'
+}
+
 test_projects_rejects_bad_input() {
   fails "$BIN/projects"
   fails "$BIN/projects" "$T/nowhere"
