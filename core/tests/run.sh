@@ -410,10 +410,11 @@ test_open_outside_herdr_does_not_call_herdr_app() {
   [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
 }
 
-# 中核のスクリプト（bin/）は Herdr アプリを直接呼ばない。画面を開く処理は herdr/ に置く（#16 の切り分け）
+# 中核のスクリプト（bin/）は Herdr アプリを直接呼ばない。画面を開く処理は herdr/ に置く（#16 の切り分け）。
+# コメントの行（shell の # と TS の //）は呼び出しではないので見ない
 test_bin_does_not_call_herdr_app() {
   local found
-  found="$(awk '!/^[[:space:]]*#/ && /herdr-app/ {print FILENAME ":" FNR ": " $0}' "$BIN"/*)"
+  found="$(awk '!/^[[:space:]]*(#|\/\/)/ && /herdr-app/ {print FILENAME ":" FNR ": " $0}' "$BIN"/*)"
   eq "" "$found" "bin/ の herdr-app の呼び出し"
 }
 
