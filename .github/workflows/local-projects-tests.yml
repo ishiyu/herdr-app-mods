@@ -39,10 +39,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # node・bun・pnpm を repo の直下の package.json の devEngines の版で入れる。依存は後の step で入れる
+      # node と pnpm を repo の直下の package.json の devEngines の版で入れる。選ぶ処理は bun を起動しないので bun は入れない
       - uses: pnpm/setup@v3
         with:
           install: false
+          runtime: node
       - name: 流すテストを選ぶ
         id: select
         run: |
@@ -83,10 +84,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      # node・bun・pnpm を repo の直下の package.json の devEngines の版で入れる。依存は後の step で入れる
+      # node と pnpm を repo の直下の package.json の devEngines の版で入れる。tsc は node で動くので bun は入れない。依存は後の step で入れる
       - uses: pnpm/setup@v3
         with:
           install: false
+          runtime: node
       - name: 中核の依存を入れる
         working-directory: core
         run: pnpm install --frozen-lockfile
