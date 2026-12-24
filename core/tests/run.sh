@@ -6075,6 +6075,18 @@ test_migrate_data_dir_only_given_repo() {
   not_logged '["ghq"'
 }
 
+# mv と ln の間に古いパスへ書かれ、古い名前が実体のフォルダとして作り直されたら、symlink にできなかったとして非 0 で終える
+test_migrate_data_dir_fails_when_old_place_recreated() {
+  migrate_fixture
+  mv() {
+    /bin/mv "$@" && mkdir -p "$1/search"
+  }
+  export -f mv
+  fails "$BIN/migrate-data-dir"
+  [[ "$ERR" == *"$MIGRATE_APP/.local: 移している間に hc-projects が作り直され"* ]] || ng "理由を出していない: $ERR"
+  [[ -d "$MIGRATE_APP/.local/local-projects/search/threads/t001" ]] || ng "移したものが新しい名前の側に無い"
+}
+
 test_migrate_data_dir_rejects_bad_input() {
   fails "$BIN/migrate-data-dir" --force
   fails "$BIN/migrate-data-dir" "$T/nowhere"

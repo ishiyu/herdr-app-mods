@@ -7,7 +7,8 @@
 #   <repo> を省くと、ghq の root（ghq root --all）の下の <root>/<host>/<owner>/<repo> をすべて見る（_lib.sh の find_projects と同じ）
 #   --dry-run  何をするかだけを出し、何も変えない
 # stdout: 移した（--dry-run なら移す）repo の置き場を 1 行ずつ
-# 終了コード: 古い名前と新しい名前の両方が実体の repo があれば 1（その repo には触らず、理由は stderr。ほかの repo は移してある）
+# 終了コード: 古い名前と新しい名前の両方が実体の repo、移している間に古い名前が作り直されて symlink にできなかった repo が
+#   あれば 1（理由は stderr。ほかの repo は移してある）
 set -euo pipefail
 
 usage() {
@@ -55,6 +56,12 @@ for repo in "${REPOS[@]+"${REPOS[@]}"}"; do
   if [[ "$DRY_RUN" == false ]]; then
     mv "$old" "$new"
     ln -s local-projects "$old"
+    # mv と ln の間に動いているプロセスが古いパスへ書くと、古い名前が実体のフォルダとして作り直され、ln はその中に
+    # symlink を作って成功する。古い名前が symlink になっていなければ、両方があるときと同じく手でまとめてもらう
+    if [[ ! -L "$old" ]]; then
+      echo "${local_dir}: 移している間に hc-projects が作り直され、symlink にできませんでした。hc-projects の中身を local-projects へまとめ、hc-projects を消してから、もう一度流してください" >&2
+      conflicts=$((conflicts + 1))
+    fi
   fi
 done
 ((conflicts == 0))

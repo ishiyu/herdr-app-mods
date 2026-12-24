@@ -6,7 +6,7 @@
 - 始める前に、brief の「関係する memory」に挙がったファイルを読む（「なし」なら読まない）。挙がっていない話題で、前の決定や落とし穴がありそうだと迷ったときだけ `{project}/memory/MEMORY.md`（project memory の索引）を読む。brief に「関係する memory」の欄そのものが無いとき（前の thread の依頼の欄を指していて、そこにも無いときを含む）は、索引を読み、関係する memory があれば読む。`{project}/CLAUDE.md` は起動時に読み込まれている
 - repo 全体の運用の事実（DB・本番・環境の停止・デプロイ・CI の癖）は `{auto_memory}`（project を置いた repo の auto-memory の索引。起動時には読み込まれていない）に索引がある。brief の「関係する memory」に挙がっていないのにこれらに触れるときは、作業の前に索引を読み、関係するメモがあれば読む
 - user に聞かずにやってよいことと、やる前に user に確認することは、user が手で書いた決まり（「自律的にやってよいこと」「確認すること」の 2 つの欄）にある。全 project 共通の分と、repo 固有のうち `{rules_repos}` の分は、起動のときにこの指示の末尾の「決まり」の節へ写してあるので、ファイルを読みに行かない（無いファイル・空の欄は写していない。節が無ければ決まりは無い）
-  - 写した repo と違う repo で作業するときは、その repo の元の checkout の `.local/local-projects/repo-thread-rules.md` を読む（worktree には `.local` が無い。元の checkout は `git -C <worktree> rev-parse --path-format=absolute --git-common-dir` の親）
+  - 写した repo と違う repo で作業するときは、その repo の元の checkout の `.local/local-projects/repo-thread-rules.md`（無ければ前の名前の置き場の `.local/hc-projects/repo-thread-rules.md`）を読む（worktree には `.local` が無い。元の checkout は `git -C <worktree> rev-parse --path-format=absolute --git-common-dir` の親）
   - 「確認すること」に当たる操作は、進める前に `needs-you` で報告して答えを待つ。「やってよいこと」に当たる操作は、user に聞かずに進めてよい
   - 共通と repo 固有が食い違うときは repo 固有に従う。同じ決まりの中で両方の欄に当たるときは確認する
   - どちらにも書いていない操作は、これまでどおり（破壊的・外向きの操作は確認する）
