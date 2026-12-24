@@ -3508,6 +3508,107 @@ merge queue の PR を待つ thread（1 件）: 見張りが動いていない�
   [[ "$out" == *"残す thread（1 件）: merge queue 中 t001 / 未マージ t001"* ]] || ng "ほかの理由があるとき: $out"
 }
 
+# 仕事の repo のブランチの先頭を、origin に push した形にする（remote-tracking の参照を作るだけで、どこにも送らない）
+fake_push() { # <ブランチ>
+  git -C "$T/work" update-ref "refs/remotes/origin/$1" "refs/heads/$1"
+}
+
+# 未マージでも、push 済みで GitHub にもあり、open の PR が無いブランチ（試し・閉じた PR）は消せる側に入れ、リモートのブランチは残す。
+# open の PR を含むブランチ、push していないコミットがあるブランチ、手元では push 済みに見えても GitHub に無いブランチは残す
+test_cleanup_deletes_pushed_branch_without_open_pr() {
+  open_project 2>/dev/null
+  local trial closed open partial gone open_sha closed_sha gone_sha out
+  trial="$(make_worktree trial)"
+  commit_in "$trial"
+  fake_push tmp/trial
+  closed="$(make_worktree closed)"
+  commit_in "$closed"
+  closed_sha="$(git -C "$closed" rev-parse HEAD)"
+  fake_push tmp/closed
+  open="$(make_worktree open)"
+  commit_in "$open"
+  open_sha="$(git -C "$open" rev-parse HEAD)"
+  fake_push tmp/open
+  # 1 つ目のコミットだけ push し、2 つ目を push していない
+  partial="$(make_worktree partial)"
+  commit_in "$partial"
+  fake_push tmp/partial
+  commit_in "$partial"
+  # GitHub でブランチを消した後に、手元の remote-tracking の参照だけが残った形
+  gone="$(make_worktree gone)"
+  commit_in "$gone"
+  gone_sha="$(git -C "$gone" rev-parse HEAD)"
+  fake_push tmp/gone
+  echo "$gone_sha" > "$STUB_STATE/gh-missing-commits"
+  gh_prs '[{"number":60,"headRefOid":"'"$closed_sha"'","state":"CLOSED","isInMergeQueue":false},
+    {"number":61,"headRefOid":"'"$open_sha"'","state":"OPEN","isInMergeQueue":false}]'
+  done_thread t900 "$trial"
+  done_thread t901 "$closed"
+  done_thread t902 "$open"
+  done_thread t903 "$partial"
+  done_thread t904 "$gone"
+  out="$(cleanup)" || ng "一覧が失敗"
+  eq "消せる thread（2 件）:
+- t001「README の修正」: worktree work=tmp-trial とブランチ tmp/trial を消す（未マージ・push 済み。リモートのブランチは残る）
+- t002「README の修正」: worktree work=tmp-closed とブランチ tmp/closed を消す（未マージ・push 済み。リモートのブランチは残る）
+残す thread（3 件）: 未マージ t003・t004・t005
+$KEPT_HINT
+
+まだ何も消していません。この一覧を user に見せて承認を得てから、消す id を付けて呼び直してください（除外を頼まれた id は付けない）。" "$out" "一覧"
+  out="$(cleanup t001 t002)" || ng "片付けが失敗: $out"
+  [[ ! -e "$trial" && ! -e "$closed" ]] || ng "push 済みの worktree が残っている"
+  ! git -C "$T/work" rev-parse -q --verify refs/heads/tmp/trial >/dev/null || ng "push 済みのローカルブランチが残っている"
+  ! git -C "$T/work" rev-parse -q --verify refs/heads/tmp/closed >/dev/null || ng "閉じた PR のローカルブランチが残っている"
+  git -C "$T/work" rev-parse -q --verify refs/remotes/origin/tmp/trial >/dev/null || ng "リモートのブランチを消した"
+  git -C "$T/work" rev-parse -q --verify refs/remotes/origin/tmp/closed >/dev/null || ng "閉じた PR のリモートのブランチを消した"
+  [[ -d "$open" && -d "$partial" && -d "$gone" ]] || ng "残す worktree を消した"
+  [[ -d "$PROJECT/threads/t003" && -d "$PROJECT/threads/t004" && -d "$PROJECT/threads/t005" ]] || ng "残す thread を消した"
+  # gh が失敗したら、push 済みでもいまと同じく残す
+  touch "$STUB_STATE/gh-fails"
+  fake_push tmp/partial
+  [[ "$(cleanup)" == *"残す thread（3 件）: マージを gh で確かめられない t003・t004・t005"* ]] || ng "gh の失敗: $(cleanup)"
+}
+
+# --merged は、未マージで push 済みの worktree を取り込み済みに数えない。それだけの thread は残し、取り込み済みの worktree と
+# 一緒なら消す。根拠（MERGED_NOTES）でも取り込み済みと見分ける。--handoff はそれだけの thread も消す
+test_cleanup_merged_and_handoff_with_pushed_branch() {
+  open_project 2>/dev/null
+  local only merged pushed sha out rc
+  only="$(make_worktree only)"
+  commit_in "$only"
+  fake_push tmp/only
+  merged="$(make_worktree merged)"
+  commit_in "$merged"
+  sha="$(git -C "$merged" rev-parse HEAD)"
+  pushed="$(make_worktree pushed)"
+  commit_in "$pushed"
+  fake_push tmp/pushed
+  gh_prs '[{"number":70,"headRefOid":"'"$sha"'","state":"MERGED","isInMergeQueue":false}]'
+  done_thread t900 "$only"
+  done_thread t901 "$merged" "$pushed"
+  out="$(HC_TERMINAL_ID=t100 "$BIN/cleanup" "$PROJECT" --merged)" || ng "--merged が失敗: $out"
+  eq "マージを確かめた thread（1 件）:
+- t002「README の修正」: ブランチ tmp/merged は PR #70 がマージ済み / ブランチ tmp/pushed は未マージ・push 済み（リモートのブランチは残る） / 片付けた（report.md などは threads/.deleted/t002 に残っています）
+残す thread（1 件）: 未マージ・push 済みだけでマージを確かめられない（引き継ぎで片付ける） t001
+$KEPT_HINT" "$out" "--merged の結果"
+  [[ ! -e "$merged" && ! -e "$pushed" ]] || ng "取り込み済みの thread の worktree が残っている"
+  [[ -d "$only" && -d "$PROJECT/threads/t001" ]] || ng "push 済みの worktree だけの thread を --merged で消した"
+  # 見張りの --pr-merged も同じく残し、試し直させない（マージの反映の遅れではない）
+  rc=0
+  out="$("$BIN/cleanup" "$PROJECT" --pr-merged t001)" || rc=$?
+  eq 1 "$rc" "--pr-merged の終了コード"
+  [[ "$out" == *"残した: worktree が未マージ・push 済みのものだけで、マージを確かめられない（引き継ぎのときに片付ける）"* ]] || ng "--pr-merged: $out"
+  [[ -d "$only" ]] || ng "--pr-merged で消した"
+  # 引き継ぎの片付けでは消す
+  write_handoff_progress "- なし"
+  touch -t 202001010000 "$PROJECT"/threads/t001/status.json
+  touch -t 202001010001 "$PROJECT/memory/progress.md"
+  out="$("$BIN/cleanup" "$PROJECT" --handoff)" || ng "--handoff が失敗: $out"
+  [[ "$out" == "引き継ぎで片付けた thread（1 件。report.md などは threads/.deleted/<id> に残っています）: t001"* ]] || ng "--handoff: $out"
+  [[ ! -e "$only" && -d "$PROJECT/threads/.deleted/t001" ]] || ng "--handoff で push 済みの worktree だけの thread を消していない"
+  git -C "$T/work" rev-parse -q --verify refs/remotes/origin/tmp/only >/dev/null || ng "--handoff でリモートのブランチを消した"
+}
+
 # --- 見張りが thread の PR を見る（bin/pr-watch）
 
 # thread の worktree のブランチを push した形にする（upstream を設定するだけで、どこにも送らない）

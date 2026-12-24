@@ -4,6 +4,7 @@
 #                {"number": 12, "headRefOid": "<sha>", "state": "MERGED", "isInMergeQueue": false, "commits": ["<sha>", ...], "mentions": ["<sha>", ...]}
 #                で、commits を省くと headRefOid だけを含む。mentions は本文やコメントに書かれているだけの SHA。
 #                -f oid=<コミット> の問い合わせには、そのコミットを commits に含む PR（associatedPullRequests）を返す。
+#                本物と違い、push していないコミットにも object を返す（gh-missing-commits に書いたコミットだけ null）。
 #                -F q=<… SHA> の問い合わせ（PR の検索）には、本物と同じく SHA を commits か mentions に持つ PR を返す
 #                （cleanup が検索に戻ると、言及だけの PR をマージ済みと誤ることをテストで捕まえるため）。
 #                -F number=<番号> の問い合わせにはその PR の状態を返す。
@@ -13,6 +14,7 @@
 #                -F u=<umbrella の番号> があれば（thread の外の PR を探す問い合わせ）、viewer・umbrella の sub-issue（gh-umbrella.json）・
 #                表の OPEN の PR（u・o の別名）も返す。PR には "author"（無ければ me）・"closes"（closes する issue の番号の配列）・
 #                "draft" を足せる
+#   gh-missing-commits  GitHub に無いコミット（1 行に 1 つ）。-f oid= の問い合わせで object を null にする
 #   gh-umbrella.json  umbrella の sub-issue。[{"number": 10, "subIssues": [11, 12]}, ...]。無ければ []
 #   gh-umbrella-tree.json  bin/umbrella-status の GraphQL（-f query=… だけの呼び出し）の応答。あればそのまま返す。
 #                gh-umbrella-refs.json があれば、本文が指す番号の問い合わせ（issueOrPullRequest）にはそちらを返す。
@@ -85,6 +87,8 @@ gh() (
       elif [[ -n "$number" ]]; then
         jq -c --argjson n "$number" \
           '{data: {repository: {pullRequest: (first(.[] | select(.number == $n) | {state, isInMergeQueue}) // null)}}}' <<<"$prs"
+      elif [[ -n "$oid" && -f "$STUB_STATE/gh-missing-commits" ]] && grep -qxF -- "$oid" "$STUB_STATE/gh-missing-commits"; then
+        echo '{"data":{"repository":{"object":null}}}'
       elif [[ -n "$oid" ]]; then
         jq -c --arg sha "$oid" '[.[] | select((.commits // [.headRefOid]) | index($sha)) | {number, state, isInMergeQueue}]
           | {data: {repository: {object: {associatedPullRequests: {nodes: .}}}}}' <<<"$prs"
