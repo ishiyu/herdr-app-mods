@@ -45,7 +45,8 @@ export class ProjectFile {
 
   // project.json の知らせ。ThreadFiles.handleWatch と同じく RECHECK_MS 後にもう一度見比べる（理由は thread-files.ts の RECHECK_MS）。
   // 読めなかったときは stamp を覚えないので、2 回目で読み直す。
-  // 読んだ値が変わったかに依らず 2 回とも onChange を呼ぶ（出すかどうかは呼び出し側が判断する）
+  // 読んだ値が変わったかに依らず 2 回とも onChange を呼ぶ（出すかどうかは呼び出し側が判断する）。
+  // refresh は失敗を error に覚えて投げないので、onChange が投げなければ reject しない（pj-ls.ts は catch を付けずに呼ぶ）
   async handleWatch(): Promise<void> {
     await this.refresh();
     this.onChange();
