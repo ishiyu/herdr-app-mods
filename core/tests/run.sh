@@ -9176,8 +9176,8 @@ test_project_json_kept_when_write_fails() {
     | .umbrella = "ishiyu/demo#4" | .umbrellaTitle = "前の題名"' "$PROJECT/project.json" > "$T/keep"
   cp "$T/keep" "$PROJECT/project.json"
   replace_fails_for project.json
-  # describe・connectors は bun で動き mv を呼ばないので、一時ファイルを置くフォルダに書けなくして失敗させる。project.json 自体は
-  # 書けるので、直接上書きする実装は失敗せずに書き換える。置き換えだけが失敗したときに一時ファイルを消すことは tests/json-file.test.ts
+  # describe・connectors・umbrella は bun で動き mv を呼ばないので、一時ファイルを置くフォルダに書けなくして失敗させる。project.json
+  # 自体は書けるので、直接上書きする実装は失敗せずに書き換える。置き換えだけが失敗したときに一時ファイルを消すことは tests/json-file.test.ts
   chmod u-w "$PROJECT"
   fails "$BIN/describe" "$PROJECT" "新しい説明"
   [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
@@ -9189,11 +9189,12 @@ test_project_json_kept_when_write_fails() {
   kept_original "$PROJECT/project.json" "$T/keep" "connectors off"
   fails "$BIN/connectors" "$PROJECT" on
   kept_original "$PROJECT/project.json" "$T/keep" "connectors on"
-  chmod u+w "$PROJECT"
-  fails "$BIN/umbrella" "$PROJECT" ishiyu/demo#5
+  fails run_umbrella "$PROJECT" ishiyu/demo#5
+  [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$PROJECT/project.json" "$T/keep" "umbrella"
-  fails "$BIN/umbrella" "$PROJECT" --clear
+  fails run_umbrella "$PROJECT" --clear
   kept_original "$PROJECT/project.json" "$T/keep" "umbrella --clear"
+  chmod u+w "$PROJECT"
   fails open_project
   kept_original "$PROJECT/project.json" "$T/keep" "open の開き直し"
   # 新しく作る project では、project.json を置かずに失敗する
