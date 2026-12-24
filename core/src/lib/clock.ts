@@ -1,4 +1,4 @@
-// TS のコマンドが書く時刻の形。同じファイルを書く・読む bash のコマンド（start・cleanup など）の date・jq の出力と同じ文字に
+// TS のコマンドが書く時刻の形。同じファイルを書く・読む bash のコマンド（answer など）の date・jq の出力と同じ文字に
 // そろえる。手元の時刻は TZ に従う（date・jq と同じ）
 
 const pad = (n: number): string => String(n).padStart(2, "0");

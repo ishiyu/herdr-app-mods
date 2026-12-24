@@ -315,7 +315,9 @@ function reportsText({ drops, keeps }: ReportsJudgment): string {
 
 // 片付け済みの thread の写しで何もしない理由。減らすなら null。
 // summary.md があれば、写しが残っていても触らない（前に要約した写しを、別の要約で上書きしない）
-function deletedSkipOf(dir: string, reports: ReportsJudgment): string | null {
+// 理由は一覧の件数の振り分けで比べるので、文字の誤りを型の検査で止められるよう、決まった文字だけにする
+type DeletedSkip = "summary.md がある" | "写しが無い" | "写しが 1 つ";
+function deletedSkipOf(dir: string, reports: ReportsJudgment): DeletedSkip | null {
   if (existsSync(`${dir}/summary.md`)) return "summary.md がある";
   if (reports.drops.length + reports.keeps.length === 0) return "写しが無い";
   if (reports.drops.length === 0 && reports.keeps.length < 2) return "写しが 1 つ";
@@ -402,9 +404,9 @@ class Judgment {
       })
       .join(" / ");
   }
-  // --merged で、消せる判定の thread を消さない理由を残す理由に足す。消してよければ false。
-  // 取り込み済みを確かめた worktree が 1 つも無い thread は、マージと結び付けられない
-  mergedUnconfirmed(): boolean {
+  // --merged で、消せる判定の thread を消さないなら、その理由を残す理由に足して true を返す（副作用がある。1 回だけ呼ぶ）。
+  // 消してよければ何も足さずに false。取り込み済みを確かめた worktree が 1 つも無い thread は、マージと結び付けられない
+  keepIfMergeUnconfirmed(): boolean {
     const pushed = this.worktrees.filter((w) => w.pushed).length;
     if (this.worktrees.length - pushed !== 0) return false;
     if (this.questionOnly) {
@@ -1163,7 +1165,7 @@ class Cleanup {
       this.lines.push(`- ${id}「${title}」: 残した: ${j.problems.join(" / ")}`);
       // マージの直後は、GitHub がコミットの PR（associatedPullRequests）にまだ反映していないことがある。理由がそれでありうるものだけなら試し直させる
       code = j.kinds.every((kind) => ["未マージ", "マージを gh で確かめられない", "merge queue 中"].includes(kind)) ? 3 : 1;
-    } else if (j.mergedUnconfirmed()) {
+    } else if (j.keepIfMergeUnconfirmed()) {
       this.lines.push(`- ${id}「${title}」: 残した: ${j.problems.join(" / ")}`);
       code = 1;
     } else if (!(await this.removeAndRecord(id, title, j, j.mergedNotes.join(" / ")))) {
@@ -1198,7 +1200,7 @@ class Cleanup {
           kept.add(id, j.kinds);
           keptCount++;
         }
-      } else if (j.mergedUnconfirmed()) {
+      } else if (j.keepIfMergeUnconfirmed()) {
         kept.add(id, j.kinds);
         keptCount++;
       } else if (!(await this.removeAndRecord(id, title, j, j.mergedNotes.join(" / ")))) {
@@ -1508,7 +1510,9 @@ async function summarizeThread(dir: string, id: string, title: string, files: st
     child.on("error", rejectRan);
     child.on("close", (code, signal) => resolveRan(code ?? 128 + (signal === null ? 0 : constants.signals[signal])));
   });
-  const elapsed = Math.floor((Date.now() - started) / 1000);
+  // 終わった時刻は、claude が出力のファイルに最後に書いた時刻で取る。close を受けるのは、後の thread の判定の spawnSync が
+  // 終わってからなので、受けた時刻で測ると、その判定の時間まで足される
+  const elapsed = Math.max(0, Math.floor((statSync(outputPath).mtimeMs - started) / 1000));
   if (ran === TIMED_OUT) return `要約を作れなかった（${SUMMARY_TIMEOUT} 秒で打ち切った）ので、報告の写しは残した`;
   const output = readFileSync(outputPath, "utf8").replace(/\n+$/, "");
   let parsed: unknown;

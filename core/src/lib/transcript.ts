@@ -1,6 +1,6 @@
 // claude の会話の記録（<設定フォルダ>/projects/<作業フォルダ由来の名前>/<会話の id>.jsonl）の読み方。_lib.sh の transcript_of・
 // context_tokens_of・turn_ended・last_api_call_epoch・human_input_after・HUMAN_INPUT_JQ_DEFS（input_text・from_human・human_user_line・human_input）の写しで、
-// bash のコマンド（cleanup など）が使うので bash の側も残る。変えるときは両方を直す。
+// bash の側を呼ぶコマンドはもう無いが、_lib.sh から消すまでは、変えるときは両方を直す。
 // 記録には 1 行が数 MB の行（api-request-blob・user）があるので、_lib.sh の関数（grep で拾ってから jq）と同じく、見る種類の行だけを
 // 取り出してから JSON として読む。書きかけの行は JSON として読めないので飛ばす（jq の fromjson? と同じ）
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
