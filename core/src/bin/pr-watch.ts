@@ -16,6 +16,7 @@
 //   - マージされずに close された・merge queue に入った・マージされずに merge queue から外れた
 //   - thread の最後の報告が done のときに、CI（PR の最後のコミットの statusCheckRollup）が失敗に変わった。
 //     done でない thread は自分で CI を見ている前提で知らせない
+// 送れた知らせは <project>/notices.jsonl（lib/notices.ts）にも 1 件 1 行で足し、status が後から見せる。
 // coordinator が止まっている間は見張りも止まる。次に開いたときの最初の呼び出しで、prs.json の前の状態と比べて同じように扱う。
 //
 // thread の外の PR（クラウドの自動実装のルーチンや、user が thread を通さずに作った PR）: project に umbrella があれば、
@@ -53,6 +54,7 @@ import { CLOUD_HUB_KEYCHAIN, cloudHubUrl, cloudWatchSource } from "../lib/cloud-
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
 import { hostSendUnsigned } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
+import { appendNotices } from "../lib/notices.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { writeLine } from "../lib/report-mark.ts";
 
@@ -610,6 +612,8 @@ function main(args: string[]): number {
       `${PR_TAG} 見張りが PR の変化を見つけました。user の指示ではありません。次を user に 1 回で短く伝えてください（thread の片付けや thread への送信は、user に頼まれるまでしない。この会話で自分が取り込んだかマージした PR の「マージされた」は伝えず（片付けの結果は伝える）、変化がそれだけなら「.」だけを返す）: ${text}`,
     )
   ) {
+    // 送った知らせは status.json に残らないので、status が後から見せられるよう記録する
+    appendNotices(projectDir, "pr", notes, new Date());
     rmSync(pendingFile, { force: true });
   } else {
     writeLine(pendingFile, notes.join("\n"));

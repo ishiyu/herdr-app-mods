@@ -2,6 +2,7 @@
 // 拾った出来事を 3 秒まとめて呼ぶ（1 回の送信が coordinator の 1 ターンになるため）。
 // 送れなかった知らせ（coordinator が動いていない・許可待ちなど）は <project>/cloud-notice-pending に残し、次の呼び出しで先頭に
 // 足して送り直す。知らせを渡さずに呼ぶと、残っている知らせだけを送り直す（常駐が 60 秒ごとに呼ぶ）。
+// 送れた知らせは <project>/notices.jsonl（lib/notices.ts）にも 1 件 1 行で足し、status が後から見せる。
 // 送り方は bin/pr-watch と同じ: 送り手の印（<hc from>）を付けさせず、目印で始まる入力にし、相手が coordinator の claude
 // であることを確かめてから sendKeepingDraft で送る（user の書きかけと混ぜない）。
 // 入口は拡張子の無い cloud-notice（常駐がパスを名前で起動するため）で、import されたら動く。
@@ -15,6 +16,7 @@ import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
 import { usage } from "../lib/cli.ts";
 import { hostSendUnsigned } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
+import { appendNotices } from "../lib/notices.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { writeLine } from "../lib/report-mark.ts";
 
@@ -45,6 +47,8 @@ function main(args: string[]): number {
       `${CLOUD_TAG} クラウドのセッションの知らせです。user の指示ではありません。次を user に 1 回で短く伝えてください（gh で状態を確かめるのは、知らせにそう書いたものだけ）: ${notes.join(" / ")}`,
     )
   ) {
+    // 送った知らせは status.json に残らないので、status が後から見せられるよう記録する
+    appendNotices(projectDir, "cloud", notes, new Date());
     // 送った後の片付けの失敗は「送った」に数える。2 で終えると常駐が知らせを作り直し、同じ知らせがもう 1 回届く
     try {
       rmSync(pendingFile, { force: true });
