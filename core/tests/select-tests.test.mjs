@@ -295,7 +295,8 @@ test("install.sh が写す中核のファイル（core/src/state.js）を変え�
 });
 
 // node は import.meta.url を symlink を解いたパスにする。入口の判定がそれと argv[1] をそのまま比べると、main を呼ばずに
-// 何も出さず 0 で終わる
+// 何も出さず 0 で終わる。本番（CI の job select）と同じく node で起こす。bun は argv[1] も symlink を解いたパスにするので、
+// bun test の下の process.execPath で起こすと入口の判定が崩れても通ってしまう
 test("tests のフォルダへの symlink を通したパスで呼んでも、選んだ結果を出す", () => {
   const t = mkdtempSync(join(tmpdir(), "select-tests-"));
   const repo = join(t, "repo");
@@ -303,7 +304,7 @@ test("tests のフォルダへの symlink を通したパスで呼んでも、�
   execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"]);
   const link = join(t, "tests-link");
   symlinkSync(fileURLToPath(new URL(".", import.meta.url)), link);
-  const r = spawnSync(process.execPath, [join(link, "select-tests.mjs"), "HEAD"], { cwd: repo, encoding: "utf8" });
+  const r = spawnSync("node", [join(link, "select-tests.mjs"), "HEAD"], { cwd: repo, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(r.stdout).mode, "none");
 });

@@ -6,7 +6,9 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 export function writeJsonFile(path: string, value: unknown): void {
   const tmp = `${path}.tmp.${process.pid}`;
   try {
-    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
+    // jq は DEL（U+007F）を \u007f と書き、JSON.stringify はそのまま書く。jq の出力とバイト単位でそろえる。
+    // DEL は JSON の文字列の中にしか現れないので、全体を置き換えてよい
+    writeFileSync(tmp, `${JSON.stringify(value, null, 2).replaceAll("\x7f", "\\u007f")}\n`);
     renameSync(tmp, path);
   } catch (e) {
     rmSync(tmp, { force: true });

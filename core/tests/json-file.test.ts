@@ -23,6 +23,14 @@ test("jq の出力と同じ 2 字下げに末尾の改行を付けて、元の�
   assert.deepEqual(readdirSync(dir), ["project.json"]);
 });
 
+// jq 1.7.1 の出力（printf '{"a":"x\u007fy","b":"\u0001"}' | jq .）と同じ書き方。DEL は jq だけが \u で書く
+test("DEL と制御文字を jq と同じく \\u で書く", () => {
+  const dir = tempDir();
+  const path = join(dir, "project.json");
+  writeJsonFile(path, { a: "x\x7fy", b: "\x01" });
+  assert.equal(readFileSync(path, "utf8"), '{\n  "a": "x\\u007fy",\n  "b": "\\u0001"\n}\n');
+});
+
 // 置き換え（rename）だけが失敗する形。置き換える先がフォルダだと rename は失敗する
 test("置き換えられなければ投げ、元のものを残し、書いた一時ファイルを消す", () => {
   const dir = tempDir();
