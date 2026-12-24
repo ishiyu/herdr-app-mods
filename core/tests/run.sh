@@ -6451,7 +6451,7 @@ test_watch_tells_coordinator_once_when_thread_stalls() {
   start_thread >/dev/null
   coordinator_alive
   : > "$STUB_LOG"
-  watch_once >/dev/null || ng "watch が失敗"
+  watch_once >/dev/null 2>&1 || ng "watch が失敗"
   not_logged '"send"'
   age_transcript 11
   watch_once >/dev/null || ng "watch が失敗"
@@ -6489,6 +6489,91 @@ test_watch_does_not_tell_stalled_thread_after_report() {
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
   not_logged '"send"'
+}
+
+# thread t001 の会話の記録に、<分> 分前の時刻の行を足し、その時刻（epoch 秒）を LINE_EPOCH に入れる。行の JSON の {at} を時刻に置き換える。
+# 足すと記録の更新時刻は今になる
+stall_line_ago() { # <分> <行の JSON>
+  local session at
+  session="$(jq -r .sessionId "$PROJECT/threads/t001/thread.json")"
+  LINE_EPOCH=$(($(date +%s) - $1 * 60))
+  at="$(jq -nr --argjson t "$LINE_EPOCH" '$t | strftime("%Y-%m-%dT%H:%M:%S.000Z")')"
+  printf '%s\n' "${2//\{at\}/$at}" >> "$CLAUDE_CONFIG_DIR/projects/stub/$session.jsonl"
+}
+stall_user_line='{"type":"user","isSidechain":false,"timestamp":"{at}","message":{"role":"user","content":"brief"}}'
+
+# Claude Code は止まっている会話の記録も書き直し、行が増えないまま更新時刻を進める。更新時刻が新しくても、本体の会話の最後の行から
+# 10 分たっていれば知らせ、知らせの時刻は最後の行の時刻にする。subagent（isSidechain）の行は数えない
+test_watch_tells_stalled_thread_by_last_line_time() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  stall_line_ago 11 "$stall_user_line"
+  local clock
+  clock="$(jq -nr --argjson t "$LINE_EPOCH" '$t | strflocaltime("%H:%M")')"
+  stall_line_ago 1 '{"type":"assistant","isSidechain":true,"timestamp":"{at}","message":{"model":"claude-opus-5-5"}}'
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  logged '"send","t100","[thread t001 stalled] 起動してから一度も報告が無く、会話の記録が 10 分以上更新されていません（最後の更新 '"$clock"'）。'
+  [[ -f "$PROJECT/threads/t001/stall-notified" ]] || ng "知らせ済みの印が無い"
+}
+
+# 最後の行から 10 分たっていなければ知らせず、たつ時刻（最後の行の時刻 + 600 秒）を stall-due に書く。
+# api-request の行も数える（送信が記録に入った後に取り消された thread は、その後 10 分止まっていれば知らせる）
+test_watch_writes_stall_due_while_last_line_is_recent() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  stall_line_ago 11 "$stall_user_line"
+  stall_line_ago 5 '{"type":"api-request","timestamp":"{at}"}'
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  [[ ! -e "$PROJECT/threads/t001/stall-notified" ]] || ng "知らせていないのに印を書いた"
+  eq "$((LINE_EPOCH + 600))" "$(cat "$PROJECT/threads/t001/stall-due")" "stall-due"
+}
+
+# stall-due の時刻が来るまでは記録を読まないので、最後の行から 10 分たっていても知らせない。時刻を過ぎたら読んで知らせる
+test_watch_does_not_read_transcript_before_stall_due() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  stall_line_ago 11 "$stall_user_line"
+  local due=$(($(date +%s) + 300))
+  echo "$due" > "$PROJECT/threads/t001/stall-due"
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '"send"'
+  eq "$due" "$(cat "$PROJECT/threads/t001/stall-due")" "stall-due"
+  echo $(($(date +%s) - 1)) > "$PROJECT/threads/t001/stall-due"
+  watch_once >/dev/null || ng "watch が失敗"
+  logged '"send","t100","[thread t001 stalled]'
+}
+
+# 更新時刻が新しく、時刻を持つ行が無い記録は、止まっているとみなさず、理由を stderr に書く。stall-due は書かず、次の周期で読み直す
+test_watch_does_not_tell_stalled_thread_without_line_time() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  : > "$STUB_LOG"
+  watch_once >/dev/null 2>"$T/err" || ng "watch が失敗"
+  not_logged '"send"'
+  [[ ! -e "$PROJECT/threads/t001/stall-due" ]] || ng "読めないのに stall-due を書いた"
+  [[ "$(cat "$T/err")" == *"t001 の会話の記録から最後の行の時刻を読めません（時刻を持つ行が無いか、記録を読めない）"* ]] || ng "理由: $(cat "$T/err")"
+}
+
+# stall-due を書けなくても（片付けが thread のフォルダを移した直後など）、見張りは set -e で終わらずに続け、理由を stderr に書く。
+# 書けない状態は、stall-due と同じ名前のフォルダを置いて作る
+test_watch_keeps_running_when_stall_due_cannot_be_written() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  stall_line_ago 5 "$stall_user_line"
+  mkdir "$PROJECT/threads/t001/stall-due"
+  : > "$STUB_LOG"
+  watch_once >/dev/null 2>"$T/err" || ng "watch が失敗: $(cat "$T/err")"
+  not_logged '"send"'
+  [[ "$(cat "$T/err")" == *"t001 の stall-due を書けません（thread のフォルダが移ったか消えた）"* ]] || ng "理由: $(cat "$T/err")"
 }
 
 # --- handoff
