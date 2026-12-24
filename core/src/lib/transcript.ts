@@ -230,12 +230,18 @@ export function inputText(content: unknown): unknown {
   return texts.length > 0 ? texts[0] : null;
 }
 
-// 人の入力か（本文が無い・バックグラウンドの作業の終わりの知らせ・見張りが cache を延ばす入力でない）。
-// どの入力で prompt-submitted が印を消さないかは prompt-submitted.ts とそろえる
+// 人の入力か（本文が無い・バックグラウンドの作業の終わりの知らせ・バックグラウンドの subagent の結果の受け渡し（<agent-message）・
+// 見張りが cache を延ばす入力でない）。どの入力で prompt-submitted が印を消さないかは prompt-submitted.ts とそろえる。受け渡しは
+// prompt-submitted が input-transcript-size を書かないので、ターンの途中に queued_command として渡っても人の入力に数えない
 export function fromHuman(text: unknown): boolean {
   if (text === null) return false;
   if (typeof text !== "string") throw new Error(`本文が文字列ではありません: ${JSON.stringify(text).slice(0, 100)}`);
-  return !(text.startsWith("<task-notification>") || text.startsWith("[project-threads keepalive]") || text.startsWith("[local-projects keepalive]"));
+  return !(
+    text.startsWith("<task-notification>") ||
+    text.startsWith("<agent-message") ||
+    text.startsWith("[project-threads keepalive]") ||
+    text.startsWith("[local-projects keepalive]")
+  );
 }
 
 // user の行のうち、isMeta でなく、本文が人の入力のもの。turn-stopped-judge はこれだけを人の入力に数える
