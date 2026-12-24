@@ -19,7 +19,7 @@ on:
 # 同じブランチに続けて push したら、作業ブランチ（tmp/**）では古い run を止める。main の run は止めない
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/tmp/') }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
