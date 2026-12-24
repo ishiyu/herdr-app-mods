@@ -255,12 +255,6 @@ find_projects() { # <自分の project のフォルダ（実パス）>
   done
 }
 
-# thread のフォルダのパスの形（<repo>/.local/<local-projects か hc-projects>/<project>/threads/t<番号>）。adopt-report-labels と
-# check-report-labels が、hc の terminal の作業フォルダから thread の terminal を見分ける。bash 3.2 の =~ は右辺のクォートを
-# 文字どおりに扱うので、変数に入れてクォートせずに渡す
-# shellcheck disable=SC2034  # source する adopt-report-labels と check-report-labels が使う
-THREAD_DIR_PATTERN='/\.local/(hc-projects|local-projects)/[^/]+/threads/t[0-9]+$'
-
 # hc の draft_wait の既定値（秒）。hc send は、人の書きかけがあると、人がそれを送るか消すまで、最後の打鍵からこの秒数まで待つ。
 # user が ~/.config/herdr-core/config.toml の draft_wait を延ばしたら、ここも合わせる。短いままだと、退避した後も hc send が
 # 待ち続け、その間に人が新しく打って送ると、claude が戻した書きかけに本文がつながる
