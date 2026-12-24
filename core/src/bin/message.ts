@@ -51,7 +51,7 @@ import { formatTokens } from "../lib/handoff-proposal.ts";
 import { hostGet, hostKeys, hostKill, hostSendUnsigned, hostStatus } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
-import { threadEffort } from "../lib/launch-thread.ts";
+import { launchThread, threadEffort } from "../lib/launch-thread.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { CURRENT_REPORT_FILE, clearCurrentReport, showReportOrWarn } from "../lib/report-mark.ts";
 import { contextTokensOf, lastApiCallEpoch, turnEnded } from "../lib/transcript.ts";
@@ -88,41 +88,6 @@ function hasContent(path: string): boolean {
     if (code === "ENOENT" || code === "ENOTDIR") return false;
     throw e;
   }
-}
-
-// thread の claude を bash の launch_thread で起動し、起動した terminal の番号を返す。起動できなければ null（理由は launch_thread が
-// stderr に出している）
-function launchThread(args: {
-  dir: string;
-  model: string;
-  chrome: boolean;
-  lean: boolean;
-  display: string;
-  message: string;
-  session: string;
-  extraArgs: string[];
-}): string | null {
-  const result = spawnSync(
-    "bash",
-    [
-      "-c",
-      'source "$0" && launch_thread "$@"',
-      join(BIN, "_lib.sh"),
-      args.dir,
-      BIN,
-      args.model,
-      String(args.chrome),
-      String(args.lean),
-      args.display,
-      args.message,
-      args.session,
-      ...args.extraArgs,
-    ],
-    { stdio: ["inherit", "pipe", "inherit"], encoding: "utf8" },
-  );
-  if (result.error) throw result.error;
-  if (result.status !== 0) return null;
-  return result.stdout.replace(/\n+$/, "");
 }
 
 function main(args: string[]): void {
@@ -478,8 +443,10 @@ function main(args: string[]): void {
     }
   }
 
+  // 起動できなければ、理由と coordinator の対応は launchThread が stderr に出している
   const launched = launchThread({
     dir,
+    bin: BIN,
     model,
     chrome,
     lean,

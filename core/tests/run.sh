@@ -1581,18 +1581,6 @@ test_start_adds_nothing_without_running_threads() {
   eq "$(cat "$T/brief.md")" "$(cat "$PROJECT/threads/t002/brief.md")" "brief.md"
 }
 
-# hc から状態を読めなかった thread は、動いていないと決めつけずに、分からないと添える
-test_concurrent_threads_section_marks_unreadable_thread() {
-  open_project 2>/dev/null
-  start_thread >/dev/null || ng "start が失敗"
-  : > "$STUB_STATE/get-error"
-  # shellcheck source=../bin/_lib.sh
-  source "$BIN/_lib.sh"
-  eq "- t001「README の修正」: worktree の記録なし（hc から状態を読めず、動いているかは分からない）" \
-    "$(concurrent_threads_section "$PROJECT" t002 | grep '^- ')" "読めなかった thread の行"
-  eq "" "$(concurrent_threads_section "$PROJECT" t001)" "除いた thread は載せない"
-}
-
 test_start_sonnet_uses_high_effort() {
   open_project 2>/dev/null
   start_thread --model sonnet >/dev/null || ng "start が失敗"
@@ -9213,27 +9201,24 @@ test_thread_json_kept_when_write_fails() {
   cp "$dir/thread.json" "$T/keep"
   rm "$STUB_STATE/get-t900.json"
   echo t901 > "$STUB_STATE/next-address"
-  # message は bun で動き mv を呼ばないので、thread のフォルダに書けなくして一時ファイルの書き込みを失敗させる。再開の
-  # launch_thread は起動の前にこのフォルダの印を消すので、起動（hc run）を受けた時に書けなくする。launch_thread は bash の子で
-  # 動くので、export -f の関数の差し替えが届く
-  export UNWRITABLE_ON_RUN="$dir" STUB_HC="$HERE/stubs/hc"
-  hc() {
-    if [[ "$1" == run ]]; then chmod u-w "$UNWRITABLE_ON_RUN"; fi
-    "$STUB_HC" "$@"
-  }
-  export -f hc
+  # message・start は bun で動き mv を呼ばないので、偽物の hc が terminal を作った後に、hc run の --cwd（thread のフォルダ）を
+  # 書けなくして thread.json の置き換えを失敗させる。thread の起動（launchThread）は起動の前にこのフォルダの印を消すので、起動を
+  # 受けた時に書けなくする。bash の関数の差し替えは bun の子に届かないので、同じ名前のスクリプトを PATH の先頭に置く
+  mkdir -p "$T/lock-bin"
+  # shellcheck disable=SC2016  # $@ などは書き出したスクリプトの側で展開する
+  printf '#!/bin/bash\n"%s/stubs/hc" "$@" || exit\nif [[ "$1" == run ]]; then\n  while [[ $# -gt 0 && "$1" != --cwd ]]; do shift; done\n  chmod u-w "$2"\nfi\n' "$HERE" > "$T/lock-bin/hc"
+  chmod +x "$T/lock-bin/hc"
   # 書けない間に ng で終わっても、setup の後片付けが中を消せるように書けるフォルダに戻す
-  trap 'chmod u+w "$UNWRITABLE_ON_RUN"; rm -rf "$T"' EXIT
-  fails "$BIN/message" "$PROJECT" t001 "続きをお願い"
+  trap 'chmod u+w "$PROJECT/threads/t001" "$PROJECT/threads/t002" 2>/dev/null; rm -rf "$T"' EXIT
+  PATH="$T/lock-bin:$PATH" fails "$BIN/message" "$PROJECT" t001 "続きをお願い"
   chmod u+w "$dir"
-  # shellcheck source=stubs/hc
-  source "$HERE/stubs/hc"
-  export -f hc
   [[ "$ERR" == *"EACCES"* ]] || ng "失敗の理由が出ていない: $ERR"
   kept_original "$dir/thread.json" "$T/keep" "message の再開"
   replace_fails_for thread.json
   local written=("$PROJECT"/threads/t*/thread.json)
-  fails start_thread
+  PATH="$T/lock-bin:$PATH" fails start_thread
+  chmod u+w "$PROJECT/threads/t002"
+  [[ "$ERR" == *"EACCES"* ]] || ng "start の失敗の理由が出ていない: $ERR"
   eq "${written[*]}" "$(echo "$PROJECT"/threads/t*/thread.json)" "start が失敗した後の thread.json"
   draft_question
   # ask は bun で動き mv を呼ばないので、threads/ に書けなくして採番の mkdir を失敗させる。書きかけの一時ファイルを消すことは

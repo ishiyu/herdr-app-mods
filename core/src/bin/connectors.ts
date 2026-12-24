@@ -1,5 +1,5 @@
 // project の thread で claude.ai の connector（Datadog・Slack・Claude Docs など）を読み込むかを決める・いまの値を見る。
-// coordinator が user に頼まれて呼ぶ。project.json の threadConnectors に書き、thread の起動（_lib.sh の launch_thread。
+// coordinator が user に頼まれて呼ぶ。project.json の threadConnectors に書き、thread の起動（lib/launch-thread.ts の launchThread。
 // start・message の再開・引き継ぎ）が読む。off で false を、on で true を書く。bin/open が新しく作る project は false から
 // 始まり、欄の無い project（欄ができる前に作ったもの）は読み込む。on で欄を消さないのは、user が戻した project と、欄が
 // できる前の project を見分けるため。coordinator は project によらず常に切る（bin/open）。
@@ -23,7 +23,7 @@ function main(args: string[]): void {
 
   switch (value) {
     case "": {
-      // launch_thread は false のときだけ切る。ほかの値（true・欄なし）は読み込む
+      // launchThread は false のときだけ切る。ほかの値（true・欄なし）は読み込む
       const current = readProjectConfig(path).threadConnectors;
       if (current === false) {
         console.log("thread の claude.ai の connector: 切る（off）");

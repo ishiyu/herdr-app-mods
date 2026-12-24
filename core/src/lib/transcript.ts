@@ -3,12 +3,31 @@
 // bash のコマンド（watch・thread-keepalive など）が使うので bash の側も残る。変えるときは両方を直す。
 // 記録には 1 行が数 MB の行（api-request-blob・user）があるので、_lib.sh の関数（grep で拾ってから jq）と同じく、見る種類の行だけを
 // 取り出してから JSON として読む。書きかけの行は JSON として読めないので飛ばす（jq の fromjson? と同じ）
-import { readFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { compareCodePoints, isReachableFile, visibleNames } from "./find-projects.ts";
 import { parseUtcStamp } from "./clock.ts";
 import { jqField } from "./jq.ts";
 
 type Line = Record<string, unknown>;
+
+// 会話の記録の、先頭から <バイト数> より後ろだけを読む（tail -c +<バイト数 + 1> と同じくバイトで数える）。--resume した大きな記録を
+// 起動の待ちで毎秒読んでも、読む量を足された分だけにするため。読めなければ投げる
+export function readTranscriptAfter(path: string, offset: number): Buffer {
+  const fd = openSync(path, "r");
+  try {
+    const length = Math.max(0, fstatSync(fd).size - offset);
+    const buffer = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const n = readSync(fd, buffer, read, length - read, offset + read);
+      if (n === 0) break;
+      read += n;
+    }
+    return buffer.subarray(0, read);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 // 会話の記録ファイルのパス。無ければ null。場所は作業フォルダから作る名前の規則に依存させず、会話の id で探す。
 // 設定フォルダは CLAUDE_CONFIG_DIR から引く。project が設定フォルダを持つときは、呼び出すコマンドが先に

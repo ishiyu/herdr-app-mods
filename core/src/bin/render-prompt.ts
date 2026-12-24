@@ -1,14 +1,14 @@
 // prompt の雛形の印を置き換えて書き出す。open は coordinator の prompt と command 7 個を、1 回の bun の起動で書く
-// （雛形ごとに起動すると、起動の時間が雛形の数だけ積み上がる）。start と handoff は 1 組で呼ぶ。
+// （雛形ごとに起動すると、起動の時間が雛形の数だけ積み上がる）。handoff は 1 組で呼ぶ。start は bun をもう 1 回起動せず、renderPrompt を import して書く。
 // 多バイトの字は 1 字として扱う。出力のバイト列は tests/render-prompt.test.mjs の期待に固定してある。
 //
 // usage: bun render-prompt.ts <bin のフォルダ> <project のフォルダ> <決まりのフォルダ> <repo の数> [<repo>...] <元> <先> [<元> <先>...]
 //   印: {bin}・{project}・{rules_dir} はそのまま置き換える。{rules_repos} は <repo> の並び、{thread_rules} の行は thread 用の
 //   決まりの節、{auto_memory} は project を置いた repo の auto-memory の索引のパス。写す物・索引が無ければその行ごと書かない
-import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isFileOrThrow } from "../lib/project-config.ts";
+import { repoCheckoutOf } from "../lib/repo-checkout.ts";
 import { isBlank } from "../lib/text.ts";
 import { policyPathsOf } from "../state.js";
 
@@ -114,24 +114,6 @@ function threadRulesSection(rulesDir: string, repos: string[]): string {
 // Claude Code が auto-memory の索引を置くフォルダの名前。元の checkout のパスの英数字以外を、1 字（コードポイント）ずつ - にする
 export function memoryDirNameOf(checkout: string): string {
   return checkout.replace(/[^0-9A-Za-z]/gu, "-");
-}
-
-// <フォルダ> を含む git の repo の元の checkout（worktree なら main の側）。git の repo でなければ null
-function repoCheckoutOf(dir: string): string | null {
-  let common: string;
-  try {
-    common = execFileSync("git", ["-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch (e) {
-    // git が 0 でない終了コードで終わったのは repo の外。git を起動できないのは失敗として返す
-    if (typeof (e as { status?: unknown }).status === "number") return null;
-    throw e;
-  }
-  common = stripTrailingNewlines(common);
-  const slash = common.lastIndexOf("/");
-  return slash < 0 ? common : common.slice(0, slash);
 }
 
 // <フォルダ> を置いた repo の auto-memory の索引のパス。thread は起動で auto-memory を切るので、prompt にパスを書いて要る場面で読ませる。
