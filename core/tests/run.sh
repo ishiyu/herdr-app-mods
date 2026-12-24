@@ -1039,17 +1039,26 @@ done_then_question() { # <最後の返事の行を書くか: text か空>
   REPLY="$T/transcript.jsonl"
   transcript_lines "human:brief" tool "human:coordinator に伝えた？" ${1:+"$1"} > "$REPLY"
 }
-# 後ろの判定の待ちの sleep を、$T/go ができるまで進まない関数に替える（最後の返事の行がまだ書かれていない間の形）
+# 後ろの判定（turn-stopped-judge.ts）の待ちの sleep を、$T/go ができるまで進まないものに替える（最後の返事の行がまだ書かれていない
+# 間の形）。判定は bun で動き、bash の関数の差し替えが届かないので、同じ名前のスクリプトを PATH の先頭に置く。
+# 待ち始めたら $T/polling を作る。判定は記録に返事が無いのを読んでから待つので、テストはこれを見てから記録に書き足す
+# （bun の起動は bash より遅く、見ずに書き足すと、判定が最初に読む前に書き終えて待ちを通らない）
 hold_polls() {
-  export HOLD_GO="$T/go"
-  sleep() {
-    local i
-    for ((i = 0; i < 200; i++)); do
-      if [[ -e "$HOLD_GO" ]]; then return 0; fi
-      /bin/sleep 0.05
-    done
-  }
-  export -f sleep
+  mkdir -p "$T/hold-bin"
+  printf '#!/bin/bash\n: > "%s"\nfor ((i = 0; i < 200; i++)); do\n  if [[ -e "%s" ]]; then exit 0; fi\n  /bin/sleep 0.05\ndone\n' "$T/polling" "$T/go" > "$T/hold-bin/sleep"
+  chmod +x "$T/hold-bin/sleep"
+  export PATH="$T/hold-bin:$PATH"
+}
+polling() {
+  [[ -e "$T/polling" ]]
+}
+# bun で動くコマンドが呼ぶ hc を、<割り込み> を先に動かしてから偽物の hc に渡すスクリプトに替える。bash の関数の差し替えは bun の子に
+# 届かないので、同じ名前のスクリプトを PATH の先頭に置く。<割り込み> は hc の引数（$1 から）を見て動く bash の文
+race_hc() { # <割り込み>
+  mkdir -p "$T/race-bin"
+  printf '#!/bin/bash\n%s\nexec "%s/stubs/hc" "$@"\n' "$1" "$HERE" > "$T/race-bin/hc"
+  chmod +x "$T/race-bin/hc"
+  export PATH="$T/race-bin:$PATH"
 }
 
 # チームのアカウントの claude は、最後の返事を Stop の hook が全部終わってから会話の記録に書く。hook の中で待つと書かれない
@@ -1059,6 +1068,7 @@ test_stop_hook_returns_before_reply_is_written() {
   hold_polls
   stop_hook "$transcript" || ng "hook が失敗"
   eq "" "$(report_mark_at)" "返事が書かれる前の報告の印"
+  wait_until polling || ng "判定が返事を待たない: $(hook_failures)"
   transcript_lines text >> "$transcript"
   : > "$T/go"
   restored() { [[ "$(report_mark_at)" == "$(jq -r .at "$PROJECT/threads/t001/status.json")" ]]; }
@@ -1074,6 +1084,7 @@ test_stop_hook_does_not_mark_after_new_input() {
   : > "$STUB_LOG"
   ended="$({
     stop_hook "$transcript" || ng "hook が失敗"
+    wait_until polling || ng "判定が返事を待たない: $(hook_failures)"
     submit_prompt "README も直して" || ng "入力の hook が失敗"
     transcript_lines text >> "$transcript"
     : > "$T/go"
@@ -1106,6 +1117,7 @@ test_stop_hook_gives_up_quietly_after_new_input() {
   hold_polls
   ended="$({
     stop_hook "$transcript" || ng "hook が失敗"
+    wait_until polling || ng "判定が返事を待たない: $(hook_failures)"
     submit_prompt "README も直して" || ng "入力の hook が失敗"
     transcript_lines text "human:README も直して" >> "$transcript"
     : > "$T/go"
@@ -1117,18 +1129,13 @@ test_stop_hook_gives_up_quietly_after_new_input() {
 # 付ける直前の確認と付けるまでの間に次の入力が来ても、付けた後の確認で消す
 test_stop_hook_removes_mark_when_input_races() {
   done_then_question text
-  # terminal の写しを付ける直前に、次の入力の hook が最後まで動いた
-  eval "real_$(declare -f hc)"
+  # terminal の写しを付ける直前に、次の入力の hook が最後まで動いた（hook の中の hc label report= は割り込まずに偽物へ渡る）
   export RACE_BIN="$BIN" RACE_DIR="$PROJECT/threads/t001" RACE_INPUT
   RACE_INPUT="$(prompt_input "次の入力")"
-  hc() {
-    if [[ "$1" == label && "${3:-}" == report=done ]]; then
-      printf '%s\n' "$RACE_INPUT" |
-        (hc() { real_hc "$@"; }; export -f hc; CLAUDE_PROJECT_DIR="$RACE_DIR" "$RACE_BIN/prompt-submitted")
-    fi
-    real_hc "$@"
-  }
-  export -f hc real_hc
+  # shellcheck disable=SC2016  # 差し替えのスクリプトの中で展開する
+  race_hc 'if [[ "$1" == label && "${3:-}" == report=done ]]; then
+  printf "%s\n" "$RACE_INPUT" | CLAUDE_PROJECT_DIR="$RACE_DIR" "$RACE_BIN/prompt-submitted"
+fi'
   run_stop_hook "$REPLY" || ng "hook が失敗"
   logged '["hc","label","t900","report=done",'
   eq "" "$(report_mark_at)" "写しを付ける間に入力が来たとき"
@@ -1136,36 +1143,25 @@ test_stop_hook_removes_mark_when_input_races() {
   eq "" "$(hook_failures)" "写しを付ける間に入力が来たときの失敗"
 }
 
-# 確かめてから印を置くまでの間に入力の hook が動いた形。hook は input-id を書いてから印を消すので、置いた後に見れば分かる
-test_stop_hook_removes_mark_when_input_arrives_before_marking() {
-  done_then_question text
-  export RACE_DIR="$PROJECT/threads/t001"
-  mv() {
-    if [[ "${*: -1}" == */report-current ]]; then echo "id:次の入力" > "$RACE_DIR/input-id"; fi
-    /bin/mv "$@"
-  }
-  export -f mv
-  : > "$STUB_LOG"
-  run_stop_hook "$REPLY" || ng "hook が失敗"
-  eq "id:次の入力" "$(cat "$RACE_DIR/input-id")" "割り込ませた入力の id"
-  eq "" "$(report_mark_at)" "印を置く間に入力が来たとき"
-  not_logged '"report=done"'
-  eq "" "$(hook_failures)" "印を置く間に入力が来たときの失敗"
-}
+# 確かめてから印を置くまでの間に入力の hook が動いた形（hook は input-id を書いてから印を消すので、置いた後に見れば分かる）は、
+# 判定が bun で動き、印の置き換え（mv）の差し替えで割り込めないので、置く手順（lib/report-mark.ts の markUnlessInput）の単体テストで
+# 確かめる（tests/report-mark.test.ts）。判定がその手順に入力の id の見分けを渡していることは、上の test_stop_hook_removes_mark_when_input_races
 
 # 上の見分けは、入力の hook が input-id を書いてから印を消すことに頼る。逆の順だと、消した後・書く前に置き直された印が残る
 test_prompt_hook_writes_input_id_before_clearing_mark() {
   open_project 2>/dev/null
   start_thread >/dev/null
   report_as t900 done "終わった" >/dev/null
-  export RACE_DIR="$PROJECT/threads/t001"
-  rm() {
-    if [[ "${*: -1}" == */report-current ]]; then cat "$RACE_DIR/input-id" > "$RACE_DIR/id-when-cleared" 2>/dev/null; fi
-    /bin/rm "$@"
-  }
-  export -f rm
+  local dir="$PROJECT/threads/t001"
+  # hook は bun で動き rm の差し替えが届かないので、印を消せなくして（印の場所を中身のあるフォルダにする）、消そうとした時点で
+  # 入力の id が書かれていたかを見る
+  rm "$dir/report-current"
+  mkdir -p "$dir/report-current/x"
+  fails submit_prompt "README も直して"
+  eq "id:README も直して" "$(cat "$dir/input-id")" "印を消す時点の入力の id"
+  rm -r "$dir/report-current"
+  report_as t900 done "終わった" >/dev/null
   submit_prompt "README も直して" || ng "入力の hook が失敗"
-  eq "id:README も直して" "$(cat "$RACE_DIR/id-when-cleared")" "印を消す時点の入力の id"
   eq "" "$(report_mark_at)" "入力の後の報告の印"
 }
 
@@ -1174,13 +1170,10 @@ test_prompt_hook_clears_mark_even_if_input_id_unwritable() {
   open_project 2>/dev/null
   start_thread >/dev/null
   report_as t900 done "終わった" >/dev/null
-  mv() {
-    if [[ "${*: -1}" == */input-id ]]; then echo "No space left on device" >&2; return 1; fi
-    /bin/mv "$@"
-  }
-  export -f mv
+  # hook は bun で動き mv の差し替えが届かないので、置き換え先を中身のあるフォルダにして書けなくする
+  mkdir -p "$PROJECT/threads/t001/input-id/x"
   fails submit_prompt "README も直して"
-  [[ "$ERR" == *"No space left on device"* ]] || ng "失敗の理由が出ていない: $ERR"
+  [[ "$ERR" == *"$PROJECT/threads/t001/input-id"* ]] || ng "失敗の理由が出ていない: $ERR"
   eq "" "$(report_mark_at)" "入力の後の報告の印"
   eq "null" "$(jq -r '.labels.report' "$STUB_STATE/get-t900.json")" "入力の後の写しのラベル"
 }
@@ -1242,18 +1235,13 @@ test_report_does_not_mark_before_queued_input_reaches_transcript() {
   transcript_lines tool >> "$transcript"
   queue_prompt "D もして" || ng "入力の hook が失敗"
   : > "$STUB_LOG"
-  # 一覧は印の出入りで読み直すので、置いてから消すのでなく、一度も置かない
-  export RACE_DIR="$dir"
-  mv() {
-    if [[ "${*: -1}" == */report-current ]]; then : > "$RACE_DIR/marked-once"; fi
-    /bin/mv "$@"
-  }
-  export -f mv
+  # 一覧は印の出入りで読み直すので、置いてから消すのでなく、一度も置かない。report は bun で動き mv の差し替えが届かないので、
+  # 印の場所をフォルダにして、置こうとすれば report が失敗する形にする
+  mkdir "$dir/report-current"
   local seen
   seen="input-transcript-size $(cat "$dir/input-transcript-size")、会話の記録 $(wc -c < "$transcript" | tr -d ' ') バイト（${transcript}）"
-  report_as t900 done "C が済んだ" >/dev/null 2>"$T/err" || ng "report が失敗"
-  unset -f mv
-  [[ ! -e "$dir/marked-once" ]] || ng "続きが渡る前に報告の印を一度置いた"
+  report_as t900 done "C が済んだ" >/dev/null 2>"$T/err" || ng "続きが渡る前に報告の印を置こうとした: $(cat "$T/err")"
+  rm -r "$dir/report-current"
   # 印を置かなかったことは、前提が崩れたときに気づけるよう thread のフォルダに残し、thread には出さない（出すと打ち直す）
   [[ "$(cat "$dir/report-unmarked.log")" == 20[0-9][0-9]-*$'\t1\t'"done の報告の印を置く前に見て置かなかった: "*"（${seen}）" ]] ||
     ng "印を置かなかったことが残っていない: $(cat "$dir/report-unmarked.log" 2>&1)"
@@ -1364,40 +1352,23 @@ test_report_rerun_does_not_mark_before_queued_input_reaches_transcript() {
   [[ "$(cat "$T/err")" != *"報告の印"* ]] || ng "置いていない印を記録したと出た: $(cat "$T/err")"
 }
 
-# 確かめてから印・ラベルを置くまでの間に入力の hook が動いたら、置いた後に見て消す
+# 確かめてから印・ラベルを置くまでの間に入力の hook が動いたら、置いた後に見て消す。
+# 印を置く直前に hook が大きさを書いた形は、report が bun で動き、印の置き換え（mv）の差し替えで割り込めないので、置く手順
+# （lib/report-mark.ts の markUnlessInput）の単体テスト（tests/report-mark.test.ts）で確かめる。印を置かなかったことを
+# report-unmarked.log に「置いた後」と残すことも同じ手順の結果で分かれるので、ここではラベルの段の割り込みを見る
 test_report_removes_mark_when_input_arrives_while_marking() {
   open_project 2>/dev/null
   start_thread >/dev/null
   submit_prompt "C をして"
   export RACE_DIR="$PROJECT/threads/t001" RACE_TRANSCRIPT
   RACE_TRANSCRIPT="$(session_transcript)"
-  # 印を置く直前に hook が大きさを書いた
-  mv() {
-    if [[ "${*: -1}" == */report-current && ! -e "$RACE_DIR/raced" ]]; then
-      : > "$RACE_DIR/raced"
-      wc -c < "$RACE_TRANSCRIPT" | tr -d ' ' > "$RACE_DIR/input-transcript-size"
-    fi
-    /bin/mv "$@"
-  }
-  export -f mv
-  : > "$STUB_LOG"
-  report_as t900 done "C が済んだ" >/dev/null || ng "report が失敗"
-  [[ -e "$RACE_DIR/raced" ]] || ng "入力を割り込ませられていない"
-  eq "" "$(report_mark_at)" "印を置く間に入力が来たとき"
-  not_logged '"report=done"'
-  [[ "$(cat "$RACE_DIR/report-unmarked.log")" == *$'\t1\tdone の報告の印を置いた後に見て置かなかった: '* ]] ||
-    ng "置いた後に消したことが残っていない: $(cat "$RACE_DIR/report-unmarked.log" 2>&1)"
-  unset -f mv
   # ラベルを付ける直前に hook が大きさを書いた（hook は写しも消すが、その後に付けた写しが残る）
   submit_prompt "D もして"
-  eval "real_$(declare -f hc)"
-  hc() {
-    if [[ "$1" == label && "${3:-}" == report=done ]]; then
-      wc -c < "$RACE_TRANSCRIPT" | tr -d ' ' > "$RACE_DIR/input-transcript-size"
-    fi
-    real_hc "$@"
-  }
-  export -f hc real_hc
+  # shellcheck disable=SC2016  # 差し替えのスクリプトの中で展開する
+  race_hc 'if [[ "$1" == label && "${3:-}" == report=done ]]; then
+  wc -c < "$RACE_TRANSCRIPT" | tr -d " " > "$RACE_DIR/input-transcript-size"
+fi'
+  : > "$STUB_LOG"
   report_as t900 done "D が済んだ" >/dev/null || ng "report が失敗"
   logged '["hc","label","t900","report=done",'
   eq "null" "$(jq -r '.labels.report' "$STUB_STATE/get-t900.json")" "写しを付ける間に入力が来たときの terminal の写し"
@@ -1424,7 +1395,8 @@ test_stop_hook_keeps_recent_failures() {
   clear_report
   printf '{"status": ' > "$PROJECT/threads/t001/status.json"
   run_stop_hook "$REPLY" || ng "後ろの判定の失敗で hook が失敗"
-  [[ "$(tail -n 1 "$log")" == *"jq: "* ]] || ng "status.json を読めないときの理由: $(tail -n 1 "$log")"
+  [[ "$(tail -n 1 "$log")" == *$'\t1\t'*"$PROJECT/threads/t001/status.json を JSON として読めません"* ]] ||
+    ng "status.json を読めないときの理由: $(tail -n 1 "$log")"
 }
 
 # thread は auto-memory を切るので、project を置いた repo の auto-memory の索引のパスを prompt に書く。
@@ -2702,19 +2674,16 @@ test_report_puts_mark_after_status_json() {
   open_project 2>/dev/null
   start_thread >/dev/null
   export RACE_DIR="$PROJECT/threads/t001"
-  mv() {
-    if [[ "${*: -1}" == */report-current ]]; then jq -r .summary "$RACE_DIR/status.json" > "$RACE_DIR/summary-when-marked"; fi
-    /bin/mv "$@"
-  }
-  eval "real_$(declare -f hc)"
-  hc() {
-    if [[ "$1" == label ]]; then { cat "$RACE_DIR/report-current" || echo 印なし; } > "$RACE_DIR/mark-when-labeled" 2>/dev/null; fi
-    real_hc "$@"
-  }
-  export -f mv hc real_hc
+  # report は bun で動き mv の差し替えが届かないので、status.json を書けなくして（置き換え先を中身のあるフォルダにする）、
+  # 書けなかった報告で印を置いていないことを見る。印を先に置く実装なら、status.json で失敗する前に印が残る
+  mkdir -p "$RACE_DIR/status.json/x"
+  fails report_as t900 done "README を直した"
+  [[ ! -e "$RACE_DIR/report-current" ]] || ng "status.json を書けなかった報告で印を置いた: $(cat "$RACE_DIR/report-current")"
+  rm -r "$RACE_DIR/status.json"
+  # shellcheck disable=SC2016  # 差し替えのスクリプトの中で展開する
+  race_hc 'if [[ "$1" == label ]]; then { cat "$RACE_DIR/report-current" || echo 印なし; } > "$RACE_DIR/mark-when-labeled" 2>/dev/null; fi'
   echo '{"status":"waiting","summary":"前の報告","at":"2026-01-01T00:00:00Z"}' > "$RACE_DIR/status.json"
   report_as t900 done "README を直した" >/dev/null || ng "report が失敗"
-  eq "README を直した" "$(cat "$RACE_DIR/summary-when-marked")" "印を置く時点の status.json の要約"
   eq "done $(jq -r .at "$RACE_DIR/status.json")" "$(cat "$RACE_DIR/mark-when-labeled")" "写しのラベルを付ける時点の報告の印"
   submit_prompt "続き" || ng "入力の hook が失敗"
   eq "印なし" "$(cat "$RACE_DIR/mark-when-labeled")" "入力で写しのラベルを消す時点の報告の印"
@@ -3194,7 +3163,7 @@ test_report_done_accepts_old_evidence_section() {
   logged '"send"'
 }
 
-# brief の必須欄と thread が頼る「触ってはいけないもの」をそろえ、done の 2 欄の名前を bin/report と prompt でそろえる
+# brief の必須欄と thread が頼る「触ってはいけないもの」をそろえ、done の 2 欄の名前を bin/report（本体は report.ts）と prompt でそろえる
 test_prompts_agree_on_brief_and_done_sections() {
   local coordinator="$BIN/../prompts/coordinator.md" thread="$BIN/../prompts/thread.md" section
   grep -qF '目的・前提・成果物・完了条件・触ってはいけないもの' "$coordinator" || ng "coordinator の brief の必須欄に触ってはいけないものが無い"
@@ -3202,7 +3171,7 @@ test_prompts_agree_on_brief_and_done_sections() {
   for section in 確認した根拠 前提との食い違い; do
     grep -qF "## $section" "$thread" || ng "thread の prompt に done の欄 $section が無い"
     grep -qF "「${section}」" "$coordinator" || ng "coordinator の prompt に done の欄 $section が無い"
-    grep -qF "\"$section\"" "$BIN/report" || ng "bin/report が欄 $section を確かめていない"
+    grep -qF "\"$section\"" "$BIN/report.ts" || ng "bin/report.ts が欄 $section を確かめていない"
   done
 }
 

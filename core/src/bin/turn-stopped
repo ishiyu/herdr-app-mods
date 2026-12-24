@@ -1,29 +1,11 @@
 #!/usr/bin/env bash
-# thread の claude の Stop の hook（launch_thread が --settings で渡す）。done を報告した thread に人の入力が来て
-# （UserPromptSubmit の hook の bin/prompt-submitted が報告の印を消した）、thread が報告せずに返事だけでターンを終えたら、
-# 前の done の報告の印（report-current）を付け直す。
-# 付け直さないと、「coordinator に伝えた？」のような確認の質問に答えただけの thread が、一覧で未報告（待ち）に出て、
-# cleanup でも「done の後に追加の依頼」として残る（m-ai-player の t086）。
+# thread の claude の Stop の hook（launch_thread が --settings で渡す）。done を報告した thread に人の入力が来て、thread が報告せずに
+# 返事だけでターンを終えたら、前の done の報告の印（report-current）を付け直す。何をどう見分けるかは turn-stopped-judge.ts。
+# 中身はこのファイルと turn-stopped-judge.ts にあるので、直すと動いている thread にも次のターンの終わりから効く
 #
-# 返事だけのターンは、最後の人の入力の後に claude がツールを 1 回も使っていないことで見分ける（user の決定、2026-12-05）。
-# 続きの作業ならツールを使うので、付け直さずに印を消したままにする（報告の古い見出しで作業を隠さない）。
-# ツールで調べてから答えた確認の質問は消したままになる（安全側に外れる）。ツールを使わずに文だけで返した続きの依頼は done に
-# 戻る（選んだ案の受け入れた損）。
-# 付け直すのは done だけ。needs-you・blocked・waiting に付け直すと、user が答えた後に thread が文だけで聞き返したとき、
-# 古い質問の要約を出し直す。
-#
-# 人の入力は、記録の本体の user の行のうち、isMeta でなく、本文（文字列か text の塊）があり、bin/prompt-submitted が印を
-# 消さない入力（バックグラウンドの作業の終わりの知らせ <task-notification>、見張りが cache を延ばす [project-threads keepalive] か
-# [local-projects keepalive]）で
-# ないもの（_lib.sh の HUMAN_INPUT_JQ_DEFS の human_user_line）。延ばす入力を人の入力に数えると、続きの作業で印が消えたままの done の thread が、延ばす入力に「.」だけを返した
-# ターンで done に戻る。
-# 入力は claude が stdin に渡す JSON（transcript_path に会話の記録のパス、last_assistant_message にターンの最後の返事の文。
-# Claude Code 2.1.337 で実測）。
-# 中身はこのファイルにあるので、直すと動いている thread にも次のターンの終わりから効く
-#
-# hook は入力を受け取ったらすぐ終え、判定は後ろのプロセス（--judge）で行う。claude は Stop の hook が終わるまでターンを終えず、
-# チームのアカウントでは最後の返事を hook が全部終わってから会話の記録に書くので、hook の中で返事の行を待つと、時間切れまで
-# ターンの終わりを延ばしたうえに、付け直せない。
+# hook は入力を受け取ったらすぐ終え、判定は後ろのプロセス（turn-stopped-judge.ts）で行う。claude は Stop の hook が終わるまで
+# ターンを終えず、チームのアカウントでは最後の返事を hook が全部終わってから会話の記録に書くので、hook の中で返事の行を待つと、
+# 時間切れまでターンの終わりを延ばしたうえに、付け直せない。
 # 後ろのプロセスの失敗は claude に届かないので、thread のフォルダの turn-stopped.log に 1 件 1 行（時刻・終了コード・理由の
 # タブ区切り）で残す。直近の FAILURES_KEPT 件だけを持つ
 set -euo pipefail
@@ -35,7 +17,7 @@ FAILURES_KEPT=50
 # 判定を動かし、失敗したら理由を残す
 judge_in_background() {
   local reason code=0 log="$DIR/turn-stopped.log"
-  reason="$("$0" --judge <<<"$input" 2>&1 >/dev/null)" || code=$?
+  reason="$(bun "${BASH_SOURCE[0]%/*}/turn-stopped-judge.ts" <<<"$input" 2>&1 >/dev/null)" || code=$?
   if ((code == 0)); then return 0; fi
   # hook の本体は _lib.sh を読まずに終える（読む間もターンの終わりを延ばす）ので、後ろのプロセスで失敗を残すときに読む
   # shellcheck source=SCRIPTDIR/_lib.sh
@@ -43,100 +25,6 @@ judge_in_background() {
   append_kept_line "$log" "$FAILURES_KEPT" "$code" "${reason:-理由の出力なし}"
 }
 
-if [[ "${1:-}" != --judge ]]; then
-  input="$(cat)"
-  # stdout と stderr を引き継ぐと、claude は後ろのプロセスが閉じるまで hook の終わりを待つ
-  judge_in_background </dev/null >/dev/null 2>&1 &
-  exit 0
-fi
-
-# hook が動いた時点では、そのターンの行（ツールの行から最後の返事まで）がまだ記録に書かれていないことが多い。書かれる前に
-# 読むと、ツールを使ったターンを返事だけと誤るので、最後の返事の文が記録に入るまで、0.05 秒おきにこの回数まで待つ。
-# 書かれる時期はアカウントで違い、個人のアカウントでは hook の開始から約 0.1 秒以内、チームのアカウントでは Stop の hook が
-# 全部（user の設定の hook も含む）終わってから約 0.12 秒後（2.1.354 で実測）。1 回ごとに記録を読む時間が足されるので、
-# 上限は 5 秒ではなく 8〜10 秒ほどになる
-FLUSH_POLLS=100
-
-# shellcheck source=SCRIPTDIR/_lib.sh
-source "${BASH_SOURCE[0]%/*}/_lib.sh"
-
 input="$(cat)"
-transcript="$(jq -r '.transcript_path // empty' <<<"$input")"
-last_message="$(jq -r '.last_assistant_message // empty' <<<"$input")"
-prompt_id="$(jq -r '.prompt_id // empty' <<<"$input")"
-# 報告したターンか、印を消す入力の無かったターン
-current_report_of "$DIR"
-if [[ -n "$REPLY" ]]; then
-  exit 0
-fi
-# 報告がまだ無ければ付け直すものも無い
-if [[ ! -f "$DIR/status.json" ]]; then exit 0; fi
-# [[ ]] の中で直接読むと、読めない失敗が「done でない」と同じ扱いになって黙って終わる
-status="$(jq -r '.status' "$DIR/status.json")"
-if [[ "$status" != "done" ]]; then exit 0; fi
-# 返事の文の無いターン（取り消した・ツールだけで終えた）は、返事だけのターンと言えないので付け直さない
-if [[ -z "$last_message" ]]; then
-  exit 0
-fi
-if [[ -z "$transcript" || ! -f "$transcript" ]]; then
-  echo "会話の記録（${transcript:-hook の入力に transcript_path が無い}）を読めないので、done の報告の印を付け直していません" >&2
-  exit 1
-fi
-# 最後の人の入力から後について、ツールを使ったか（used）と、最後の返事の文が記録に入ったか（written）。
-# 人の入力が見つからなければ used は null（付け直さない）。返事が複数の text の塊に分かれていても、
-# last_assistant_message は最後の塊で終わる。
-# human は最後の人の入力の id。passed は、判定しているターンの入力（prompt_id）より後に別の人の入力の行があるか
-judge() {
-  jq -nc --arg last "$last_message" --arg turn "$prompt_id" "$HUMAN_INPUT_JQ_DEFS"'
-    reduce (inputs | select(.isSidechain != true)) as $line ({used: null, text: null, human: null, started: false, passed: false};
-      if $line.promptId == $turn then .started = true else . end
-      | if ($line | human_user_line) then
-        {used: false, text: null, human: $line.promptId, started, passed: (.passed or (.started and $line.promptId != $turn))}
-      elif $line.type == "assistant" then
-        (if .used != null and any($line.message.content[]?; .type == "tool_use") then .used = true else . end)
-        | ([$line.message.content[]? | select(.type == "text") | .text] | last) as $text
-        | if $text != null then .text = $text else . end
-      else . end)
-    | .text as $text | {used, human, passed, written: ($text != null and ($last | endswith($text)))}
-  ' "$transcript"
-}
-# 記録にある最後の人の入力のほかに、報告の印を消した入力があるか。bin/prompt-submitted は、印を消す前に
-# 入力の id を input-id に書く。記録の id と違えば、次の入力が来ていて、その行がまだ記録に無い。
-# 時刻では比べない。順番待ちの入力では、UserPromptSubmit の hook は前のターンの途中で動き、次のターンの始まりには動かない
-# （2.1.354 で実測）ので、ターンの終わりより前の時刻になる
-input_arrived() {
-  local id=""
-  if [[ -f "$DIR/$INPUT_ID_FILE" ]]; then read -r id < "$DIR/$INPUT_ID_FILE" || true; fi
-  [[ -n "$id" && "$id" != "$human" ]]
-}
-result="$(judge)"
-polls=0
-while [[ "$(jq -r '.written' <<<"$result")" != true ]]; do
-  # 次の入力の行が記録に入ると、このターンの返事は最後の人の入力より前になり、待っても現れない。失敗ではない。
-  # 付け直すかは次のターンの hook が決める
-  if [[ "$(jq -r '.passed' <<<"$result")" == true ]]; then exit 0; fi
-  if ((polls >= FLUSH_POLLS)); then
-    echo "最後の返事が会話の記録（${transcript}）に書かれないので、done の報告の印を付け直していません" >&2
-    exit 1
-  fi
-  sleep 0.05
-  polls=$((polls + 1))
-  result="$(judge)"
-done
-if [[ "$(jq -r '.used' <<<"$result")" != false ]]; then
-  exit 0
-fi
-human="$(jq -r '.human // empty' <<<"$result")"
-if input_arrived; then exit 0; fi
-at="$(jq -r '.at' "$DIR/status.json")"
-host_self
-set_current_report "$DIR" "done" "$at"
-# 上で確かめてから付けるまでの間に入力が来ていたら、作業中の thread が done に見えるので消す。付けた後に来た入力では
-# bin/prompt-submitted が消す
-if input_arrived; then
-  clear_current_report "$DIR"
-  exit 0
-fi
-host_show_report "$REPLY" "done" "$at"
-# terminal の写しも同じ。写しを付ける間に来た入力の hook は、写しを先に消していることがある
-if input_arrived; then host_show_report "$REPLY"; fi
+# stdout と stderr を引き継ぐと、claude は後ろのプロセスが閉じるまで hook の終わりを待つ
+judge_in_background </dev/null >/dev/null 2>&1 &

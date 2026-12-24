@@ -30,14 +30,14 @@ stub_json_string() {
 }
 
 # 呼ばれた引数を $STUB_LOG に 1 行で足す。setup が記録のファイルを fd 9 に開いておけば、それに書く
-# （1 回ごとにファイルを開いて閉じると、閉じるたびに検査される）。fd 9 が無ければファイルを開いて足す
+# （1 回ごとにファイルを開いて閉じると、閉じるたびに検査される）。fd 9 が無いか書けなければファイルを開いて足す。
+# bun（Node も）が起動した子には fd 9 が届かないので、bun のコマンドから呼ばれた偽物はファイルに足す
 stub_log() {
   stub_json_array "$@"
-  if [[ -n "${STUB_LOG_FD9:-}" ]]; then
-    printf '%s\n' "$REPLY" >&9
-  else
-    printf '%s\n' "$REPLY" >> "$STUB_LOG"
+  if [[ -n "${STUB_LOG_FD9:-}" ]] && { printf '%s\n' "$REPLY" >&9; } 2>/dev/null; then
+    return 0
   fi
+  printf '%s\n' "$REPLY" >> "$STUB_LOG"
 }
 
 # 中身を terminal の状態のファイル（get-<terminal>.json）に書く。同時に呼ばれた hc get・hc ls が空や書きかけを読まないよう、
