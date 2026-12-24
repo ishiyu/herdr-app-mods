@@ -1,4 +1,4 @@
-// thread の claude の UserPromptSubmit の hook（_lib.sh の launch_thread が --settings で渡す）。入力を受けた時点で前の報告は済んだ
+// thread の claude の UserPromptSubmit の hook（lib/launch-thread.ts の launchThread が --settings で渡す）。入力を受けた時点で前の報告は済んだ
 // ことになるので、報告の印（report-current。lib/report-mark.ts の clearCurrentReport）を消す。消さないと、user が thread の画面に直接
 // 答えて、thread が報告せずにターンを終えたとき、一覧が前の報告の見出しと要約を出したままになり、cleanup も done の後の続きの依頼に
 // 気づかない。
@@ -20,7 +20,7 @@
 //
 // 入力は claude が stdin に渡す JSON（prompt に入力の本文、prompt_id に入力の id。会話の記録の promptId と同じ。transcript_path に
 // 会話の記録のパス）。hook はその入力を記録に書く前に動く（2.1.355 で実測）。stdout は claude への入力に足されるので、何も出さない。
-// 入口は拡張子の無い prompt-submitted（launch_thread が hook の command にパスを名前で書く）で、import されたら動く。中身はこの
+// 入口は拡張子の無い prompt-submitted（launchThread が hook の command にパスを名前で書く）で、import されたら動く。中身はこの
 // ファイルにあるので、直すと動いている thread にも次の入力から効く
 import { existsSync, rmSync, statSync } from "node:fs";
 import { hostSelf, hostShowReport } from "../lib/host.ts";

@@ -154,7 +154,7 @@ fi
 
 # coordinator.bin は、この coordinator が使う bin/ のフォルダ。一覧（mod の写しで動く）は回答欄の答えをここの answer で送る。
 # coordinator の prompt と同じ bin/ を使わせ、bin/ の直しを main に入れた時点で効かせる（写しの bin/ は置き直すまで古い）
-# claudeConfigDir は --config-dir を渡したときだけ書き換える。thread の起動（launch_thread）と、hc run で起動される見張りなどが読む
+# claudeConfigDir は --config-dir を渡したときだけ書き換える。thread の起動（core/src/lib/launch-thread.ts の launchThread）と、hc run で起動される見張りなどが読む
 recorded="$(jq --arg terminal "$OWN_TERMINAL" --arg pane "$LIST_PANE" --arg bin "$MOD_DIR/bin" \
   --argjson configGiven "$CONFIG_DIR_GIVEN" --arg config "$CLAUDE_DIR" \
   "$LIST_PANE_UPDATE"' | .coordinator.terminal = $terminal | .coordinator.bin = $bin

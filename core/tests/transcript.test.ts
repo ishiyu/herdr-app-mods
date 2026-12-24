@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { contextTokensOf, humanInputAfter, lastApiCallEpoch, lastLineEpoch, linesContaining, transcriptOf } from "../src/lib/transcript.ts";
+import { contextTokensOf, humanInputAfter, lastApiCallEpoch, lastLineEpoch, linesContaining, transcriptOf, turnEnded } from "../src/lib/transcript.ts";
 
 let config = "";
 const saved = process.env.CLAUDE_CONFIG_DIR;
@@ -102,40 +102,97 @@ test("linesContaining は断片のどれかを含む行を前から順に、last
   assert.deepEqual(linesContaining(buffer, ['"z"']), []);
 });
 
-// 2026-11-10T03:00:00Z からの秒数の時刻の行
-const at = (seconds: number, fraction = ""): string => new Date(Date.UTC(2026, 10, 10, 3, 0, seconds)).toISOString().replace(/\.000Z$/, `${fraction}Z`);
-const epochOf = (seconds: number): number => Date.UTC(2026, 10, 10, 3, 0, seconds) / 1000;
+const turnDuration = { type: "system", subtype: "turn_duration", durationMs: 1000 };
 
-test("lastApiCallEpoch は本体の会話の応答と away_summary の新しいほうの時刻で、subagent・エラー・合成の行と時刻の無い行を数えない", () => {
+test("turnEnded は本体の会話の最後の行が turn_duration なら true、user・assistant の行なら false", () => {
+  transcript("s1", [{ type: "user", message: { content: "依頼" } }, assistant(1, 2, 3), turnDuration]);
+  assert.equal(turnEnded("s1"), true);
+  // ターンの後に次の入力（バックグラウンドの作業の終わりの知らせなど）が来た
+  transcript("s2", [assistant(1, 2, 3), turnDuration, { type: "user", message: { content: "<task-notification>" } }]);
+  assert.equal(turnEnded("s2"), false);
+  transcript("s3", [turnDuration, assistant(1, 2, 3)]);
+  assert.equal(turnEnded("s3"), false);
+});
+
+test("turnEnded は subagent の行と書きかけの行を飛ばし、見る行が無い・記録が無ければ null", () => {
   transcript("s1", [
-    { type: "assistant", timestamp: at(10, ".123"), message: { model: "claude-opus-5-5" } },
-    { type: "system", subtype: "away_summary", timestamp: at(20) },
-    { type: "assistant", isSidechain: true, timestamp: at(30), message: { model: "claude-opus-5-5" } },
-    { type: "assistant", isApiErrorMessage: true, timestamp: at(40), message: { model: "claude-opus-5-5" } },
-    { type: "assistant", timestamp: at(50), message: { model: "<synthetic>" } },
-    { type: "assistant", message: { model: "claude-opus-5-5" } },
-    { type: "api-request", timestamp: at(60) },
-    `{"type":"assistant","timestamp":"${at(70)}","message":{"model":"claude`,
+    turnDuration,
+    assistant(1, 2, 3, { isSidechain: true }),
+    { type: "user", isSidechain: true, message: { content: "subagent への指示" } },
+    '{"type":"user","message":{"content":"書きか',
   ]);
-  assert.equal(lastApiCallEpoch("s1"), epochOf(20));
-  // 小数秒の時刻も秒にそろえて読む
-  transcript("s2", [{ type: "assistant", isSidechain: false, isApiErrorMessage: false, timestamp: at(5, ".999"), message: { model: "claude-opus-5-5" } }]);
-  assert.equal(lastApiCallEpoch("s2"), epochOf(5));
-  // 数える行が無い・記録が無ければ null
-  transcript("s3", [{ type: "api-request", timestamp: at(60) }, { type: "assistant", timestamp: at(70), message: { model: "<synthetic>" } }]);
-  assert.equal(lastApiCallEpoch("s3"), null);
+  assert.equal(turnEnded("s1"), true);
+  transcript("s2", [assistant(1, 2, 3, { isSidechain: true })]);
+  assert.equal(turnEnded("s2"), null);
+  transcript("s3", [{ type: "mode" }]);
+  assert.equal(turnEnded("s3"), null);
+  assert.equal(turnEnded("none"), null);
+});
+
+test("turnEnded が見るのは user・assistant・turn_duration の行の最後の 50 行だけ", () => {
+  const sidechain = (n: number) => Array.from({ length: n }, () => assistant(1, 2, 3, { isSidechain: true }));
+  // 間に挟まるほかの種類の行は 50 行に数えない
+  transcript("s1", [turnDuration, ...sidechain(49), { type: "attachment" }]);
+  assert.equal(turnEnded("s1"), true);
+  transcript("s2", [turnDuration, ...sidechain(50)]);
+  assert.equal(turnEnded("s2"), null);
+});
+
+const answered = (at: string, extra = {}) => ({ ...assistant(1, 2, 3), timestamp: at, ...extra });
+const awaySummary = (at: string) => ({ type: "system", subtype: "away_summary", timestamp: at });
+const epochOf = (at: string) => Date.parse(at) / 1000;
+
+test("lastApiCallEpoch は応答の行と away_summary の行のうち最も新しい時刻（epoch 秒。小数秒は切り捨て）", () => {
+  transcript("s1", [answered("2026-12-24T05:00:00.900Z"), awaySummary("2026-12-24T05:03:10.999Z")]);
+  assert.equal(lastApiCallEpoch("s1"), epochOf("2026-12-24T05:03:10Z"));
+  // 最後の行でなく最も新しい時刻
+  transcript("s2", [answered("2026-12-24T05:10:00.000Z"), answered("2026-12-24T05:01:00.000Z")]);
+  assert.equal(lastApiCallEpoch("s2"), epochOf("2026-12-24T05:10:00Z"));
+  // 小数秒の無い時刻も読む
+  transcript("s3", [answered("2026-12-24T05:10:00Z")]);
+  assert.equal(lastApiCallEpoch("s3"), epochOf("2026-12-24T05:10:00Z"));
+});
+
+test("lastApiCallEpoch はエラーの行・<synthetic> の行・subagent の行・away_summary でない system の行を数えない", () => {
+  transcript("s1", [
+    answered("2026-12-24T05:00:00.000Z"),
+    answered("2026-12-24T06:00:00.000Z", { isApiErrorMessage: true }),
+    answered("2026-12-24T06:01:00.000Z", { message: { model: "<synthetic>" } }),
+    answered("2026-12-24T06:02:00.000Z", { isSidechain: true }),
+    { type: "system", subtype: "turn_duration", timestamp: "2026-12-24T06:03:00.000Z", note: '"type":"assistant"' },
+  ]);
+  assert.equal(lastApiCallEpoch("s1"), epochOf("2026-12-24T05:00:00Z"));
+  // isApiErrorMessage が false の行は応答として数える
+  transcript("s2", [answered("2026-12-24T05:00:00.000Z", { isApiErrorMessage: false })]);
+  assert.equal(lastApiCallEpoch("s2"), epochOf("2026-12-24T05:00:00Z"));
+});
+
+test("lastApiCallEpoch は読めない時刻の行を飛ばし、数える行が無い・記録が無ければ null", () => {
+  transcript("s1", [
+    answered("2026-12-24T05:00:00.000Z"),
+    answered("2026-12-24 06:00:00"),
+    answered("2026-12-24T06:00:00.000+09:00"),
+    { ...assistant(1, 2, 3), timestamp: 1766552400 },
+  ]);
+  assert.equal(lastApiCallEpoch("s1"), epochOf("2026-12-24T05:00:00Z"));
+  transcript("s2", [answered("昨日"), { type: "user", timestamp: "2026-12-24T05:00:00.000Z" }]);
+  assert.equal(lastApiCallEpoch("s2"), null);
   assert.equal(lastApiCallEpoch("none"), null);
 });
 
+// 2026-11-10T03:00:00Z からの秒数の時刻の行
+const atSec = (seconds: number, fraction = ""): string => new Date(Date.UTC(2026, 10, 10, 3, 0, seconds)).toISOString().replace(/\.000Z$/, `${fraction}Z`);
+const epochAtSec = (seconds: number): number => Date.UTC(2026, 10, 10, 3, 0, seconds) / 1000;
+
 test("lastLineEpoch は時刻を持つ本体の会話の行（応答に限らない）の最新の時刻で、subagent の行と時刻の無い記録を数えない", () => {
   const file = transcript("s1", [
-    { type: "user", timestamp: at(10) },
-    { type: "assistant", timestamp: at(20, ".5"), message: {} },
-    { type: "api-request", timestamp: at(30) },
-    { type: "assistant", isSidechain: true, timestamp: at(90), message: {} },
+    { type: "user", timestamp: atSec(10) },
+    { type: "assistant", timestamp: atSec(20, ".5"), message: {} },
+    { type: "api-request", timestamp: atSec(30) },
+    { type: "assistant", isSidechain: true, timestamp: atSec(90), message: {} },
     { type: "mode" },
   ]);
-  assert.equal(lastLineEpoch(file), epochOf(30));
+  assert.equal(lastLineEpoch(file), epochAtSec(30));
   assert.equal(lastLineEpoch(transcript("s2", [{ type: "mode" }, { type: "user", message: { content: "brief" } }])), null);
   assert.equal(lastLineEpoch(join(config, "none.jsonl")), null);
 });

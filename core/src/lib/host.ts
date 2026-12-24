@@ -7,6 +7,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { constants } from "node:os";
 import { createInterface } from "node:readline";
+import { CHILD_MAX_BUFFER } from "./child-process.ts";
 import { jqRawOrEmpty } from "./jq.ts";
 
 // 起動した thread の terminal に付ける、会話の id の印の名前。hostLaunch が付け、hostFind が探す
@@ -26,7 +27,7 @@ type Stream = "pipe" | "ignore" | "inherit";
 
 // bash の関数と同じく、stdin は呼び出し元のものを渡す（hostAttach は user の打鍵を読む）
 function hc(args: string[], stdout: Stream, stderr: Exclude<Stream, "pipe"> = "inherit"): { code: number; stdout: string } {
-  const result = spawnSync("hc", args, { stdio: ["inherit", stdout, stderr], encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const result = spawnSync("hc", args, { stdio: ["inherit", stdout, stderr], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER });
   if (result.error) throw result.error;
   // bash と同じく、signal で終わったら 128 + 番号
   const code = result.status ?? 128 + (constants.signals[result.signal as NodeJS.Signals] ?? 0);
@@ -180,9 +181,9 @@ export function hostAttach(terminal: string): HostDone {
   return done(hc(["attach", terminal], "inherit").code);
 }
 
-// 中のプログラムを終わらせる
-export function hostKill(terminal: string): HostDone {
-  return done(hc(["kill", terminal], "inherit").code);
+// 中のプログラムを終わらせる。stdout に "ignore" を渡すと hc の出力を捨てる（_host.sh の host_kill を >/dev/null で呼ぶのと同じ）
+export function hostKill(terminal: string, stdout: "inherit" | "ignore" = "inherit"): HostDone {
+  return done(hc(["kill", terminal], stdout).code);
 }
 
 // 終わった terminal を消す

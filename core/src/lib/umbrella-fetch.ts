@@ -5,6 +5,7 @@ import { execFile, type ExecFileOptions } from "node:child_process";
 import { readFile, writeFile, mkdir, rename, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { buildStatus, missingRefs, refsOf, keyOf, bodyFileOf, countsOf, REF_LABEL } from "../umbrella-model.js";
+import { CHILD_MAX_BUFFER } from "./child-process.ts";
 
 // devflow の走査（scan.sh）の既定の深さと同じ
 const MAX_DEPTH = 3;
@@ -50,7 +51,7 @@ const buildStatusOf = buildStatus as (input: {
 
 function run(cmd: string, args: string[], opts: ExecFileOptions = {}): Promise<string> {
   return new Promise((ok, ng) => {
-    execFile(cmd, args, { maxBuffer: 256 << 20, ...opts, encoding: "utf8" }, (err, stdout, stderr) => {
+    execFile(cmd, args, { maxBuffer: CHILD_MAX_BUFFER, ...opts, encoding: "utf8" }, (err, stdout, stderr) => {
       if (err) ng(Object.assign(new Error(`${cmd} ${args[0] ?? ""} ${args[1] ?? ""} が失敗しました: ${(stderr || err.message).trim().slice(0, 500)}`), { stdout }));
       else ok(stdout);
     });
