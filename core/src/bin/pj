@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # local projects の入口。サブコマンドで bin/ のスクリプトを呼び分ける。
+# bun に移さず bash のまま置く。pj open は exec で前面のプロセスを claude に置き換え、_lib.sh の is_claude_with は coordinator の
+# 前面のプロセスが claude であることで動いていると見る（bun には exec が無く、前面が bun のまま残る）。
 # open・start・message・report・answer は、後ろの引数をそのまま bin/<サブコマンド> に渡す（pj open <引数> は bin/open <引数> と同じ）。
 # bin/ のスクリプトもいまのパスのまま使える（project.json の coordinator.bin と、動いている coordinator・thread の prompt が
 # 絶対パスで呼ぶ）。
@@ -37,7 +39,7 @@ case "$COMMAND" in
     ;;
   ls)
     [[ ($# -eq 1 || ($# -eq 2 && "$2" == --json) || ($# -eq 3 && "$2" == --json && "$3" == --watch)) && -f "$1/project.json" ]] || usage
-    exec node "$BIN/pj-ls.mjs" "$(cd "$1" && pwd)" "${@:2}"
+    exec bun "$BIN/pj-ls.ts" "$(cd "$1" && pwd)" "${@:2}"
     ;;
   attach)
     [[ $# -eq 2 && -f "$1/project.json" && "$2" =~ ^t[0-9]+$ ]] || usage

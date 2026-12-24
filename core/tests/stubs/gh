@@ -16,7 +16,7 @@
 #                "draft" を足せる
 #   gh-missing-commits  GitHub に無いコミット（1 行に 1 つ）。-f oid= の問い合わせで object を null にする
 #   gh-umbrella.json  umbrella の sub-issue。[{"number": 10, "subIssues": [11, 12]}, ...]。無ければ []
-#   gh-umbrella-tree.json  bin/umbrella-status の GraphQL（-f query=… だけの呼び出し）の応答。あればそのまま返す。
+#   gh-umbrella-tree.json  umbrella の取り直し（lib/umbrella-fetch.ts。bin/umbrella-status・bin/overview が呼ぶ）の GraphQL（-f query=… だけの呼び出し）の応答。あればそのまま返す。
 #                gh-umbrella-refs.json があれば、本文が指す番号の問い合わせ（issueOrPullRequest）にはそちらを返す。
 #                本物と同じく、応答に "errors" があれば返したうえで失敗する
 #   gh-viewer    gh にログインしているアカウント。無ければ me
@@ -37,7 +37,7 @@ gh() (
     echo "gh: not logged in" >&2
     exit 1
   fi
-  # bin/umbrella-status の問い合わせ（-f query=… の 1 つだけ）には gh-umbrella-tree.json をそのまま返す
+  # umbrella の取り直し（lib/umbrella-fetch.ts）の問い合わせ（-f query=… の 1 つだけ）には gh-umbrella-tree.json をそのまま返す
   if [[ "$1 ${2:-} ${3:-}" == "api graphql -f" && "${4:-}" == query=* && -f "$STUB_STATE/gh-umbrella-tree.json" ]]; then
     local answer="$STUB_STATE/gh-umbrella-tree.json"
     [[ "$4" == *issueOrPullRequest* && -f "$STUB_STATE/gh-umbrella-refs.json" ]] && answer="$STUB_STATE/gh-umbrella-refs.json"

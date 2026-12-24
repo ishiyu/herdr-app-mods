@@ -1,5 +1,5 @@
 // umbrella（project の作業をまとめる親 issue）の配下の進み具合を組み立てる純粋な関数。
-// bin/umbrella-status.mjs（node）が GitHub から取った木を status.json に組み、一覧の mod（QuickJS）が
+// lib/umbrella-fetch.ts（bun）が GitHub から取った木を status.json に組み、一覧の mod（QuickJS）が
 // それを読んで「一覧」と「依存の図」を描く。両方から import するので、node と herdr のどちらの API にも触れない。
 
 // issue を repo をまたいで見分ける鍵

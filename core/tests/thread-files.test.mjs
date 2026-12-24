@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm, rename, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ThreadFiles, changeOf } from "../src/bin/thread-files.mjs";
+import { ThreadFiles, changeOf } from "../src/bin/thread-files.ts";
 
 async function project() {
   const dir = await mkdtemp(join(tmpdir(), "thread-files-"));

@@ -1,4 +1,4 @@
-// project のフォルダの project.json を読む関数。bash から移したコマンド（describe・umbrella・connectors）が使う
+// project のフォルダの project.json を読む関数。bash から移したコマンド（describe・umbrella・connectors・umbrella-status・overview）が使う
 import { readFileSync, statSync } from "node:fs";
 
 export type ProjectConfig = Record<string, unknown>;
