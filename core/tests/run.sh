@@ -6958,6 +6958,12 @@ test_plugin_commands_are_named_pj_threads() {
   grep -qF '/pj-threads:exit' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj-threads:exit が無い"
 }
 
+# 開く入口は pj open に移したので、前の alias（hc の後ろに -pj）を案内に残さない。
+# 名前を文字クラスで書くのは、issue #53 の完了条件の git grep にこのテスト自身が掛からないようにするため
+test_docs_do_not_guide_old_open_alias() {
+  ! grep -rqE 'hc-p[j]' "$BIN" "$BIN/../prompts" "$BIN/../templates" "$BIN/../../../README.md" || ng "前の開く入口の alias が残っている"
+}
+
 # Artifact は定義を名前だけ載せ、使うときに ToolSearch で読み込む。select で名指ししないと ArtifactData なども読み込まれる
 test_defer_artifact_plugin() {
   local plugin="$BIN/../defer-artifact"
