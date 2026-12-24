@@ -21,14 +21,8 @@ import { readFileSync } from "node:fs";
 import { hostSelf, hostShowReport, type HostDone } from "../lib/host.ts";
 import { claudeProjectDir, hookField, readHookInput } from "../lib/hook-input.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
-import {
-  clearCurrentReport,
-  currentReportOf,
-  firstLineOf,
-  INPUT_ID_FILE,
-  markUnlessInput,
-  setCurrentReport,
-} from "../lib/report-mark.ts";
+import { currentReportOf, markUnlessInput } from "../lib/report-mark.ts";
+import { doneRemarkSteps } from "../lib/report-mark-steps.ts";
 import { jqField, jqRaw } from "../lib/jq.ts";
 import { humanUserLine } from "../lib/transcript.ts";
 
@@ -143,24 +137,10 @@ function main(): number {
   }
   if (result.used !== false) return 0;
   const human = result.human === null ? "" : jqRaw(result.human);
-  // 記録にある最後の人の入力のほかに、報告の印を消した入力があるか。prompt-submitted は、印を消す前に入力の id を input-id に書く。
-  // 記録の id と違えば、次の入力が来ていて、その行がまだ記録に無い。
-  // 時刻では比べない。順番待ちの入力では、UserPromptSubmit の hook は前のターンの途中で動き、次のターンの始まりには動かない
-  // （2.1.354 で実測）ので、ターンの終わりより前の時刻になる
-  const inputArrived = (): boolean => {
-    const id = firstLineOf(`${dir}/${INPUT_ID_FILE}`);
-    return id !== "" && id !== human;
-  };
   const at = jqRaw(readStatusJson(statusPath).at);
   const self = hostSelf();
   if (self === null) return 1;
-  markUnlessInput({
-    inputArrived,
-    place: () => setCurrentReport(dir, "done", at),
-    unplace: () => clearCurrentReport(dir),
-    label: () => orExit(hostShowReport(self, "done", at)),
-    unlabel: () => orExit(hostShowReport(self)),
-  });
+  markUnlessInput(doneRemarkSteps(dir, at, human, () => orExit(hostShowReport(self, "done", at)), () => orExit(hostShowReport(self))));
   return 0;
 }
 
