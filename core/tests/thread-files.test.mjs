@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as fsPromises from "node:fs/promises";
 import { mkdtemp, mkdir, writeFile, rm, rename, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -169,6 +170,114 @@ test("読めないファイルのある thread は、ほかのファイルの知
     await files.handleWatch("t1/question.md");
     assert.equal(files.errors().length, 1);
     assert.equal(files.threads()[0].question, null, "読めない間は前の値のまま");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+// Bun の fs.watch が知らせを捨てた状況を作る: rewrites に載せたファイルを 1 回目に読んだ直後に書き直し、その知らせ（handleWatch）は渡さない。
+// stat の回数をファイルごとに数える
+function droppingFs(rewrites) {
+  const stats = new Map();
+  return {
+    stats,
+    stat: (path) => {
+      stats.set(path, (stats.get(path) ?? 0) + 1);
+      return fsPromises.stat(path);
+    },
+    readdir: (path) => fsPromises.readdir(path),
+    readFile: async (path, encoding) => {
+      const text = await fsPromises.readFile(path, encoding);
+      const next = rewrites.get(path);
+      if (next !== undefined) {
+        rewrites.delete(path);
+        await writeFile(path, next);
+        await touch(path, 10);
+      }
+      return text;
+    },
+  };
+}
+
+test("知らせの後に書き直されて次の知らせが来なくても、RECHECK_MS 後の見比べで読み直す（書きかけの status.json）", async () => {
+  const dir = await project();
+  try {
+    await thread(dir, "t1", { status: { status: "waiting", at: "a", summary: "前" } });
+    const rewrites = new Map();
+    const files = new ThreadFiles(dir, { fs: droppingFs(rewrites), recheckMs: 1 });
+    await files.loadAll();
+    const path = join(dir, "threads", "t1", "status.json");
+    await writeFile(path, "{\"status\":");
+    await touch(path, 5);
+    rewrites.set(path, JSON.stringify({ status: "done", at: "b", summary: "後" }));
+    await files.handleWatch("t1/status.json");
+    assert.equal(rewrites.size, 0, "1 回目の読みで書き直した");
+    assert.equal(files.threads()[0].report.summary, "後");
+    assert.deepEqual(files.errors(), []);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("知らせの後に書き直されて次の知らせが来なくても、RECHECK_MS 後の見比べで読み直す（空の question.md）", async () => {
+  const dir = await project();
+  try {
+    await thread(dir, "t1");
+    const rewrites = new Map();
+    const files = new ThreadFiles(dir, { fs: droppingFs(rewrites), recheckMs: 1 });
+    await files.loadAll();
+    const path = join(dir, "threads", "t1", "question.md");
+    await writeFile(path, "");
+    rewrites.set(path, "# 問い\n");
+    await files.handleWatch("t1/question.md");
+    assert.equal(rewrites.size, 0, "1 回目の読みで書き直した");
+    assert.equal(files.threads()[0].question, "# 問い\n");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("RECHECK_MS 後の見比べは stat だけで、変わっていないファイルは開かない", async () => {
+  const dir = await project();
+  try {
+    await thread(dir, "t1");
+    const fs = droppingFs(new Map());
+    const files = new ThreadFiles(dir, { fs, recheckMs: 1 });
+    await files.loadAll();
+    const path = join(dir, "threads", "t1", "question.md");
+    const opened = files.opened;
+    const stats = fs.stats.get(path);
+    await writeFile(path, "# 問い\n");
+    await files.handleWatch("t1/question.md");
+    assert.equal(fs.stats.get(path), stats + 2, "知らせ 1 つにつき 2 回見比べる");
+    assert.equal(files.opened, opened + 1, "2 回目は変わっていないので開かない");
+    // フォルダの知らせ（全部のファイルを見比べる）でも、変わっていなければ開かない
+    await files.handleWatch("t1");
+    assert.equal(fs.stats.get(path), stats + 4);
+    assert.equal(files.opened, opened + 1);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("RECHECK_MS 後の見比べの失敗も handleWatch の失敗として返す", async () => {
+  const dir = await project();
+  try {
+    await thread(dir, "t1");
+    const path = join(dir, "threads", "t1", "question.md");
+    let calls = 0;
+    const fs = {
+      ...droppingFs(new Map()),
+      stat: (p) => {
+        if (p === path && ++calls === 2) return Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" }));
+        return fsPromises.stat(p);
+      },
+    };
+    const files = new ThreadFiles(dir, { fs, recheckMs: 1 });
+    await files.loadAll();
+    calls = 0;
+    await assert.rejects(files.handleWatch("t1/question.md"), { code: "EACCES" });
+    assert.equal(calls, 2);
   } finally {
     await rm(dir, { recursive: true });
   }
