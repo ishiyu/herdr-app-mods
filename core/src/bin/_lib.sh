@@ -70,18 +70,43 @@ use_claude_config_of() { # <project のフォルダ>
 # host_send は相手がシェルだと本文をコマンドとして実行させてしまうので、送る前に必ず確かめる。
 # terminal が無い（再起動で消えた）のは普通に起きる状態なので、「動いていない」に数える
 # 終了コードは、動いている 0・動いていない 1（terminal がもう無い not_found を含む）・hc から読めなかった 2。
-# 2 を「動いていない」と同じに扱うと、message が動いている claude の横に同じ会話をもう 1 本起こす（external-data の t083）
+# 2 を「動いていない」と同じに扱うと、message が動いている claude の横に同じ会話をもう 1 本起こす（external-data の t083）。
+# TS の写しは core/src/lib/claude-terminal.ts の isClaudeWith。変えるときは両方を直す
 is_claude_with() { # <terminal> <prompt ファイル>
   local got
   got="$(host_get "$1" 2>/dev/null)" || { if (($? == 3)); then return 1; fi; return 2; }
-  jq -e --arg prompt "$2" "$CLAUDE_WITH_JQ" <<<"$got" >/dev/null
+  claude_with_in "$got" "$2"
 }
-# host_get の JSON が、前面で $prompt を渡された claude が動いている terminal か。is_claude_with と concurrent_threads_section が使う
-# shellcheck disable=SC2016  # $prompt は jq の変数
-CLAUDE_WITH_JQ='
-  .state == "live"
-  and ((.foreground.argv[0] // "") | split("/") | last) == "claude"
-  and ((.foreground.argv // []) | index($prompt) != null)'
+# host_get の JSON が、前面で <prompt ファイル> を渡された claude が動いている terminal か。is_claude_with・concurrent_threads_section・
+# thread-keepalive が使う。state が live、foreground.argv[0] の最後の名前が claude、かつ argv の要素のうち最後の名前が prompt の
+# ファイル名と同じもの（改行を含む要素は 1 行ずつ読めないので除く。thread の最初のメッセージが最後の要素に入る）の中に、prompt の
+# パスと同じ文字列か、フォルダの実体のパスが prompt のフォルダの実体のパスと同じものがあること。実体で比べるのは、古い置き場
+# （.local/hc-projects。新しい置き場への symlink）を通したパスで起動した claude も動いているとみなすため。prompt のファイル自体は
+# symlink にしないので、フォルダまでたどる。フォルダが無い・読めない・相対パス（claude の作業フォルダが分からない）なら実体は
+# 作れず、その比較は成り立たない。外の realpath は BSD と GNU で振る舞いが違うので使わない。
+# TS の写しは core/src/lib/claude-terminal.ts の claudeWithIn。変えるときは両方を直す
+claude_with_in() { # <host_get の JSON> <prompt ファイル>
+  local prompt="$2" candidates candidate dir real prompt_real="" prompt_tried=""
+  candidates="$(jq -r --arg name "${prompt##*/}" '
+    select(.state == "live" and ((.foreground.argv[0] // "") | split("/") | last) == "claude")
+    | .foreground.argv[] | strings | select((split("/") | last) == $name and (contains("\n") | not))' <<<"$1")" || return 1
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] || continue
+    if [[ "$candidate" == "$prompt" ]]; then return 0; fi
+    [[ "$candidate" == /* ]] || continue
+    # prompt のフォルダの実体は、比べる候補が出たときに 1 回だけ作る（作れなければ、残りの候補は文字列の一致だけで見る）
+    if [[ -z "$prompt_tried" ]]; then
+      prompt_tried=1
+      dir="${prompt%/*}"
+      if [[ "$prompt" == /* ]]; then prompt_real="$(cd -P "${dir:-/}" 2>/dev/null && pwd -P)" || prompt_real=""; fi
+    fi
+    [[ -n "$prompt_real" ]] || continue
+    dir="${candidate%/*}"
+    real="$(cd -P "${dir:-/}" 2>/dev/null && pwd -P)" || continue
+    if [[ "$real" == "$prompt_real" ]]; then return 0; fi
+  done <<<"$candidates"
+  return 1
+}
 
 # 報告の印: thread の最後の報告の後に、続きの依頼を受けていないことを表す、thread のフォルダのファイル。中身は
 # 「<status> <報告の時刻（status.json の at）>」の 1 行。report が置き、入力を受けると bin/prompt-submitted が消し、done の後の
@@ -190,7 +215,7 @@ concurrent_threads_section() { # <project のフォルダ> [<除く id>...]
     line="- ${id}「${title}」: ${paths:-worktree の記録なし}"
     if [[ $rc -ne 0 ]]; then
       lines+="${line}（hc から状態を読めず、動いているかは分からない）"$'\n'
-    elif jq -e --arg prompt "$dir/system-prompt.md" "$CLAUDE_WITH_JQ" <<<"$got" >/dev/null; then
+    elif claude_with_in "$got" "$dir/system-prompt.md"; then
       current_report_of "$dir"
       if [[ "$REPLY" != "done "* ]]; then lines+="$line"$'\n'; fi
     fi
@@ -813,7 +838,7 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
   local dir="$1" bin="$2" model="$3" chrome="$4" lean="$5" display="$6" message="$7" session="$8"
   shift 8
   local settings address status notified="" screen transcript offset=0 progress=none received_at="" check_at=0 resent=0 reason="" i effort
-  local running=""
+  local running="" recorded
   local connectors_off chrome_flag=--no-chrome tools_off="$UNUSED_TOOLS" config_env=()
   effort="$(thread_effort "$model")" || return 1
   # project が Claude の設定フォルダ（アカウント）を持つなら、thread の claude に CLAUDE_CONFIG_DIR を渡す。hc run は呼び出し元の
@@ -866,7 +891,13 @@ launch_thread() { # <thread のフォルダ> <bin のフォルダ> <model> <Chro
     return 1
   fi
   if [[ -n "$running" ]]; then
-    echo "この thread の会話（${session}）の claude が、thread.json に記録の無い terminal（$(printf '%s' "$running" | tr '\n' ' ')）で動いているので、もう 1 本は起動していません。user に伝えて判断を仰いでください。" >&2
+    # 記録の terminal で動いているのに再開に来たのは、is_claude_with が起動引数の prompt のパスを実体でも一致と見なかったとき
+    recorded="$(jq -r '.terminal // empty' "$dir/thread.json")" || return 1
+    if [[ "$running" == "$recorded" ]]; then
+      echo "この thread の会話（${session}）の claude は thread.json の terminal（${recorded}）で動いていますが、起動引数の prompt のパスがこの thread の prompt（${dir}/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、古い置き場の symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。" >&2
+    else
+      echo "この thread の会話（${session}）の claude が、thread.json に記録の無い terminal（$(printf '%s' "$running" | tr '\n' ' ')）で動いているので、もう 1 本は起動していません。user に伝えて判断を仰いでください。" >&2
+    fi
     return 1
   fi
   # 再開では、前の terminal で受けた入力と報告の印を持ち越さない。最初のメッセージの hook も消すが、hook が動く前の一覧に

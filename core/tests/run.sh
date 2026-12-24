@@ -1587,6 +1587,18 @@ test_start_appends_running_threads_to_brief() {
   eq "$brief" "$(jq -r '.foreground.argv | last' "$STUB_STATE/get-t906.json")" "最初のメッセージは添えた後の brief"
 }
 
+# 古い置き場を通したパスで起動した thread も、動いている thread として brief に添える（old_place_link）
+test_start_lists_running_thread_started_via_old_place() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  old_place_link
+  argv_via_old_place t900
+  echo t901 > "$STUB_STATE/next-address"
+  start_thread >/dev/null || ng "2 本目の start が失敗"
+  [[ "$(cat "$PROJECT/threads/t002/brief.md")" == *$'\n- t001「README の修正」: worktree の記録なし\n'* ]] ||
+    ng "古い置き場を通したパスで起動した thread を載せていない: $(cat "$PROJECT/threads/t002/brief.md")"
+}
+
 # 動いている thread が無ければ、brief に何も足さない
 test_start_adds_nothing_without_running_threads() {
   open_project 2>/dev/null
@@ -2220,6 +2232,55 @@ test_message_does_not_resume_beside_unrecorded_claude() {
   fails "$BIN/message" "$PROJECT" t001 "続きをお願い"
   not_logged '"run"'
   [[ "$ERR" == *"記録の無い terminal（t900）で動いているので、もう 1 本は起動していません。"* ]] || ng "理由が出ていない: $ERR"
+}
+
+# 同じ会話の claude が thread.json の terminal で動いているのに、起動引数の prompt のパスがこの thread の prompt と実体でも一致しない
+# （thread のフォルダを移した）ので動いている thread とみなせなかったときは、「記録の無い terminal」とは言わずにそう伝え、起こさない
+test_message_tells_prompt_mismatch_on_recorded_terminal() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  local session
+  session="$(jq -r .sessionId "$PROJECT/threads/t001/thread.json")"
+  mkdir -p "$T/moved/threads/t001"
+  jq --arg moved "$T/moved/threads/t001/system-prompt.md" \
+    '.foreground.argv |= map(if type == "string" and endswith("/system-prompt.md") then $moved else . end)' \
+    "$STUB_STATE/get-t900.json" > "$STUB_STATE/argv.json"
+  mv "$STUB_STATE/argv.json" "$STUB_STATE/get-t900.json"
+  echo t901 > "$STUB_STATE/next-address"
+  : > "$STUB_LOG"
+  fails "$BIN/message" "$PROJECT" t001 "続きをお願い"
+  not_logged '"run"'
+  not_logged '"send"'
+  [[ "$ERR" == *"この thread の会話（${session}）の claude は thread.json の terminal（t900）で動いていますが、起動引数の prompt のパスがこの thread の prompt（$PROJECT/threads/t001/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、古い置き場の symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。"* ]] ||
+    ng "理由が出ていない: $ERR"
+  [[ "$ERR" != *"記録の無い terminal"* ]] || ng "記録の terminal を記録の無い terminal と出した: $ERR"
+}
+
+# project のフォルダを古い置き場（.local/hc-projects。新しい置き場への symlink）を通したパスで起動した claude も、動いているとみなす。
+# 起動引数の prompt のパスは文字列では thread・project のフォルダのパスと違うが、フォルダの実体が同じ
+old_place_link() {
+  ln -s local-projects "$REPO/.local/hc-projects"
+}
+# <terminal> の claude の起動引数のうち、新しい置き場を指す文字列を、古い置き場を通したパスに書き換える
+argv_via_old_place() { # <terminal>
+  jq '.foreground.argv |= map(if type == "string" then sub("/\\.local/local-projects/"; "/.local/hc-projects/") else . end)' \
+    "$STUB_STATE/get-$1.json" > "$STUB_STATE/argv.json"
+  mv "$STUB_STATE/argv.json" "$STUB_STATE/get-$1.json"
+  jq -e --arg old "$REPO/.local/hc-projects/" 'any(.foreground.argv[]; type == "string" and startswith($old))' "$STUB_STATE/get-$1.json" >/dev/null ||
+    ng "古い置き場を通したパスにしていない: $(cat "$STUB_STATE/get-$1.json")"
+}
+
+# 動いている thread には、--resume で起こし直さずに送る
+test_message_sends_to_thread_started_via_old_place() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  old_place_link
+  argv_via_old_place t900
+  : > "$STUB_LOG"
+  "$BIN/message" "$PROJECT" t001 "案 1 で進めて" >/dev/null || ng "message が失敗"
+  logged '["hc","send","t900","<hc from=\"t100\">案 1 で進めて</hc>"]'
+  not_logged '"run"'
+  not_logged '"--resume"'
 }
 
 test_message_does_not_resume_when_session_cannot_be_checked() {
@@ -2927,6 +2988,20 @@ test_report_keeps_record_when_coordinator_is_not_claude() {
   not_logged '"send"'
   eq "blocked" "$(jq -r .status "$PROJECT/threads/t001/status.json")" "status.json"
   logged '"label","t900","report=blocked"'
+}
+
+# 古い置き場を通したパスで起動した coordinator にも報告を送る（old_place_link）
+test_report_sends_to_coordinator_started_via_old_place() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  old_place_link
+  argv_via_old_place t100
+  : > "$STUB_LOG"
+  local out
+  out="$(report_as t900 needs-you "案を選んでほしい")" || ng "report が失敗"
+  logged '["hc","send","t100","[thread t001 needs-you] 案を選んでほしい"]'
+  eq "報告を記録し、coordinator (t100) に送りました" "$out" "report の出力"
 }
 
 test_report_keeps_record_when_coordinator_terminal_is_gone() {
@@ -8294,6 +8369,18 @@ test_thread_keepalive_sends_to_thread_waiting_for_answer() {
   rm "$PROJECT/threads/t001/keepalive-due"
   "$BIN/thread-keepalive" "$PROJECT" "$PROJECT/threads/t001" || ng "補助が失敗"
   not_logged '"send"'
+  eq "t001 sent - 51 180000" "$(thread_keepalive_records)" "延長の記録"
+}
+
+# 古い置き場を通したパスで起動した thread の cache も延ばす（old_place_link）
+test_thread_keepalive_extends_thread_started_via_old_place() {
+  open_project 2>/dev/null
+  thread_keepalive_due needs-you 300
+  old_place_link
+  argv_via_old_place t900
+  : > "$STUB_LOG"
+  HC_TERMINAL_ID=t0w watch_once >/dev/null || ng "watch が失敗"
+  logged "$THREAD_KEEPALIVE_SENT"
   eq "t001 sent - 51 180000" "$(thread_keepalive_records)" "延長の記録"
 }
 

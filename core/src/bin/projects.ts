@@ -7,13 +7,10 @@
 // 入口は拡張子の無い projects（coordinator の許可の規則 Bash(<bin>/projects *) がパスを名前で指すため）で、import されたら動く。
 //
 // usage: projects <自分の project のフォルダ>
-import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename } from "node:path";
+import { isClaudeWith } from "../lib/claude-terminal.ts";
 import { compareCodePoints, findProjects, ghqRoots, isFile, visibleNames } from "../lib/find-projects.ts";
-
-const BIN = dirname(fileURLToPath(import.meta.url));
 
 // 説明が空のときに代わりに出す、最近の thread の題名の数
 const RECENT_THREADS = 3;
@@ -72,16 +69,10 @@ function recentTitles(dir: string): string[] {
   return titles;
 }
 
-// terminal の前面で、この project の prompt を渡された claude が動いているか。host の層（_host.sh）を TS に移すまでは、bash の
-// is_claude_with を呼ぶ。終了コード 1（動いていない）と 2（hc から読めなかった）は、前の bash の版と同じく「動いていない」に数える
+// terminal の前面で、この project の prompt を渡された claude が動いているか。hc から読めなかったときは、前の bash の版と同じく
+// 「動いていない」に数える
 function coordinatorAlive(terminal: string, dir: string): boolean {
-  const result = spawnSync(
-    "bash",
-    ["-c", 'source "$0" && is_claude_with "$@"', join(BIN, "_lib.sh"), terminal, `${dir}/coordinator-prompt.md`],
-    { stdio: ["ignore", "ignore", "inherit"] },
-  );
-  if (result.error) throw result.error;
-  return result.status === 0;
+  return isClaudeWith(terminal, `${dir}/coordinator-prompt.md`) === "running";
 }
 
 function coordinatorOf(config: JsonObject | null, dir: string): string {
