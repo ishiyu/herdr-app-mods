@@ -44,11 +44,16 @@ function timeLabel(date: Date, now: Date): string {
   return localDateHourMinute(date).slice(0, 10) === localDateHourMinute(now).slice(0, 10) ? localHourMinute(date) : localDateHourMinute(date);
 }
 
-// 同じ秒は「後」に含めない（status-shown-at は秒までなので、見せた秒の報告を次にもう 1 回出さない）
-function after(stamp: unknown, shownAt: Date | null, what: string): boolean {
+// 前回見せた時刻と同じ秒も「前回から」に含める。status-shown-at も報告・知らせの at も秒までなので、同じ秒を除くと、
+// 前回の読み取りの後に同じ秒のうちに書かれた 1 件がどの回にも出ない。含めると、前回の読み取りの前に同じ秒に書かれた 1 件は 2 回出る
+function since(at: Date, shownAt: Date | null): boolean {
+  return shownAt === null || at.getTime() >= shownAt.getTime();
+}
+
+function reportSince(stamp: unknown, shownAt: Date | null, what: string): boolean {
   if (shownAt === null) return true;
   if (typeof stamp !== "string") throw new Error(`${what} がありません`);
-  return parseUtcStamp(stamp).getTime() > shownAt.getTime();
+  return since(parseUtcStamp(stamp), shownAt);
 }
 
 const oneLine = (text: string): string => text.replace(/\s*\n\s*/g, " ");
@@ -71,7 +76,7 @@ export function statusText({ now, shownAt, rows, prs, notices }: StatusInput): s
   const isDone = (row: Row) => reportOf(row)?.status === "done";
 
   const finished = rows
-    .filter((row) => isDone(row) && after(reportOf(row)?.at, shownAt, `threads/${row.thread.id}/status.json の at`))
+    .filter((row) => isDone(row) && reportSince(reportOf(row)?.at, shownAt, `threads/${row.thread.id}/status.json の at`))
     .map((row) => {
       const numbers = (prs.get(row.thread.id)?.prs ?? []).map((pr) => `#${jqRaw(pr.number)}`);
       return item(row, [
@@ -110,7 +115,7 @@ export function statusText({ now, shownAt, rows, prs, notices }: StatusInput): s
     });
 
   const told = notices
-    .filter((notice) => shownAt === null || notice.at.getTime() > shownAt.getTime())
+    .filter((notice) => since(notice.at, shownAt))
     .sort((a, b) => a.at.getTime() - b.at.getTime())
     .map((notice) => [`- ${timeLabel(notice.at, now)} ${notice.kind} ${oneLine(notice.text)}`]);
 

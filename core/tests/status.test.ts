@@ -85,7 +85,7 @@ test("done 1 本・waiting 1 本・未回答の質問 1 件: 終わったもの�
   assert.deepEqual(section(second, "あなた待ち").length, 3);
 });
 
-test("status-shown-at より前と同じ秒の done は出ず、後の done だけが出る", () => {
+test("status-shown-at より前の done は出ず、同じ秒と後の done が出る", () => {
   const shownAt = new Date(Math.floor(Date.now() / 1000) * 1000 - 60 * MINUTE);
   const dir = project([
     { id: "t001", title: "前", status: { status: "done", summary: "a", at: utcStamp(new Date(shownAt.getTime() - MINUTE)) } },
@@ -93,7 +93,26 @@ test("status-shown-at より前と同じ秒の done は出ず、後の done だ�
     { id: "t003", title: "後", status: { status: "done", summary: "c", at: utcStamp(new Date(shownAt.getTime() + 1000)) } },
   ]);
   writeFileSync(join(dir, "status-shown-at"), `${utcStamp(shownAt)}\n`);
-  assert.deepEqual(section(shown(dir), "前回から終わったもの"), ["## 前回から終わったもの（1）", "- t003 停止 後", "  要約: c"]);
+  assert.deepEqual(section(shown(dir), "前回から終わったもの"), ["## 前回から終わったもの（2）", "- t003 停止 後", "  要約: c", "- t002 停止 同じ秒", "  要約: b"]);
+});
+
+// #137: status-shown-at も at も秒までなので、読み取りの後に同じ秒のうちに書かれた 1 件は at が status-shown-at と同じ値になる。
+// 1 回目が書いた値をそのまま at にして足すことで、その 1 件を時刻を差し込まずに作る
+test("1 回目の読み取りの後に同じ秒のうちに書かれた done と知らせは、2 回目の前回からに出る", () => {
+  const dir = project([{ id: "t001", title: "作業" }]);
+  const first = shown(dir);
+  assert.deepEqual(section(first, "前回から終わったもの"), ["## 前回から終わったもの（0）", "なし"]);
+  assert.deepEqual(section(first, "前回からの見張りの知らせ"), ["## 前回からの見張りの知らせ（0）", "なし"]);
+  const stamp = readFileSync(join(dir, "status-shown-at"), "utf8").trim();
+  writeFileSync(join(dir, "threads/t001/status.json"), JSON.stringify({ status: "done", summary: "直した", at: stamp }));
+  writeFileSync(join(dir, "notices.jsonl"), `${JSON.stringify({ at: stamp, kind: "pr", text: "PR #9 の CI が通りました" })}\n`);
+
+  const second = shown(dir);
+  assert.deepEqual(section(second, "前回から終わったもの"), ["## 前回から終わったもの（1）", "- t001 停止 作業", "  要約: 直した"]);
+  assert.deepEqual(section(second, "前回からの見張りの知らせ"), [
+    "## 前回からの見張りの知らせ（1）",
+    `- ${label(new Date(stamp))} pr PR #9 の CI が通りました`,
+  ]);
 });
 
 test("--peek は見せた時刻を書かないので、2 回目も終わったものが出る", () => {
@@ -131,7 +150,7 @@ test("done の thread の prs.json に OPEN の PR があれば取り込み待�
   assert.equal(section(out, "前回から終わったもの").includes("  PR: #50・#51・#49"), true);
 });
 
-test("見張りの知らせは status-shown-at より後のものだけを古い順に出す", () => {
+test("見張りの知らせは status-shown-at と同じ秒か後のものだけを古い順に出す", () => {
   const shownAt = new Date(Math.floor(Date.now() / 1000) * 1000 - 60 * MINUTE);
   const at = (minutes: number) => utcStamp(new Date(shownAt.getTime() + minutes * MINUTE));
   const dir = project([]);
@@ -147,7 +166,8 @@ test("見張りの知らせは status-shown-at より後のものだけを古い
   );
   const fmt = (minutes: number) => label(new Date(shownAt.getTime() + minutes * MINUTE));
   assert.deepEqual(section(shown(dir), "前回からの見張りの知らせ"), [
-    "## 前回からの見張りの知らせ（2）",
+    "## 前回からの見張りの知らせ（3）",
+    `- ${fmt(0)} pr 同じ秒の知らせ`,
     `- ${fmt(10)} pr 後の知らせ 1`,
     `- ${fmt(20)} cloud 後の知らせ 2`,
   ]);
