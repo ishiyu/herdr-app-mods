@@ -170,7 +170,7 @@ coordinator（opus）の prompt cache が切れると、次の入力で会話の
 - 見張り（`bin/watch`）: cache を延ばす時間帯（下の「local projects の coordinator の prompt cache の延長」）の外で、coordinator の最後の応答から 50 分たち、55 分を過ぎる前で、context が 200k 以上、coordinator の hc の状態が idle か done なら、`[local-projects cache]` で始まる知らせを送る。時間帯の中では、見張りが cache を延ばすので送らない（「あと数分で切れる」が成り立たない）。知らせは user に返す 1 行を含み、ほかの作業をしないよう求める。知らせのターンで cache は 1 時間延びるので、user が戻ってから承認しても温かいうちに引き継げる。55 分を過ぎたら送らない（知らせのターンが書き直しを払う）。coordinator の会話の記録を読むのは、最後に読んだ応答から 50 分たつ時刻だけで、ほかの周期はプロセスを起動しない（その間に新しい応答があっても、その 50 分後はもっと後なので見逃さない）。記録の更新時刻では決めない。Claude Code は止まっている会話の記録も先頭の metadata の行を書き直し、行が増えないまま更新時刻が進む（最後の応答の約 41 分後に進んだ例がある）ので、更新時刻で 50 分を数えると機会を見送る
 - `bin/report`: `waiting` でない報告を送るとき、coordinator の context が 200k 以上なら、報告の行の末尾に `[local-projects cache]` の添え書き（報告を扱った後に添える 1 行）を付ける。user がその場にいる作業の区切りで提案させるため。coordinator の会話の大きさが取れなくても報告は送る
 - 同じ会話で提案を重ねない: 提案した会話の id と context を project の `handoff-proposed` に書き、見張りと `report` で共有する。同じ会話では、前の提案から context が 50k 以上増えるまで提案しない。`/clear` で会話が変われば数え直す
-- 閾値は `bin/watch` の `CACHE_NOTICE_IDLE_MIN`・`CACHE_NOTICE_LATEST_MIN`・`CACHE_NOTICE_MIN_TOKENS`、`bin/report` の `HANDOFF_PROPOSE_MIN_TOKENS`、`bin/_lib.sh` の `HANDOFF_PROPOSE_STEP_TOKENS`
+- 閾値は `lib/keepalive.ts` の `IDLE_MIN`・`LATEST_MIN`、`bin/watch.ts` の `CACHE_NOTICE_MIN_TOKENS`、`bin/report` の `HANDOFF_PROPOSE_MIN_TOKENS`、`lib/handoff-proposal.ts` の `HANDOFF_PROPOSE_STEP_TOKENS`
 - 効くのは、SessionStart hook を渡した `open` で開き直した coordinator から（`--new` は要らない。知らせの本文が何をするかを伝えるので、前の prompt のままの会話でも動く）。開き直すと見張りも新しいコードに入れ替わる
 
 ## local projects の coordinator・thread の prompt cache の延長

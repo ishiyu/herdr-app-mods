@@ -8057,51 +8057,7 @@ keepalive_due() {
   claude_screen "" > "$STUB_STATE/read-screen"
 }
 
-test_keepalive_hours_cover_weekdays_from_9_to_21() {
-  # shellcheck source=../bin/_lib.sh
-  source "$BIN/_lib.sh"
-  local weekday hhmm
-  for weekday in 1 5; do
-    for hhmm in 0900 1200 2059; do
-      hours_cover "1-5 09:00-21:00" "$weekday" "$hhmm" || ng "$weekday $hhmm が時間帯に入らない"
-    done
-    for hhmm in 0000 0859 2100 2359; do
-      ! hours_cover "1-5 09:00-21:00" "$weekday" "$hhmm" || ng "$weekday $hhmm が時間帯に入った"
-    done
-  done
-  for weekday in 6 7; do
-    ! hours_cover "1-5 09:00-21:00" "$weekday" 1200 || ng "$weekday 1200 が時間帯に入った"
-  done
-  hours_cover "$KEEPALIVE_ALWAYS" 7 2359 || ng "いつでもの時間帯に入らない"
-  ! hours_cover "$KEEPALIVE_NEVER" 1 0000 || ng "どこでもない時間帯に入った"
-}
-
-# 時間帯は手元の時刻の曜日と時刻で見る。日曜は 0 ではなく 7
-test_keepalive_weekday_hhmm_at_uses_local_time() {
-  # shellcheck source=../bin/_lib.sh
-  source "$BIN/_lib.sh"
-  # 2025-12-21T15:00:00Z は、日本時間では月曜 0:00、UTC では日曜 15:00
-  eq "1 0000" "$(TZ=Asia/Tokyo weekday_hhmm_at 1766329200)" "日本時間の曜日と時刻"
-  eq "7 1500" "$(TZ=UTC weekday_hhmm_at 1766329200)" "UTC の曜日と時刻"
-}
-
-test_keepalive_hours_reads_setting() {
-  # shellcheck source=../bin/_lib.sh
-  source "$BIN/_lib.sh"
-  keepalive_hours || ng "設定が無いと失敗した"
-  eq "1-5 09:00-21:00" "$REPLY" "設定が無いときの時間帯"
-  keepalive_hours_are $'# 土曜も延ばす\n\n1-6 08:30-22:00  # 夜は 22 時まで'
-  keepalive_hours || ng "設定を読めない"
-  eq "1-6 08:30-22:00" "$REPLY" "設定の時間帯"
-  keepalive_hours_are off
-  keepalive_hours || ng "off を読めない"
-  eq "" "$REPLY" "off の時間帯"
-  local bad
-  for bad in "" "# 説明だけ" "9:00-21:00" "1-5 9:00-21:00" "mon-fri 09:00-21:00" "1-5 09:00-21:00 余り" $'1-5 09:00-21:00\n6-7 10:00-12:00' $'off\n1-5 09:00-21:00'; do
-    keepalive_hours_are "$bad"
-    ! keepalive_hours || ng "書式の違う設定を読んだ: $bad"
-  done
-}
+# 時間帯の設定の読み方と、時間帯に入るかの判定は core/tests/keepalive.test.ts
 
 # 最後の応答から 50 分たったら、cache が切れる前に 1 回だけ延ばす入力を送り、記録に残す。引き継ぎの提案（context が 200k 以上）は送らない
 test_keepalive_sends_before_cache_expires() {
