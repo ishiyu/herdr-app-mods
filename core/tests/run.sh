@@ -9609,7 +9609,8 @@ test_pj_does_not_call_hc_directly() {
 # TS のコマンドと lib は hc を lib/host.ts からだけ起動する。別の host で動かすときに、host.ts と同じ形の実装を足せば済むように
 test_ts_calls_hc_only_through_host() {
   local found
-  found="$(grep -lE '"hc"' "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -v '/lib/host\.ts$' || true)"
+  # 引用符の種類（" ' `）に依らず、hc という名前だけの文字列を探す
+  found="$(grep -lE "[\"'\`]hc[\"'\`]" "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -v '/lib/host\.ts$' || true)"
   eq "" "$found" "hc を直接起動する TS"
 }
 

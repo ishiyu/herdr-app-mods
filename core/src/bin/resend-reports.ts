@@ -42,6 +42,17 @@ function currentAt(dir: string): string {
   }
 }
 
+// report-pending の行。一覧を作った後に、その thread の次の報告が消していたら（同じ秒の競合）、前の bash の版の
+// `read … < "$file" || true` と同じく空の行として読み、古くなった報告として扱って残りの thread の送り直しを続ける
+function pendingLines(file: string): string[] {
+  try {
+    return readFileSync(file, "utf8").split("\n");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  }
+}
+
 function main(args: string[]): number {
   if (args.length < 1 || args.length > 2 || !isFile(`${args[0]}/project.json`)) usage();
   const projectDir = resolve(args[0]);
@@ -66,7 +77,7 @@ function main(args: string[]): number {
   for (const file of files) {
     const dir = file.slice(0, file.lastIndexOf("/"));
     const id = dir.slice(dir.lastIndexOf("/") + 1);
-    const [at = "", terminal = "", line = ""] = readFileSync(file, "utf8").split("\n");
+    const [at = "", terminal = "", line = ""] = pendingLines(file);
     if (at === "" || terminal === "" || line === "" || at !== currentAt(dir)) {
       // 後の報告が coordinator に届いているか、届けるのはその報告の役目。古い報告を後から届けると、新しい報告と取り違える
       rmSync(file, { force: true });
