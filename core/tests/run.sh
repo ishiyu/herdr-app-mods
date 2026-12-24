@@ -3,14 +3,14 @@
 # 渡した引数と書いたファイルを確かめる。cleanup の git は本物を一時フォルダの repo に対して動かす。一覧の状態の判定（state.js）などは最後に bun test で流す単体テストで確かめる。
 #
 # usage: tests/run.sh [名前の一部...]   名前の一部（grep の正規表現）を渡すと、bin/ のテストのうち名前がどれかに合うものだけを動かす。
-#        CI は tests/select-tests.mjs が選んだテストを ^test_<名前>$ の形で並べて渡す。'^$' なら bin/ のテストは動かさない
+#        CI は tests/select-tests.ts が選んだテストを ^test_<名前>$ の形で並べて渡す。'^$' なら bin/ のテストは動かさない
 # shellcheck disable=SC1010  # done は report に渡す status で、シェルの done ではない
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$(cd "$HERE/../src/bin" && pwd)"
 HERDR_DIR="$(cd "$HERE/../../herdr-mod/src/bin" && pwd)"
-# herdr-mod/install.sh は repo からのパスを含む形で書く。テストの選び方（select-tests.mjs）は repo の直下からのパスで
+# herdr-mod/install.sh は repo からのパスを含む形で書く。テストの選び方（select-tests.ts）は repo の直下からのパスで
 # 参照を探すので、こう書くと、install.sh が写す中核のファイル（core/src/state.js など）の変更から install.sh のテストに届く
 HERDR_INSTALL="$HERE/../../herdr-mod/install.sh"
 
