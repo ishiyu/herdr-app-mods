@@ -2569,7 +2569,7 @@ test_thread_count_skips_question_only_rows() {
   count_thread me/tools pj threads t2 "{\"kind\":\"question\",\"startedAt\":\"$(jst_started_at 0 10 0 0)\"}"
   count_thread me/tools pj threads/.deleted t3 "{\"kind\":\"question\",\"startedAt\":\"$(jst_started_at 0 11 0 0)\"}"
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj" 1)" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj" 1)" || ng "thread-count が失敗: $out"
   [[ "$out" == *"| $(jst_label 0) | 1 | 1 |"* ]] || ng "質問だけの行を数えた: $out"
   [[ "$out" == *"- model の内数: opus 1
 "* ]] || ng "model の内数: $out"
@@ -2584,7 +2584,7 @@ test_projects_recent_threads_skip_question_only_rows() {
   count_thread me/tools pj threads t4 '{"title":"自動実装の順序","kind":"question"}'
   count_thread me/tools pj threads/.deleted t5 '{"title":"回送の範囲","kind":"question"}'
   local out
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
   [[ "$out" == *"最近の thread: 通知を足す / README を直す / 最初の調査"* ]] || ng "最近の題名: $out"
 }
 
@@ -5914,7 +5914,7 @@ test_projects_lists_projects_across_repos() {
   # notify の terminal には、coordinator が終わった後のシェルが残っている
   echo '{"address":"t300","state":"live","foreground":{"argv":["/bin/zsh","-l"]}}' > "$STUB_STATE/get-t300.json"
   local out own="$T/ghq/github.com/me/tools/.local/local-projects/pj"
-  out="$("$BIN/projects" "$own")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$own")" || ng "projects が失敗"
   # 自分の project を先頭に置き、印を付ける
   [[ "$out" == "- pj（自分）
   フォルダ: $own
@@ -5943,7 +5943,7 @@ test_projects_falls_back_to_umbrella_and_recent_threads() {
   ghq_thread acme/app notify threads t11 "購読の表を作る"
   ghq_thread acme/app notify threads t2 "最初の調査"
   local out
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
   [[ "$out" == *"- notify"*"  説明: （未設定。umbrella と最近の thread の題名で代える）
   umbrella: acme/app#12 通知を届ける
   最近の thread: 購読の表を作る / メールの文面を決める / 古い調査"* ]] || ng "代わりの説明が違う: $out"
@@ -5962,7 +5962,7 @@ test_projects_skips_symlinked_worktree_and_keeps_own_outside_ghq() {
   mkdir -p "$PROJECT"
   echo '{"name":"demo","coordinator":{}}' > "$PROJECT/project.json"
   local out
-  out="$("$BIN/projects" "$PROJECT")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$PROJECT")" || ng "projects が失敗"
   [[ "$out" == "- demo（自分）
   フォルダ: $PROJECT
   repo: repo
@@ -5984,7 +5984,7 @@ test_projects_lists_projects_under_both_place_names() {
   echo '{"name":"shop","coordinator":{}}' > "$T/ghq/github.com/acme/web/.local/local-projects/shop/project.json"
   ln -s local-projects "$T/ghq/github.com/acme/web/.local/hc-projects"
   local out rest
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "projects が失敗"
   [[ "$out" == *"- search
   フォルダ: $T/ghq/github.com/acme/app/.local/local-projects/search
   repo: acme/app
@@ -5999,6 +5999,27 @@ test_projects_lists_projects_under_both_place_names() {
   フォルダ: $T/ghq/github.com/me/tools/.local/hc-projects/pj
   repo: me/tools
 "* ]] || ng "古い名前の下の自分の project: $out"
+}
+
+# ほかの repo の project.json が壊れている・オブジェクトでない・欄の型が違っても一覧は止めず、その欄が無いとみなして出す
+test_projects_tolerates_broken_project_json() {
+  echo "$T/ghq" > "$STUB_STATE/ghq-roots"
+  ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
+  ghq_project acme/app broken '{"name":'
+  ghq_project acme/app list '[]'
+  ghq_project acme/app typed '{"name":null,"coordinator":"t1","description":3}'
+  local out
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗: $out"
+  local name
+  for name in broken list typed; do
+    [[ "$out" == *"- $name
+  フォルダ: $T/ghq/github.com/acme/app/.local/local-projects/$name
+  repo: acme/app
+  coordinator: 動いていない（terminal の記録なし）
+  説明: （未設定。umbrella と最近の thread の題名で代える）"* ]] || ng "$name の出力: $out"
+  done
+  # coordinator がオブジェクトでなければ terminal の記録なしで、hc に聞かない
+  not_logged '"get"'
 }
 
 test_projects_rejects_bad_input() {
@@ -6033,7 +6054,7 @@ test_migrate_data_dir_moves_old_place_and_links_it() {
     eq "user が書いた決まり" "$(cat "$path/repo-thread-rules.md")" "$path の下の決まり"
   done
   ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
-  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
+  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
   eq 1 "$(grep -c '^- search$' <<<"$out")" "一覧に出た search の数"
   out="$("$BIN/migrate-data-dir")" || ng "2 回目の migrate-data-dir が失敗"
   eq "" "$out" "2 回目に移したもの"
@@ -6138,7 +6159,7 @@ test_thread_count_counts_by_jst_day_and_project() {
   count_thread acme/app search threads t2 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 20 8 0 0)\"}"
   count_thread acme/infra iac threads/.deleted t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 30 8 0 0)\"}"
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
   [[ "$out" == "thread の起動本数（JST の日ごと。"*"の 14 日。全 4 project のうち、期間に起動のあった 2 project を列に出す）
 
 | 日付 | pj | search | 合計 |
@@ -6169,7 +6190,7 @@ test_thread_count_takes_days_and_keeps_empty_days() {
   count_thread me/tools pj threads t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 1 12 0 0)\"}"
   count_thread me/tools pj threads t2 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 5 12 0 0)\"}"
   local own="$T/ghq/github.com/me/tools/.local/local-projects/pj" out
-  out="$("$BIN/thread-count" "$own" 3)" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$own" 3)" || ng "thread-count が失敗: $out"
   [[ "$out" == *"の 3 日。全 1 project のうち、期間に起動のあった 1 project を列に出す）
 
 | 日付 | pj | 合計 |
@@ -6180,7 +6201,7 @@ test_thread_count_takes_days_and_keeps_empty_days() {
 | 合計 | 1 | 1 |
 "* ]] || ng "3 日の表: $out"
   [[ "$out" == *"今日を含む 0.3 本"*"今日を除く 0.3 本"* ]] || ng "期間の外の日も平均に入れる: $out"
-  out="$("$BIN/thread-count" "$own" 1)" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$own" 1)" || ng "thread-count が失敗: $out"
   [[ "$out" == *"期間に起動のあった 0 project を列に出す）
 
 | 日付 | 合計 |
@@ -6201,10 +6222,10 @@ test_thread_count_reports_unreadable_project() {
   count_thread me/tools pj threads t1 "{\"model\":\"opus\",\"startedAt\":\"$(jst_started_at 0 1 0 0)\"}"
   count_thread acme/app search threads t1 '{"startedAt":'
   local out
-  out="$("$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
+  out="$(STUB_LOG_FD9='' "$BIN/thread-count" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "thread-count が失敗: $out"
   [[ "$out" == *"| $(jst_label 0) | 1 | 1 |"* ]] || ng "読める project を数えていない: $out"
   [[ "$out" == *"
-- thread.json を読めないので数えていない project: search（jq: "*"）。数えた分だけを表にしています。このことを user に伝えてください" ]] ||
+- thread.json を読めないので数えていない project: search（t1/thread.json: "*"）。数えた分だけを表にしています。このことを user に伝えてください" ]] ||
     ng "読めない project の理由: $out"
 }
 
