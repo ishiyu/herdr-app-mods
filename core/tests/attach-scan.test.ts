@@ -49,17 +49,22 @@ test("上限が 0 なら、空のフォルダは通り、ファイルが 1 つ�
   assert.equal(scanned.files, 1);
 });
 
-// .env とシンボリックリンクを 1 つのフォルダに置くと、どこで止まるかが名前の並びで変わるので、フォルダを分ける
+// .env とシンボリックリンクを 1 つのフォルダに置くと、どこで止まるかが名前の並びで変わるので、フォルダを分ける。
+// 名前の並びはファイルシステム任せなので、どのサブフォルダにも .env を置き、.env で止めれば最初のサブフォルダで止まって 6 個に届かないようにする
 test("上限の内なら、.env の名前のものを返し、見回りは止めない", () => {
   const root = scratchDir();
-  writeFileSync(join(root, "a.md"), "a");
-  mkdirSync(join(root, "sub"));
-  writeFileSync(join(root, "sub", ".env.local"), "SECRET=1");
+  const envs: string[] = [];
+  for (const sub of ["a", "b", "c"]) {
+    mkdirSync(join(root, sub));
+    writeFileSync(join(root, sub, "f.md"), "a");
+    writeFileSync(join(root, sub, ".env.local"), "SECRET=1");
+    envs.push(join(root, sub, ".env.local"));
+  }
   const scanned = scanDir(root, 100);
   assert.equal(scanned.over, false);
-  assert.equal(scanned.env, join(root, "sub", ".env.local"));
+  assert.ok(scanned.env !== null && envs.includes(scanned.env), `env=${scanned.env}`);
   assert.equal(scanned.other, null);
-  assert.equal(scanned.files, 2);
+  assert.equal(scanned.files, 6);
 });
 
 test("上限の内なら、シンボリックリンクを通常のファイルでないものとして返す", () => {
