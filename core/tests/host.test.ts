@@ -343,6 +343,13 @@ test("hostEvents の stop は、流し続ける hc をその子までまとめ�
   assert.equal(await gone(pid), true, "hc の子が残った");
 });
 
+// pj ls は、この reject も host から読めなかった・受けられなくなった失敗として 1 行の理由にする（pj-ls.ts の listOnce・listForever）
+test("hc を起動できなければ、hostTerminals と hostEvents の done は失敗を返さずに reject する", async () => {
+  process.env.PATH = mkdtempSync(join(tmpdir(), "no-hc-"));
+  await assert.rejects(hostTerminals(["t1"], 5000), { code: "ENOENT" });
+  await assert.rejects(hostEvents(() => {}).done, { code: "ENOENT" });
+});
+
 // --- hc の行の読み替え
 
 const P = "/repo/.local/local-projects/p";

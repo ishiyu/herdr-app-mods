@@ -194,7 +194,8 @@ export type TerminalsRead = { ok: true; terminals: ListTerminal[] } | { ok: fals
 // terminal のうち渡したものだけを 1 つずつ読む（読む回数は、渡した中で動いている terminal の数）。
 // 一覧に出てから読むまでに無くなった terminal は出さない。渡した terminal が 1 つも無ければ host に問い合わせない。
 // 全体で timeoutMs を過ぎたら、いま動いている host のコマンドをまとまりごと止めて失敗を返す。失敗の理由は host のコマンドが
-// stderr に出したもので、うまくいったときの stderr はどこにも出さない
+// stderr に出したもので、うまくいったときの stderr はどこにも出さない。host のコマンドを起動できない・hc get の出力が JSON で
+// ないときは、失敗を返さずに投げる（呼び出し側は reject も host から読めなかった失敗として扱う）
 export async function hostTerminals(addresses: string[], timeoutMs: number): Promise<TerminalsRead> {
   if (addresses.length === 0) return { ok: true, terminals: [] };
   const timeout = new AbortController();
@@ -228,7 +229,8 @@ async function readTerminals(addresses: string[], signal: AbortSignal): Promise<
 // host の terminal 全部の様子を、変わるたびに onChange に渡す。最初の 1 回は起動した時点の全部。終わらずに流し続け、
 // host から受けられなくなったら done が終了コードと理由で終わる。状態の変化は host から流れてくるものを受けるので、何も変わらない
 // 間は host に問い合わせない。hc events は終わらずに流し続けるものなので、hc が 0 で終わっても失敗（1）にする。
-// host のコマンドの stderr は 1 行ずつそのまま stderr に出し、最後の 1 行を理由にする。stop は host のコマンドをまとまりごと止める
+// host のコマンドの stderr は 1 行ずつそのまま stderr に出し、最後の 1 行を理由にする。stop は host のコマンドをまとまりごと止める。
+// host のコマンドを起動できなければ、done は終了コードで終わらずに reject する
 export function hostEvents(onChange: (terminals: ListTerminal[]) => void): { done: Promise<{ code: number; reason: string }>; stop(): void } {
   const child = spawnGroup(["events", "--json"]);
   const read = hcEventsReader();
