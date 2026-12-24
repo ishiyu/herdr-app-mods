@@ -52,7 +52,8 @@ repo_checkout_of() { # <フォルダ>
 # project の Claude の設定フォルダ（project.json の claudeConfigDir。bin/open の --config-dir が書く）を REPLY に入れる。
 # 欄が無ければ空で、既定のアカウントを表す。既定のアカウントには CLAUDE_CONFIG_DIR を付けない。~/.claude を明示して付けても、
 # Claude Code は Keychain の認証の項目の名前を変え（変数があるとフォルダのパスから作る）、ログインが見えなくなる。
-# project.json を読めなければ失敗する
+# project.json を読めなければ失敗する。
+# ここから use_claude_config_of までは、report（bun）が core/src/lib/claude-config.ts の写しを使うので、変えるときは両方を直す
 claude_config_dir_of() { # <project のフォルダ>
   REPLY="$(jq -r '.claudeConfigDir // empty' "$1/project.json")"
 }
@@ -111,7 +112,9 @@ claude_with_in() { # <host_get の JSON> <prompt ファイル>
 # 報告の印: thread の最後の報告の後に、続きの依頼を受けていないことを表す、thread のフォルダのファイル。中身は
 # 「<status> <報告の時刻（status.json の at）>」の 1 行。report が置き、入力を受けると bin/prompt-submitted が消し、done の後の
 # 入力に返事だけで答えたターンの終わりに bin/turn-stopped が置き直す。status.json は入力を受けても残るので、代わりにならない。
-# 一覧（state.js の groupOf）・cleanup・concurrent_threads_section が読む。名前は state.js の currentReportOf の読み手とそろえる
+# 一覧（state.js の groupOf）・cleanup・concurrent_threads_section が読む。名前は state.js の currentReportOf の読み手とそろえる。
+# ここから INPUT_SIZE_FILE までと、current_report_of から show_report_or_warn までは、report・prompt-submitted・turn-stopped-judge（bun）が
+# core/src/lib/report-mark.ts の写しを使うので、変えるときは両方を直す
 CURRENT_REPORT_FILE=report-current
 # thread が最後に受けた入力の id を書くファイル（bin/prompt-submitted が書く）。bin/turn-stopped が、判定の間に次の入力が来たかを見る。
 # cleanup は、これがあれば入力で印が消える版の hook が動いた thread とみて、terminal が無くても印で続きの依頼を見分ける
@@ -127,7 +130,9 @@ INPUT_SIZE_FILE=input-transcript-size
 # 知らせ（<task-notification>）と、見張りが cache を延ばす入力（[project-threads keepalive] か [local-projects keepalive]。
 # bin/thread-keepalive）は、bin/prompt-submitted が印を消さない入力なので数えない。bin/turn-stopped は user の行だけを
 # 数える（queued_command を数えると、作業中に送った質問に同じターンで返事だけで答えたときに done を付け直すが、そのターンの
-# 前に使ったツールで続きの作業と見分けられない）
+# 前に使ったツールで続きの作業と見分けられない）。
+# report・turn-stopped-judge（bun）は core/src/lib/transcript.ts の写し（inputText・fromHuman・humanUserLine・humanInput）を使うので、
+# 変えるときは両方を直す
 # shellcheck disable=SC2016  # jq の式
 HUMAN_INPUT_JQ_DEFS='
   def input_text:
@@ -259,7 +264,8 @@ data_dir_of() { # <repo>
 
 # hc の draft_wait の既定値（秒）。hc send は、人の書きかけがあると、人がそれを送るか消すまで、最後の打鍵からこの秒数まで待つ。
 # user が ~/.config/herdr-core/config.toml の draft_wait を延ばしたら、ここも合わせる。短いままだと、退避した後も hc send が
-# 待ち続け、その間に人が新しく打って送ると、claude が戻した書きかけに本文がつながる
+# 待ち続け、その間に人が新しく打って送ると、claude が戻した書きかけに本文がつながる。
+# ここから send_keeping_draft までは、report・resend-reports（bun）が core/src/lib/claude-terminal.ts の写しを使うので、変えるときは両方を直す
 DRAFT_WAIT_SEC=60
 # 入力欄を見直す間隔（秒）
 DRAFT_POLL_SEC=2
@@ -383,7 +389,8 @@ send_now_keeping_draft() { # <terminal> <本文>
 # 会話の記録ファイルのパスを返す。無ければ失敗する。
 # 場所は作業フォルダから作る名前の規則に依存させず、会話の id で探す。
 # 設定フォルダは、ここと render-prompt.ts の auto-memory の索引・with_kept_skills のどれも CLAUDE_CONFIG_DIR から引く。
-# project が設定フォルダを持つときは、呼び出すスクリプトが先に use_claude_config_of で入れておく
+# project が設定フォルダを持つときは、呼び出すスクリプトが先に use_claude_config_of で入れておく。
+# TS の写しは core/src/lib/transcript.ts の transcriptOf。変えるときは両方を直す
 transcript_of() { # <会話の id>
   local file
   for file in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do
@@ -410,7 +417,8 @@ turn_ended() { # <会話の id>
 # 会話の context の大きさ（トークン数）。本体の会話の最後の assistant の行の usage の入力側の和で、
 # claude の statusline の total_input_tokens・/context と同じ値になる。上限（context の窓）は記録に無いので返さない。
 # 記録には 1 行が数 MB の行（api-request-blob・user）があるので、末尾の固定バイト数では読まず、assistant の行だけを拾う。
-# 和が 0 の行は context の大きさを表さないので数えない。取れなければ失敗する
+# 和が 0 の行は context の大きさを表さないので数えない。取れなければ失敗する。
+# TS の写しは core/src/lib/transcript.ts の contextTokensOf。変えるときは両方を直す
 context_tokens_of() { # <会話の id>
   local file
   file="$(transcript_of "$1")" || return 1
@@ -453,7 +461,8 @@ last_line_epoch() { # <会話の記録>
     | max | numbers | floor'
 }
 
-# トークン数を claude の statusline と同じ丸めで書く（150k、94.4k、901）。state.js の contextLabel と揃える
+# トークン数を claude の statusline と同じ丸めで書く（150k、94.4k、901）。state.js の contextLabel と揃える。
+# TS の写しは core/src/lib/handoff-proposal.ts の formatTokens。変えるときは両方を直す
 format_tokens() { # <トークン数>
   jq -nr --argjson t "$1" 'if $t >= 100000 then "\($t / 1000 | round)k" elif $t >= 1000 then "\($t / 100 | round / 10)k" else "\($t)" end'
 }
@@ -516,6 +525,7 @@ cloud_watch_source() {
   esac
 }
 
+# TS の写しは core/src/lib/handoff-proposal.ts の coordinatorSessionOf。変えるときは両方を直す
 coordinator_session_of() { # <project のフォルダ>
   REPLY=""
   [[ -f "$1/coordinator-session" ]] || return 1
@@ -524,7 +534,8 @@ coordinator_session_of() { # <project のフォルダ>
 }
 
 # coordinator に引き継ぎを提案させる知らせ（bin/watch）と報告への添え書き（bin/report）が共有する決まり。
-# 同じ会話では、前の提案から context がこれだけ増えるまで次の提案を出さない。断られた提案を、作業が進むまで繰り返さないため
+# 同じ会話では、前の提案から context がこれだけ増えるまで次の提案を出さない。断られた提案を、作業が進むまで繰り返さないため。
+# ここから handoff_proposal_line までは、report（bun）が core/src/lib/handoff-proposal.ts の写しを使うので、変えるときは両方を直す
 HANDOFF_PROPOSE_STEP_TOKENS=50000
 # 引き継いだ直後の coordinator の context。再開のターン（progress と status.json を読む）の後の実測の中央値は 108k（t053）
 HANDOFF_FRESH_TOKENS=110000
@@ -624,7 +635,8 @@ turn_progress_after() { # <会話の id> <バイト数>
 
 # 会話の記録の、そのバイト数より後ろに、本体の会話の人の入力（HUMAN_INPUT_JQ_DEFS の human_input）があれば成功、無ければ 1、
 # 読めなければ 2 で返す。記録には 1 行が数 MB の行（api-request-blob）があるので、見る種類の行だけを grep で拾ってから jq で読む。
-# 書きかけの行は JSON として読めないので飛ばす
+# 書きかけの行は JSON として読めないので飛ばす。
+# TS の写しは core/src/lib/transcript.ts の humanInputAfter。変えるときは両方を直す
 human_input_after() { # <会話の記録> <バイト数>
   local found
   found="$(tail -c "+$(($2 + 1))" "$1" | { grep -E '"type":"user"|"queued_command"' || true; } |
