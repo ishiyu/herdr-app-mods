@@ -8769,6 +8769,34 @@ test_next_actions_ignores_stale_lock() {
   "$BIN/next-actions" "$PROJECT" >/dev/null || ng "古い印で止まった"
 }
 
+# claude -p を待つ間に止められても、実行中の印と走査の成否のファイルを残さない。残すと 11 分のあいだ次の実行を断る
+test_next_actions_cleans_up_when_terminated() {
+  make_next_actions_project
+  # claude -p が終わらない形。偽物の claude は関数でなくスクリプトなので、PATH の先に置いて差し替える
+  mkdir -p "$T/slow-bin"
+  cat > "$T/slow-bin/claude" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == plugin ]]; then cat "$STUB_STATE/claude-plugin-list.json"; exit 0; fi
+printf '%s\n' "$DEVFLOW_SCAN_RESULT" > "$STUB_STATE/claude-print-scan-result-path"
+while [[ ! -e "$STUB_STATE/claude-release" ]]; do /bin/sleep 0.1; done
+EOF
+  chmod +x "$T/slow-bin/claude"
+  PATH="$T/slow-bin:$PATH" "$BIN/next-actions" "$PROJECT" >/dev/null 2>&1 &
+  local pid=$! code=0 scan_result="" i
+  for ((i = 0; i < 100; i++)); do
+    [[ -s "$STUB_STATE/claude-print-scan-result-path" ]] && break
+    /bin/sleep 0.1
+  done
+  read -r scan_result < "$STUB_STATE/claude-print-scan-result-path" || ng "claude -p を起動していない"
+  [[ -d "$PROJECT/next-actions.lock" && -e "$scan_result" ]] || ng "実行中の印か走査の成否のファイルが無い"
+  kill -TERM "$pid"
+  wait "$pid" || code=$?
+  touch "$STUB_STATE/claude-release"
+  eq 143 "$code" "止められたときの終了コード"
+  [[ ! -e "$PROJECT/next-actions.lock" ]] || ng "実行中の印が残っている"
+  [[ ! -e "$scan_result" ]] || ng "走査の成否のファイルが残っている: $scan_result"
+}
+
 test_next_actions_rejects_bad_input() {
   make_next_actions_project
   fails "$BIN/next-actions"
