@@ -137,6 +137,18 @@ thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submit
 - 続きの入力が 2 件、ごく短い間に重なると見分けられない。2 件目の入力の hook が記録の大きさを測ってから 2 件目が順番待ちに入るまで（Claude Code 2.1.355 で約 40 ミリ秒）の間に、1 件目だけが thread に渡り、その時点で前の依頼を報告すると、2 件目が残っていても印が付く。その後に 2 件目を報告せずに終えるか terminal が消えると、`cleanup` の「消せる」に入りうる。2 件をまとめて順番待ちに入れた場合（間が 0.2 秒でも）は一緒に渡るので起きない
 - `cleanup` は、terminal が無い・止まっている thread でも、`input-id` があれば印で続きの依頼を見分けて残す。`input-id` の無い thread（入力で印を消す版より前に報告した）は、terminal が動いているときだけ見る
 
+## local projects の置き場の名前の変更
+
+project と repo 固有の決まりの置き場は `<repo>/.local/local-projects/`。`bin/open` は、`.local/local-projects/` があればそこを、無くて名前を変える前の置き場があればそちらを使い、どちらも無ければ `.local/local-projects/` を作る（`bin/_lib.sh` の `data_dir_of`）。置き場を移す前の repo で新しい名前の側に project や決まりの雛形を作ると、一覧と thread の prompt が新しい側の空の雛形を先に読み、user が前の置き場に書いた repo 固有の決まりが隠れるため。
+
+名前の変更の段 2 では、送る側も新しい名前にした。plugin は `pj`（command は `/pj:clear` など）、見張りと補助のスクリプトの知らせの目印は `[local-projects …]`、coordinator・thread の claude に渡すテレメトリの属性（`OTEL_RESOURCE_ATTRIBUTES`）の鍵は `local_projects.project`・`local_projects.thread`・`local_projects.role`。受け取る側は前の名前も受け付ける（段 3 の #38 で外す）。
+
+取り込んだ後に user が行うこと:
+
+1. `core/src/bin/migrate-data-dir --dry-run` で、置き場を移す repo を見る。引数を省くと `ghq root --all` の下の repo をすべて見て、repo のパスを渡すとその repo だけを見る
+2. `core/src/bin/migrate-data-dir` を流す。repo ごとに前の名前の置き場を `.local/local-projects` へ移し、前の名前を `local-projects` への相対の symlink にする。前のパスを書いた会話の記録・memory・prompt は書き換えず、symlink を通して読ませる。worktree の `.local`（元の checkout の `.local` への symlink）は元の checkout と同じものとして 1 回だけ扱う。既に symlink になっている repo は飛ばすので、何度流してもよい。両方の名前が実体のフォルダの repo は触らずに理由を出し、ほかの repo を移してから 1 で終わる。中身を 1 つにまとめ、前の名前のフォルダを消してから流し直す
+3. 動いている coordinator をすべて、「終わらせて」と頼んで終え（取り込む前に開いた coordinator は前の名前の plugin を読み込んでいるので、新しい command の名前は通らない）、`pj open <名前> --new` で開き直す。`--new` が要るのは、置き場を移すと coordinator の作業フォルダのパスが変わり、`--continue` が前の会話を見つけられないため。開き直すと見張りも起動し直し、前の名前の目印の知らせは届かなくなる
+
 ## local projects の報告の印の版の入れ替え
 
 報告の印をファイル（`report-current`）で持つ版と、hc のラベルだけで持つ前の版を入れ替える手順。coordinator と thread は main の checkout の `bin/` を直接使うので、main を変えた瞬間に、動いている thread の全部に効く。衝突の解消や revert のやり直しは main の checkout で行わず、作業用の worktree で済ませてから取り込む。見張り・coordinator・thread の開き直しは、どの向きでも要らない。
