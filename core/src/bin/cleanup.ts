@@ -103,7 +103,7 @@ import { compareCodePoints, isDirectory, visibleNames } from "../lib/find-projec
 import { hostGet, hostKillCaptured, hostRemoveCaptured } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
-import { isFileOrThrow } from "../lib/project-config.ts";
+import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { currentReportOf, firstLineOf, INPUT_ID_FILE } from "../lib/report-mark.ts";
 import { isBlank } from "../lib/text.ts";
 import { turnEnded } from "../lib/transcript.ts";
@@ -485,11 +485,14 @@ class Cleanup {
   readonly projectDir: string;
   readonly deletedMode: boolean;
   readonly discardMode: boolean;
+  // thread の terminal を止めるときに hc へ呼び出し元として渡す terminal（removeThread）。空なら渡さない
+  readonly coordinatorTerminal: string;
 
-  constructor(projectDir: string, deletedMode: boolean, discardMode: boolean) {
+  constructor(projectDir: string, deletedMode: boolean, discardMode: boolean, coordinatorTerminal: string) {
     this.projectDir = projectDir;
     this.deletedMode = deletedMode;
     this.discardMode = discardMode;
+    this.coordinatorTerminal = coordinatorTerminal;
     this.deletedDir = `${projectDir}/threads/.deleted`;
     this.listed = `${projectDir}/${deletedMode ? "cleanup-deleted-listed" : "cleanup-listed"}`;
     this.lockDir = `${projectDir}/cleanup.lock`;
@@ -836,7 +839,9 @@ class Cleanup {
       if (!deleted.ok) return { removed: false, outcome: `残した: ブランチ ${w.branch} を消せない: ${headChars(deleted.out, 200)}` };
     }
     if (j.terminalState === "live") {
-      const killed = hostKillCaptured(j.terminal);
+      // thread は coordinator の terminal を親として起動しているので、親が止めた扱いにさせ、片付けで止めた thread の「exited」の
+      // 知らせを coordinator に届かせない。引き継ぎの補助など coordinator でない terminal から呼ばれても同じにする
+      const killed = hostKillCaptured(j.terminal, this.coordinatorTerminal);
       if (!killed.ok) return { removed: false, outcome: `残した: terminal ${j.terminal} を終わらせられない: ${headChars(killed.output, 200)}` };
     }
     if (j.terminalState !== "") {
@@ -1586,6 +1591,9 @@ async function main(args: string[]): Promise<number> {
   if (mode !== "ids") rest = rest.slice(1);
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
   useClaudeConfigOf(projectDir);
+  // 起動の直後に 1 回だけ読む。止める直前に読み直すと、起動の後に project.json が書き換えられたとき、worktree を消した後に
+  // 投げて終わる経路ができるため。project.json は上の useClaudeConfigOf が先に読み、読めなければそこで終わっている
+  const coordinatorTerminal = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
   // 終わるとき（成功・失敗・シグナル）に、要約の一時フォルダと、取った lock を消す。process.exit も exit を通る
   process.on("exit", () => {
     if (summaryDir !== null) rmSync(summaryDir, { recursive: true, force: true });
@@ -1595,7 +1603,7 @@ async function main(args: string[]): Promise<number> {
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     process.on(signal, () => process.exit(128 + constants.signals[signal]));
   }
-  const cleanup = new Cleanup(projectDir, mode === "deleted", mode === "discard");
+  const cleanup = new Cleanup(projectDir, mode === "deleted", mode === "discard", coordinatorTerminal);
   switch (mode) {
     case "deleted":
       return rest.length === 0 ? cleanup.listDeleted() : cleanup.pruneDeleted(rest);

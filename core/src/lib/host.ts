@@ -193,18 +193,22 @@ export function hostRemove(terminal: string): HostDone {
 
 // host のコマンドの stdout と stderr を受け、失敗したときだけ返す（うまくいったときの出力は捨てる）。stdout に流すと、hc kill が
 // stdout に書く止めた terminal の JSON が、呼び出し側（cleanup）の出力に混ざるため。出力は $(… 2>&1) と同じく末尾の改行を落とす。
-// stdout と stderr は別のパイプで受けるので、stdout の後に stderr を並べる（出た順は保たない）
+// stdout と stderr は別のパイプで受けるので、stdout の後に stderr を並べる（出た順は保たない）。caller は hostKillCaptured の説明のとおり
 export type HostCaptured = { ok: true } | { ok: false; code: number; output: string };
-function hcCaptured(args: string[]): HostCaptured {
-  const result = spawnSync("hc", args, { stdio: ["inherit", "pipe", "pipe"], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER });
+function hcCaptured(args: string[], caller?: string): HostCaptured {
+  const env = caller === undefined || caller === "" ? process.env : { ...process.env, HC_TERMINAL_ID: caller };
+  const result = spawnSync("hc", args, { stdio: ["inherit", "pipe", "pipe"], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER, env });
   if (result.error) throw result.error;
   const code = result.status ?? 128 + (constants.signals[result.signal as NodeJS.Signals] ?? 0);
   return code === 0 ? { ok: true } : { ok: false, code, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.replace(/\n+$/, "") };
 }
 
-// hostKill と同じく中のプログラムを終わらせ、失敗したら host の出力を返す
-export function hostKillCaptured(terminal: string): HostCaptured {
-  return hcCaptured(["kill", terminal]);
+// hostKill と同じく中のプログラムを終わらせ、失敗したら host の出力を返す。
+// caller は、hc に呼び出し元とみなさせる terminal（この 1 回の hc kill の HC_TERMINAL_ID）。hc は呼び出し元を HC_TERMINAL_ID で決め、
+// 親が自分で止めた子の終了だけを親に「exited」と知らせない。止める terminal の親を渡すと、ほかの terminal から止めても
+// 親が止めた扱いになり、親に知らせが届かない。省けば（空の文字列も）、このコマンドの環境のまま呼ぶ
+export function hostKillCaptured(terminal: string, caller?: string): HostCaptured {
+  return hcCaptured(["kill", terminal], caller);
 }
 
 // hostRemove と同じく終わった terminal を消し、失敗したら host の出力を返す

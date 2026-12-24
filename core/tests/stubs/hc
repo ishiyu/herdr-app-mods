@@ -32,6 +32,7 @@
 #   read-screens/        hc read が呼ばれた回数（記録を空にしてから数える）番目のファイル（名前の順）を出す。足りなければ最後のファイル。
 #                        read-screen より優先する。どちらの画面でも、{n} はその回数に置き換える（打ち続けている入力欄を作れる）
 # send は送り手の HC_TERMINAL_ID を ["send-from", ...] の 1 行で記録に足す
+# kill は止めた側の HC_TERMINAL_ID を ["kill-from", ...] の 1 行で記録に足す
 # kill は get-<terminal>.json の state を finished に、rm は live でなければ get-<terminal>.json を消す。
 # label は get-<terminal>.json の labels に書く（値が空なら消す）
 #
@@ -253,6 +254,8 @@ hc() (
       fi
       ;;
     kill)
+      # 本物は、親の terminal から止めた子の終了を親に知らせない。止めた側の terminal を記録する
+      stub_log kill-from "${HC_TERMINAL_ID:-}"
       if [[ -f "$STUB_STATE/kill-fails" ]]; then
         echo '{"error":{"kind":"io"}}'
         exit 1
