@@ -219,7 +219,7 @@ SUMMARY_TIMEOUT=120
 # 要約 1 本の費用の上限（ドル）。数十 KB の写しなら $0.01〜0.05 の見込みで、大きすぎる写しを渡したときの歯止め
 SUMMARY_BUDGET=0.3
 SUMMARY_MODEL=haiku
-SUMMARY_PROMPT='あなたは project-threads の bin/cleanup から非対話で呼ばれ、片付ける thread の要約を Markdown で書きます。ツールは使えません。
+SUMMARY_PROMPT='あなたは local projects の bin/cleanup から非対話で呼ばれ、片付ける thread の要約を Markdown で書きます。ツールは使えません。
 入力は、thread への依頼（brief.md）と、thread が作業の区切りごとに残した報告の写し（古い順）です。thread は報告のたびに前の内容を書き直すことがあり、この要約を書いた後に、最後の写しのほかは消えます。途中の写しにしか無い調査の結果・選択肢・決定を残すことが目的です。
 
 次の 4 つの節だけを、この順に、見出しを変えずに書きます。

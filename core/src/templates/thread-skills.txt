@@ -1,5 +1,5 @@
 # thread の skill の一覧で、説明を残す skill。user が手で書く。
-# ~/.config/project-threads/thread-skills.txt に置く。無ければ、thread を起動するときにこの雛形から作る。
+# ~/.config/local-projects/thread-skills.txt に置く。無ければ、thread を起動するときにこの雛形から作る。
 # 載せていない skill は、説明を出さずに名前だけになる（新しく足した skill・repo の .claude/skills の skill も、載せるまでは名前だけ）。
 # 1 行に 1 つ skill の名前を書く。# から後ろと空行は読まない。名前が 1 つも無ければ、どの skill も名前だけになる。
 # 名前は skill のフォルダの名前（SKILL.md の front matter の name ではない）。claude.ai から同期される skill は anthropic-skills:<名前>。

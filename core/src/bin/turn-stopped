@@ -13,7 +13,8 @@
 # 古い質問の要約を出し直す。
 #
 # 人の入力は、記録の本体の user の行のうち、isMeta でなく、本文（文字列か text の塊）があり、bin/prompt-submitted が印を
-# 消さない入力（バックグラウンドの作業の終わりの知らせ <task-notification>、見張りが cache を延ばす [project-threads keepalive]）で
+# 消さない入力（バックグラウンドの作業の終わりの知らせ <task-notification>、見張りが cache を延ばす [project-threads keepalive] か
+# [local-projects keepalive]）で
 # ないもの（_lib.sh の HUMAN_INPUT_JQ_DEFS の human_user_line）。延ばす入力を人の入力に数えると、続きの作業で印が消えたままの done の thread が、延ばす入力に「.」だけを返した
 # ターンで done に戻る。
 # 入力は claude が stdin に渡す JSON（transcript_path に会話の記録のパス、last_assistant_message にターンの最後の返事の文。

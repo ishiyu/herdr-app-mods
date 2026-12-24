@@ -7,7 +7,8 @@
 # 消さない。この入力でも hook は動く（Claude Code 2.1.337 で実測）が、人や coordinator からの続きの依頼ではない。消すと、
 # done を報告した後に知らせが届いた thread が、一覧で未報告（待ち）に出て、cleanup でも「done の後に追加の依頼」として残る
 # （m-ai-player の t084。coordinator が許可待ちで報告が届かず、報告の送り直しをバックグラウンドで回し、その終わりの知らせで消えた）。
-# 見張りが prompt cache を延ばすために送る入力（[project-threads keepalive] で始まる。bin/thread-keepalive）でも、同じ理由で消さない。
+# 見張りが prompt cache を延ばすために送る入力（[project-threads keepalive] か [local-projects keepalive] で始まる。bin/thread-keepalive）
+# でも、同じ理由で消さない。目印は古い形と新しい形の両方を受け付ける（送る側が新しい形に移る間、どちらも届く）。
 #
 # 消す前に、入力の id を input-id に書く。前のターンの判定を後ろのプロセスで行う bin/turn-stopped が、
 # 次の入力が来ていることを見分け、作業中の thread に done を付けない。順番を逆にすると、消した後・書く前に bin/turn-stopped が
@@ -29,7 +30,7 @@ DIR="${CLAUDE_PROJECT_DIR:?}"
 
 input="$(cat)"
 prompt="$(jq -r '.prompt // empty' <<<"$input")"
-if [[ "$prompt" == "<task-notification>"* || "$prompt" == "[project-threads keepalive]"* ]]; then
+if [[ "$prompt" == "<task-notification>"* || "$prompt" == "[project-threads keepalive]"* || "$prompt" == "[local-projects keepalive]"* ]]; then
   exit 0
 fi
 prompt_id="$(jq -r '.prompt_id // empty' <<<"$input")"

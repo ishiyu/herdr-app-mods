@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// project の thread の一覧を、terminal の中で動く画面として出す。herdr-app の mod の project-threads の一覧の代わり。
+// project の thread の一覧を、terminal の中で動く画面として出す。herdr-app の mod の local projects の一覧の代わり。
 //
 // usage: node main.mjs <project のフォルダ>
 //

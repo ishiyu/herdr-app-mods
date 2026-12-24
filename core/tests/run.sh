@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# project-threads のテスト。bin/ のスクリプトは hc・claude・herdr-app・gh を偽物（stubs/）に差し替えて、
+# local projects のテスト。bin/ のスクリプトは hc・claude・herdr-app・gh を偽物（stubs/）に差し替えて、
 # 渡した引数と書いたファイルを確かめる。cleanup の git は本物を一時フォルダの repo に対して動かす。一覧の状態の判定（state.js）は node のテストで確かめる。
 #
 # usage: tests/run.sh [名前の一部...]   名前の一部（grep の正規表現）を渡すと、bin/ のテストのうち名前がどれかに合うものだけを動かす。
@@ -178,15 +178,15 @@ test_open_creates_project_and_starts_coordinator() {
   [[ -f "$PROJECT/memory/MEMORY.md" && -d "$PROJECT/threads" && -d "$PROJECT/drafts" ]] || ng "フォルダが足りない"
   grep -qF "$BIN/start $PROJECT" "$PROJECT/coordinator-prompt.md" || ng "prompt の {bin} と {project} が置き換わっていない"
   ! grep -q '{bin}\|{project}\|{rules_dir}' "$PROJECT/coordinator-prompt.md" || ng "prompt に置き換え前の印が残っている"
-  grep -qF "$XDG_CONFIG_HOME/project-threads/coordinator-rules.md" "$PROJECT/coordinator-prompt.md" || ng "prompt に全 project 共通の coordinator 用の決まりが無い"
-  grep -qF "$XDG_CONFIG_HOME/project-threads/thread-rules.md" "$PROJECT/coordinator-prompt.md" || ng "prompt に全 project 共通の thread 用の決まりが無い"
+  grep -qF "$XDG_CONFIG_HOME/local-projects/coordinator-rules.md" "$PROJECT/coordinator-prompt.md" || ng "prompt に全 project 共通の coordinator 用の決まりが無い"
+  grep -qF "$XDG_CONFIG_HOME/local-projects/thread-rules.md" "$PROJECT/coordinator-prompt.md" || ng "prompt に全 project 共通の thread 用の決まりが無い"
   local rules
   for rules in repo-coordinator-rules.md repo-thread-rules.md; do
     cmp -s "$BIN/../templates/$rules" "$REPO/.local/hc-projects/$rules" || ng "repo 固有の決まりの雛形 $rules を置いていない"
   done
   # 全 project 共通の決まりは手で作る（user の ~/.config に雛形を置かない）
   for rules in rules.md coordinator-rules.md thread-rules.md; do
-    [[ ! -e "$XDG_CONFIG_HOME/project-threads/$rules" ]] || ng "全 project 共通の決まり $rules を作った"
+    [[ ! -e "$XDG_CONFIG_HOME/local-projects/$rules" ]] || ng "全 project 共通の決まり $rules を作った"
   done
   grep -qF "$BIN/next-actions $PROJECT" "$PROJECT/coordinator-prompt.md" || ng "prompt に next-actions が無い"
   grep -qF "$BIN/projects $PROJECT" "$PROJECT/coordinator-prompt.md" || ng "prompt に project の一覧が無い"
@@ -342,7 +342,7 @@ test_open_new_does_not_continue() {
 test_open_tells_reopen_command_before_claude() {
   local err
   err="$(open_project 2>&1 >/dev/null)" || ng "open が失敗"
-  [[ "$err" == *'新しい会話で開き直すときは `hc-pj demo --new`（alias が無ければ `'"$(cd "$BIN/.." && pwd)"'/bin/open demo --new`。repo の中で打つ） を打つ'* ]] ||
+  [[ "$err" == *'新しい会話で開き直すときは `pj open demo --new`（pj が無ければ `'"$(cd "$BIN/.." && pwd)"'/bin/pj open demo --new`。repo の中で打つ） を打つ'* ]] ||
     ng "開き直しのコマンドを出していない: $err"
 }
 
@@ -552,12 +552,12 @@ test_start_disables_connectors_when_project_turns_them_off() {
 # 名前は user の skill・claude.ai から同期した skill・thread のフォルダから git の最上位までの .claude/skills・覚えた名前から集め、
 # user 設定の skillOverrides にある skill は渡さない。直した内容は次に起動・再開する thread から効く
 thread_skills_file() { # <ファイルの中身>
-  mkdir -p "$XDG_CONFIG_HOME/project-threads"
-  printf '%s' "$1" > "$XDG_CONFIG_HOME/project-threads/thread-skills.txt"
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
+  printf '%s' "$1" > "$XDG_CONFIG_HOME/local-projects/thread-skills.txt"
 }
 seen_skill_names_file() { # <ファイルの中身>
-  mkdir -p "$XDG_STATE_HOME/project-threads"
-  printf '%s' "$1" > "$XDG_STATE_HOME/project-threads/thread-skill-names.txt"
+  mkdir -p "$XDG_STATE_HOME/local-projects"
+  printf '%s' "$1" > "$XDG_STATE_HOME/local-projects/thread-skill-names.txt"
 }
 skill_dir() { # <skill のフォルダ>...  SKILL.md を置く
   local d
@@ -633,7 +633,7 @@ kept'
   start_thread >/dev/null 2>&1 || ng "start が失敗"
   eq '{"dataviz":"name-only"}' "$(skill_overrides_of "$STUB_STATE/get-t900.json")" "覚えていた名前"
   eq 'dataviz kept plugin-authoring workflow-authoring' \
-    "$(tr '\n' ' ' < "$XDG_STATE_HOME/project-threads/thread-skill-names.txt" | awk '{$1=$1}1')" "覚えた名前（足したのは無かったものだけ）"
+    "$(tr '\n' ' ' < "$XDG_STATE_HOME/local-projects/thread-skill-names.txt" | awk '{$1=$1}1')" "覚えた名前（足したのは無かったものだけ）"
   echo t901 > "$STUB_STATE/next-address"
   printf 'README を直す\n' > "$T/brief.md"
   HC_TERMINAL_ID=t100 "$BIN/start" "$PROJECT" "別の作業" "$T/brief.md" >/dev/null 2>&1 || ng "2 本目の start が失敗"
@@ -647,7 +647,7 @@ test_start_warns_when_skill_names_cannot_be_remembered() {
   thread_skills_file 'kept'
   seen_skill_names_file 'dataviz
 '
-  chmod 444 "$XDG_STATE_HOME/project-threads/thread-skill-names.txt"
+  chmod 444 "$XDG_STATE_HOME/local-projects/thread-skill-names.txt"
   echo '["kept","plugin-authoring"]' > "$STUB_STATE/skill-listing"
   local err
   err="$(start_thread 2>&1 >/dev/null)" || ng "start が失敗: $err"
@@ -663,8 +663,8 @@ test_start_without_thread_skills_file_copies_template() {
   skill_dir "$CLAUDE_CONFIG_DIR/skills/dig-spec" "$CLAUDE_CONFIG_DIR/skills/dropped"
   local err
   err="$(start_thread 2>&1 >/dev/null)" || ng "start が失敗: $err"
-  cmp -s "$BIN/../templates/thread-skills.txt" "$XDG_CONFIG_HOME/project-threads/thread-skills.txt" || ng "雛形から作っていない"
-  [[ "$err" == *"雛形から $XDG_CONFIG_HOME/project-threads/thread-skills.txt を作りました"*"このことを user に 1 行で伝えてください。"* ]] ||
+  cmp -s "$BIN/../templates/thread-skills.txt" "$XDG_CONFIG_HOME/local-projects/thread-skills.txt" || ng "雛形から作っていない"
+  [[ "$err" == *"雛形から $XDG_CONFIG_HOME/local-projects/thread-skills.txt を作りました"*"このことを user に 1 行で伝えてください。"* ]] ||
     ng "作ったことの出力: $err"
   eq '{"dropped":"name-only"}' "$(skill_overrides_of "$STUB_STATE/get-t900.json")" "雛形の一覧で名前だけにする skill"
 }
@@ -686,7 +686,7 @@ test_start_with_empty_thread_skills_makes_every_skill_name_only() {
 test_start_fails_when_thread_skills_unreadable() {
   open_project 2>/dev/null
   thread_skills_file 'dig'
-  chmod 000 "$XDG_CONFIG_HOME/project-threads/thread-skills.txt"
+  chmod 000 "$XDG_CONFIG_HOME/local-projects/thread-skills.txt"
   fails start_thread
   [[ "$ERR" == *"thread を起動していません。このことを user に 1 行で伝えてください。"* ]] || ng "失敗の出力: $ERR"
   not_logged '"--outlive-parent"'
@@ -696,8 +696,8 @@ test_start_fails_when_thread_skills_unreadable() {
 # user 設定の skillOverrides の扱いは thread と同じ。repo の skill は project のフォルダを作る前でも git の最上位までたどって集める。
 # 直した一覧は次に開いたときから効く
 coordinator_skills_file() { # <ファイルの中身>
-  mkdir -p "$XDG_CONFIG_HOME/project-threads"
-  printf '%s' "$1" > "$XDG_CONFIG_HOME/project-threads/coordinator-skills.txt"
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
+  printf '%s' "$1" > "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt"
 }
 coordinator_skill_overrides() {
   jq -c '.[index("--settings") + 1] | fromjson | .skillOverrides' "$STUB_STATE/claude-args.json"
@@ -728,27 +728,43 @@ test_open_without_coordinator_skills_file_copies_template() {
   skill_dir "$CLAUDE_CONFIG_DIR/skills/dropped"
   local err
   err="$(open_project 2>&1 >/dev/null)" || ng "open が失敗: $err"
-  cmp -s "$BIN/../templates/coordinator-skills.txt" "$XDG_CONFIG_HOME/project-threads/coordinator-skills.txt" || ng "雛形から作っていない"
-  [[ "$err" == *"雛形から $XDG_CONFIG_HOME/project-threads/coordinator-skills.txt を作りました"*"open <name> --new で開き直した会話から効きます"* ]] ||
+  cmp -s "$BIN/../templates/coordinator-skills.txt" "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt" || ng "雛形から作っていない"
+  [[ "$err" == *"雛形から $XDG_CONFIG_HOME/local-projects/coordinator-skills.txt を作りました"*"open <name> --new で開き直した会話から効きます"* ]] ||
     ng "作ったことの出力: $err"
   eq '{"dropped":"name-only"}' "$(coordinator_skill_overrides)" "雛形の一覧で名前だけにする skill"
+}
+
+# 取り込みの日に user が設定のフォルダを新しい名前（local-projects）へ移し、古い名前（project-threads）をそれへの symlink にする。
+# その形で開いて thread を起動しても、雛形から作る処理は user が書いた一覧を上書きしない
+test_open_keeps_skills_files_in_renamed_config_dir() {
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
+  echo "kept-by-coordinator" > "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt"
+  echo "kept-by-thread" > "$XDG_CONFIG_HOME/local-projects/thread-skills.txt"
+  ln -s local-projects "$XDG_CONFIG_HOME/project-threads"
+  local err
+  err="$(open_project 2>&1 >/dev/null)" || ng "open が失敗: $err"
+  start_thread >/dev/null 2>>"$T/start-err" || ng "start が失敗: $(cat "$T/start-err")"
+  eq "kept-by-coordinator" "$(cat "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt")" "coordinator の skill の一覧"
+  eq "kept-by-thread" "$(cat "$XDG_CONFIG_HOME/local-projects/thread-skills.txt")" "thread の skill の一覧"
+  [[ "$err$(cat "$T/start-err")" != *"雛形から"* ]] || ng "雛形から作った: $err$(cat "$T/start-err")"
+  [[ -L "$XDG_CONFIG_HOME/project-threads" ]] || ng "古い名前の symlink を置き換えた"
 }
 
 # 読めない・作れないときは、黙って飛ばさず、project も作らずに止め、user の対応を出す
 test_open_fails_when_coordinator_skills_unreadable() {
   coordinator_skills_file 'kept'
-  chmod 000 "$XDG_CONFIG_HOME/project-threads/coordinator-skills.txt"
+  chmod 000 "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt"
   fails open_project
-  [[ "$ERR" == *"coordinator の skill の一覧を組み立てられない（$XDG_CONFIG_HOME/project-threads/coordinator-skills.txt・"*"coordinator を起動していません。読めないファイルを直してから、open をもう一度実行してください。"* ]] ||
+  [[ "$ERR" == *"coordinator の skill の一覧を組み立てられない（$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt・"*"coordinator を起動していません。読めないファイルを直してから、open をもう一度実行してください。"* ]] ||
     ng "失敗の出力: $ERR"
   [[ ! -e "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動した"
   [[ ! -e "$PROJECT" ]] || ng "project を作った"
 }
 test_open_fails_when_coordinator_skills_cannot_be_created() {
   mkdir -p "$XDG_CONFIG_HOME"
-  : > "$XDG_CONFIG_HOME/project-threads"
+  : > "$XDG_CONFIG_HOME/local-projects"
   fails open_project
-  [[ "$ERR" == *"（$XDG_CONFIG_HOME/project-threads/coordinator-skills.txt）を雛形から作れないので、coordinator を起動していません。作れない理由を直してから、open をもう一度実行してください。"* ]] ||
+  [[ "$ERR" == *"（$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt）を雛形から作れないので、coordinator を起動していません。作れない理由を直してから、open をもう一度実行してください。"* ]] ||
     ng "失敗の出力: $ERR"
   [[ ! -e "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動した"
   [[ ! -e "$PROJECT" ]] || ng "project を作った"
@@ -1252,6 +1268,8 @@ test_report_marks_after_last_input_reaches_transcript() {
     transcript_lines notice meta "human:[project-threads keepalive] 見張りの入力"
     jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "<task-notification>\n<task-id>b1</task-id>\n</task-notification>", commandMode: "task-notification"}}'
     jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "[project-threads keepalive] 見張りの入力", commandMode: "prompt"}}'
+    transcript_lines "human:[local-projects keepalive] 見張りの入力"
+    jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "[local-projects keepalive] 見張りの入力", commandMode: "prompt"}}'
     jq -nc '{type: "user", isSidechain: true, promptId: "id:sub", message: {role: "user", content: "subagent への指示"}}'
   } >> "$transcript"
   report_as t900 needs-you "どちらにしますか" >/dev/null || ng "report が失敗"
@@ -1420,7 +1438,7 @@ test_open_and_start_write_multibyte_prompts_unchanged() {
   # open が作る repo-thread-rules.md の見本は本文の無い欄だけなので、{thread_rules} の行ごと書かない。
   # coordinator には repo を渡さないので {rules_repos} は空になる
   for prompt in "coordinator.md $PROJECT/coordinator-prompt.md" "thread.md $PROJECT/threads/t001/system-prompt.md"; do
-    B="$BIN" P="$PROJECT" R="$XDG_CONFIG_HOME/project-threads" I="$index" REPOS="$([[ "$prompt" == thread.md* ]] && echo "$REPO")" \
+    B="$BIN" P="$PROJECT" R="$XDG_CONFIG_HOME/local-projects" I="$index" REPOS="$([[ "$prompt" == thread.md* ]] && echo "$REPO")" \
       perl -ne 'next if /\{thread_rules\}/;
         s/\{bin\}/$ENV{B}/g; s/\{project\}/$ENV{P}/g; s/\{rules_dir\}/$ENV{R}/g; s/\{rules_repos\}/$ENV{REPOS}/g; s/\{auto_memory\}/$ENV{I}/g;
         print' "$BIN/../prompts/${prompt%% *}" > "$want"
@@ -1433,11 +1451,11 @@ $(diff "$want" "${prompt#* }")"
 # 説明のコメント・ファイルの題名・空の欄は写さず、欄の見出しは prompt の節の下に置くので 2 段下げる。coordinator 用は写さない
 test_start_embeds_thread_rules() {
   open_project 2>/dev/null
-  mkdir -p "$XDG_CONFIG_HOME/project-threads"
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
   printf '%s\n' '# 全 project 共通の thread の決まり' '' '<!--' '説明' '## 確認すること' '-->' '' '## 自律的にやってよいこと' '' \
     '- ファイルは<!-- 補足 -->Read で読む' '  - 続きの行' '' '- 2 つ目' '' '' '## 確認すること' '' \
-    > "$XDG_CONFIG_HOME/project-threads/thread-rules.md"
-  printf '%s\n' '## 自律的にやってよいこと' '- coordinator だけの行' > "$XDG_CONFIG_HOME/project-threads/coordinator-rules.md"
+    > "$XDG_CONFIG_HOME/local-projects/thread-rules.md"
+  printf '%s\n' '## 自律的にやってよいこと' '- coordinator だけの行' > "$XDG_CONFIG_HOME/local-projects/coordinator-rules.md"
   printf '%s\n' '# この repo の thread の決まり' '## 自律的にやってよいこと' '' '## 確認すること' '' '- データの削除' '### 小見出し' '- その下' \
     > "$REPO/.local/hc-projects/repo-thread-rules.md"
   printf '%s\n' '## 確認すること' '- repo の coordinator だけの行' > "$REPO/.local/hc-projects/repo-coordinator-rules.md"
@@ -4791,8 +4809,8 @@ test_cleanup_deleted_reports_missing_thread() {
 
 # 読む先の設定（cloud-watch.conf）に行を書く
 set_cloud_watch() { # <設定の行>...
-  mkdir -p "$XDG_CONFIG_HOME/project-threads"
-  printf '%s\n' "$@" > "$XDG_CONFIG_HOME/project-threads/cloud-watch.conf"
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
+  printf '%s\n' "$@" > "$XDG_CONFIG_HOME/local-projects/cloud-watch.conf"
 }
 # 読む先を workers にし、Workers の設定と、Keychain の手元用のトークン（偽物の security が返す）を置く
 set_cloud_hub() {
@@ -5925,6 +5943,33 @@ test_projects_skips_symlinked_worktree_and_keeps_own_outside_ghq() {
   [[ "$out" != *"app=feature-1"* ]] || ng "worktree のパスで出した: $out"
 }
 
+# project は置き場の新しい名前（.local/local-projects）の下にも、古い名前（.local/hc-projects）の下にもある。古い名前が新しい名前
+# への symlink（置き場を移した repo）でも、同じ project を 2 回出さない
+test_projects_lists_projects_under_both_place_names() {
+  echo "$T/ghq" > "$STUB_STATE/ghq-roots"
+  ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
+  mkdir -p "$T/ghq/github.com/acme/app/.local/local-projects/search" "$T/ghq/github.com/acme/web/.local/local-projects/shop"
+  echo '{"name":"search","coordinator":{}}' > "$T/ghq/github.com/acme/app/.local/local-projects/search/project.json"
+  echo '{"name":"shop","coordinator":{}}' > "$T/ghq/github.com/acme/web/.local/local-projects/shop/project.json"
+  ln -s local-projects "$T/ghq/github.com/acme/web/.local/hc-projects"
+  local out rest
+  out="$("$BIN/projects" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "projects が失敗"
+  [[ "$out" == *"- search
+  フォルダ: $T/ghq/github.com/acme/app/.local/local-projects/search
+  repo: acme/app
+"* ]] || ng "新しい名前の下の project が無い: $out"
+  [[ "$out" == *"- shop
+  フォルダ: $T/ghq/github.com/acme/web/.local/local-projects/shop
+  repo: acme/web
+"* ]] || ng "symlink の先の project が無い: $out"
+  rest="${out#*- shop}"
+  [[ "$rest" != *"- shop"* ]] || ng "同じ project を 2 回出した: $out"
+  [[ "$out" == "- pj（自分）
+  フォルダ: $T/ghq/github.com/me/tools/.local/hc-projects/pj
+  repo: me/tools
+"* ]] || ng "古い名前の下の自分の project: $out"
+}
+
 test_projects_rejects_bad_input() {
   fails "$BIN/projects"
   fails "$BIN/projects" "$T/nowhere"
@@ -6064,9 +6109,9 @@ test_describe_writes_and_clears_description() {
   mkdir -p "$PROJECT"
   echo '{"name":"demo","coordinator":{"terminal":"t100"},"umbrella":"me/demo#1"}' > "$PROJECT/project.json"
   local out
-  out="$("$BIN/describe" "$PROJECT" "project-threads の mod を直す")" || ng "describe が失敗"
-  eq "説明: project-threads の mod を直す" "$out" "出力"
-  eq "project-threads の mod を直す" "$(jq -r .description "$PROJECT/project.json")" "description"
+  out="$("$BIN/describe" "$PROJECT" "local projects の mod を直す")" || ng "describe が失敗"
+  eq "説明: local projects の mod を直す" "$out" "出力"
+  eq "local projects の mod を直す" "$(jq -r .description "$PROJECT/project.json")" "description"
   eq "t100 me/demo#1" "$(jq -r '"\(.coordinator.terminal) \(.umbrella)"' "$PROJECT/project.json")" "ほかの欄を残す"
   "$BIN/describe" "$PROJECT" --clear >/dev/null || ng "--clear が失敗"
   eq "null" "$(jq -r .description "$PROJECT/project.json")" "外した後の description"
@@ -6980,7 +7025,7 @@ test_handoff_exit_starts_helper_and_tells_reopen_command() {
   logged '["hc","run","--bg","--rm","--no-notify","--json","--cwd","'"$PROJECT"'","--","'"$BIN"'/handoff","--after-turn","'"$PROJECT"'","t100","--exit"]'
   not_logged '"send"'
   # user が打つ開き直しのコマンドを、coordinator が user に伝える
-  [[ "$out" == *'`hc-pj demo --new`（alias が無ければ `'"$(cd "$BIN/.." && pwd)"'/bin/open demo --new`。repo の中で打つ）'* ]] || ng "開き直しのコマンドが出力に無い: $out"
+  [[ "$out" == *'`pj open demo --new`（pj が無ければ `'"$(cd "$BIN/.." && pwd)"'/bin/pj open demo --new`。repo の中で打つ）'* ]] || ng "開き直しのコマンドが出力に無い: $out"
   [[ "$out" == *"「引き継ぎ中なので、開き直した後の会話で扱います」とだけ返してください"* ]] || ng "終えるまでに届いた報告の扱いが出力に無い: $out"
   # 付けなければこれまでどおり clear の補助を起動する
   : > "$STUB_LOG"
@@ -7321,6 +7366,12 @@ test_plugin_commands_are_named_pj_threads() {
   grep -qF '/pj-threads:exit' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj-threads:exit が無い"
 }
 
+# 開く入口は pj open に移したので、前の alias（hc の後ろに -pj）を案内に残さない。
+# 名前を文字クラスで書くのは、issue #53 の完了条件の git grep にこのテスト自身が掛からないようにするため
+test_docs_do_not_guide_old_open_alias() {
+  ! grep -rqE 'hc-p[j]' "$BIN" "$BIN/../prompts" "$BIN/../templates" "$BIN/../../../README.md" || ng "前の開く入口の alias が残っている"
+}
+
 # Artifact は定義を名前だけ載せ、使うときに ToolSearch で読み込む。select で名指ししないと ArtifactData なども読み込まれる
 test_defer_artifact_plugin() {
   local plugin="$BIN/../defer-artifact"
@@ -7457,8 +7508,8 @@ coordinator_answered_ago() { # <分> <トークン数> [<会話の id>]
 KEEPALIVE_ALWAYS="1-7 00:00-24:00"
 KEEPALIVE_NEVER="1-7 00:00-00:00"
 keepalive_hours_are() { # <設定の中身>
-  mkdir -p "$XDG_CONFIG_HOME/project-threads"
-  printf '%s\n' "$1" > "$XDG_CONFIG_HOME/project-threads/coordinator-keepalive.txt"
+  mkdir -p "$XDG_CONFIG_HOME/local-projects"
+  printf '%s\n' "$1" > "$XDG_CONFIG_HOME/local-projects/coordinator-keepalive.txt"
 }
 # 待っている coordinator の claude が t100 の前面で動いている形にする
 coordinator_idle() {
@@ -8145,11 +8196,11 @@ test_thread_keepalive_skips_stopped_claude_and_short_ttl() {
 
 # 延ばす入力では、報告の印を消さず（UserPromptSubmit の hook）、done の付け直しの判定で人の入力に数えない（Stop の hook）。
 # 数えると、続きの作業で印が消えたままの done の thread が、延ばす入力に「.」だけを返したターンで done に戻る
-test_thread_keepalive_prompt_keeps_report_mark() {
+thread_keepalive_prompt_keeps_report_mark() { # <延ばす入力の目印>
   open_project 2>/dev/null
   start_thread >/dev/null
   local command transcript="$T/transcript.jsonl" text
-  text="[project-threads keepalive] 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。"
+  text="$1 営業時間中に thread の prompt cache が切れないよう、見張りが送った入力です。"
   command="$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.UserPromptSubmit[0].hooks[0].command' "$STUB_STATE/get-t900.json")"
   report_as t900 done "終わった" >/dev/null
   : > "$STUB_LOG"
@@ -8161,6 +8212,13 @@ test_thread_keepalive_prompt_keeps_report_mark() {
   transcript_lines "human:brief" tool "human:README も直して" tool text "human:$text" text > "$transcript"
   run_stop_hook "$transcript" || ng "延ばす入力のターンで hook が失敗"
   eq "" "$(report_mark_at)" "延ばす入力に返事だけしたターン"
+}
+test_thread_keepalive_prompt_keeps_report_mark() {
+  thread_keepalive_prompt_keeps_report_mark "[project-threads keepalive]"
+}
+# 送る側が新しい目印に移る間は、古い目印と新しい目印のどちらも届く
+test_thread_keepalive_prompt_with_new_tag_keeps_report_mark() {
+  thread_keepalive_prompt_keeps_report_mark "[local-projects keepalive]"
 }
 
 # 報告の印を hc のラベルで持っていた版の thread に、印のファイルを作る。入れ替えの後に入力を受けた thread には作らない
@@ -8185,6 +8243,27 @@ test_adopt_report_labels_marks_threads_reported_before_the_switch() {
   rm "$dir/input-id"
   hc label t900 report=done report.at=2026-01-01T00:00:00Z >/dev/null
   [[ "$("$BIN/adopt-report-labels")" == *"0 件" && ! -e "$dir/report-current" ]] || ng "古い報告のラベルから印を作った"
+}
+
+# project の置き場を新しい名前（.local/local-projects）に移した形にする。thread の terminal の作業フォルダも新しい名前の下
+move_project_to_new_place_name() {
+  mv "$REPO/.local/hc-projects" "$REPO/.local/local-projects"
+  PROJECT="$REPO/.local/local-projects/demo"
+  jq --arg cwd "$PROJECT/threads/t001" '.cwd = $cwd' "$STUB_STATE/get-t900.json" > "$STUB_STATE/moved.json"
+  mv "$STUB_STATE/moved.json" "$STUB_STATE/get-t900.json"
+}
+
+# 置き場の名前が新旧のどちらでも、thread の terminal と見分ける
+test_adopt_report_labels_marks_thread_under_new_place_name() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 done "終わった" >/dev/null
+  local at
+  at="$(jq -r .at "$PROJECT/threads/t001/status.json")"
+  clear_report
+  move_project_to_new_place_name
+  [[ "$("$BIN/adopt-report-labels")" == "demo/t001 done $at"$'\n'*"1 件" ]] || ng "新しい名前の下の thread に印を作っていない"
+  eq "done $at" "$(cat "$PROJECT/threads/t001/report-current")" "作った報告の印"
 }
 
 # t001 が needs-you を報告し、印のファイルはまだ無い（入れ替える前に報告した）形
@@ -8304,6 +8383,18 @@ test_check_report_labels_lists_mismatches() {
   rc=0
   "$BIN/check-report-labels" >/dev/null 2>&1 || rc=$?
   eq 2 "$rc" "hc ls が失敗したときの終了コード"
+}
+
+# 置き場の名前が新旧のどちらでも、thread の terminal と見分ける
+test_check_report_labels_lists_thread_under_new_place_name() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 done "終わった" >/dev/null
+  move_project_to_new_place_name
+  hc label t900 report= report.at= >/dev/null
+  local out
+  out="$("$BIN/check-report-labels")" && ng "新しい名前の下の thread の食い違いを見落とした"
+  [[ "$out" == *"印だけがある: demo/t001"* ]] || ng "新しい名前の下の thread が出ていない: $out"
 }
 
 # 読むファイルや hc の出力が壊れた thread・書けない thread があっても、ほかの thread の印は作り、最後に失敗で終わる。

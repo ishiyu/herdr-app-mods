@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 const CONFIG_HOME = () => process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
 // 読む先と判定の時間を選ぶ手元の設定。plugin にも対象の repo にも書かない（人ごと・Mac ごとに選ぶため）
-export const WATCH_CONFIG = () => join(CONFIG_HOME(), "project-threads", "cloud-watch.conf");
+export const WATCH_CONFIG = () => join(CONFIG_HOME(), "local-projects", "cloud-watch.conf");
 // Workers（cloud-session-hub）の URL。dot-claude の fire-impl-routine.sh も同じ場所を読む
 export const HUB_CONFIG = () => join(CONFIG_HOME(), "cloud-session-hub", "config");
 

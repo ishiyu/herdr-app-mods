@@ -126,8 +126,8 @@ test("readWatchConfig: 設定が無ければ既定（github）。値が決めた
   process.env.XDG_CONFIG_HOME = home;
   try {
     assert.deepEqual(readWatchConfig(), DEFAULTS);
-    mkdirSync(join(home, "project-threads"));
-    const conf = join(home, "project-threads", "cloud-watch.conf");
+    mkdirSync(join(home, "local-projects"));
+    const conf = join(home, "local-projects", "cloud-watch.conf");
     writeFileSync(conf, "# コメント\n  SOURCE=workers \nNO_START_MIN=20\nPOLL_SEC=60\nSOURCE =github\n");
     assert.deepEqual(readWatchConfig(), { ...DEFAULTS, SOURCE: "workers", NO_START_MIN: 20, POLL_SEC: 60 });
     writeFileSync(conf, "SOURCE=ntfy\n");

@@ -1,12 +1,12 @@
 # local-projects
 
-project-threads（1 つの依頼を複数の Claude Code に分けて進める一式）の中核・terminal の一覧（TUI）・Herdr の一覧の mod。
+local projects（1 つの依頼を複数の Claude Code に分けて進める一式）の中核・terminal の一覧（TUI）・Herdr の一覧の mod。
 
 | フォルダ | 中身 |
 |---|---|
 | [core/src](core/src/) | 中核。`bin/` のスクリプト（入口の `pj`・`open` など）・prompt・雛形・plugin・一覧の判定（`state.js`・`answer.js`・`question-view.js`・`umbrella-model.js`） |
 | [core/tests](core/tests/) | 中核のテスト（`run.sh` と node のテスト） |
-| [tui](tui/) | terminal の中で動く一覧（下の「project-threads の一覧を terminal で開く（tui）」） |
+| [tui](tui/) | terminal の中で動く一覧（下の「local projects の一覧を terminal で開く（tui）」） |
 | [herdr-mod](herdr-mod/) | Herdr アプリの一覧の mod（`src/`）と、Herdr の画面を開く処理（`src/bin/`）と、mod を置くスクリプト（`install.sh`） |
 
 repo の直下の `project-threads` は `core/src` への symlink。repo の外から古いパス（`<この repo>/project-threads/bin/…`）で呼ぶもの（各 project の `project.json` の `coordinator.bin`・動いている coordinator と thread の prompt・許可・hook・alias）のためだけに残している（#38 で外す）。repo の中のコード・テスト・文書はこの symlink を使わない。
@@ -15,35 +15,35 @@ repo の直下の `project-threads` は `core/src` への symlink。repo の外�
 
 | mod | 内容 |
 |---|---|
-| [local-projects](herdr-mod/src/) | 1 つの依頼を複数の Claude Code に分けて進めるための一式（mod とスクリプトと prompt）。repo の `.local/hc-projects/<name>/` を 1 つの project とし、user と話す coordinator（対話の claude）が、作業を thread（herdr-core の別の terminal で動く claude）に任せる。Claude Code の mod には依存せず、起動と連絡は `hc` だけで行う。Claude Code の plugin は、`/pj-threads:clear`・`/pj-threads:exit`・`/pj-threads:umbrella`・`/pj-threads:overview`・`/pj-threads:relay`・`/pj-threads:merged`・`/pj-threads:dashboard-thread-count` のための command 7 つだけの小さなもの（雛形は `core/src/prompts/commands/`）で、`open` が project ごとに展開して `--plugin-dir` で coordinator に読ませる（下の「project-threads の coordinator の command」）。Artifact ツールを遅延ロード（名前だけ載せ、使うときに `ToolSearch` で定義を読み込む）にする Claude Code の plugin（`core/src/defer-artifact/`。hooks module の `tool.describe` で `isDeferred` を返す）も同梱し、coordinator と thread の起動に `--plugin-dir` で渡す。置き方は会話を始めたときに決まるので、再開した会話は始めたときのまま。mod は thread の一覧を pane に出す。thread の記録（`threads/<id>/thread.json`・`status.json`）と terminal の状態を合わせ、要対応（許可待ち・エラー・あなた待ち・行き詰まり）/ 作業中 / 待ち（待機中・未報告）/ 対応完了（報告済み・停止）のタブに分け、タブには thread の数を添える（開いたときは要対応を選ぶ）。タブの文字は theme の色で塗り分ける（要対応 `blocked`、作業中と待ち `working`、対応完了 `ansi2`）。選んだタブの thread を見出しごとに、id・題名・モデル・最後の報告の時点の context の大きさ（例 `150k`）・最新の報告の要約を並べる。行を押すと、あなた待ち・行き詰まりと止まった thread は pane の中で質問か最後の報告を開き（下の「project-threads の質問」）、ほかの thread は画面を重ねて開く（`terminal.peek`）。行の上のボタンで、押して開かない側（画面か詳細）を開く・タブに出す・停止する。一覧は thread の起動と報告のたびに描き直す。使うときは herdr-app の terminal で、repo の中から `core/src/bin/open <name>` を呼ぶ（`alias hc-pj=<この repo>/core/src/bin/open` を勧める。`--new` で前回の会話を引き継がない）。project のフォルダを作り、右に一覧の pane を開き、その terminal で coordinator を起動する。coordinator は `bin/start`（thread の起動。会話の記録で最初のメッセージの後に API への送信が書かれたことを確かめる。API に送る前に取り消されて brief が入力欄に戻ったら、入力欄が brief であることを確かめて Enter で 2 回まで送り直し、それでも始まらなければ terminal を終わらせて失敗する。`bin/message` の再開も同じ。terminal には会話の id のラベル `thread.session` を付け、`hc run` が失敗を返しても作られていた terminal はそれで探して止める。起動できなかった thread のフォルダは `threads/.deleted/` へ移し、id を使い直さない）と `bin/message`（追加の依頼。止まった thread は同じ会話を再開してから送る。記録の terminal の状態を hc から読めないときと、同じ会話の claude がほかの terminal で動いているときは再開しない。prompt cache が切れた大きな thread は再開せず、新しい thread で続ける。下の「project-threads のキャッシュ切れの引き継ぎ」）と `bin/cleanup`（終わった thread の片付け。id を付けずに呼ぶと消せる / 残す thread の一覧を理由つきで出すだけで、一覧に載った id を付けて呼ぶと消す直前に判定し直して消す。一覧と結果は、coordinator の会話の context に積もらないよう短く出す。消せる thread には題名と、どの thread にも決まって行うこと（terminal と一時フォルダを消す、報告の写しを減らす）のほかだけを添え、残す thread は理由の種類ごとに id を並べる。`--verbose` を付けた一覧は、消すものの全部と、残す thread の題名と理由の全文を出す。消せるのは最後の報告が `done` で、その後に追加の依頼を受けておらず、作業中・許可待ち・エラーでなく、thread が `worktrees.txt` に記録した worktree がどれも未コミットの変更なしで、ブランチが取り込み済みの thread。取り込み済みは、先頭のコミットが default branch の祖先か、先頭のコミットを含む PR がマージ済みのとき（`gh api graphql` を worktree 1 つにつき 1 回呼び、先頭のコミットの `associatedPullRequests` を見る。squash merge・merge commit・検証用や agent slot のように自分の PR を持たないブランチを拾い、未マージなら merge queue 中の PR を理由に添える。PR の検索（`is:pr <SHA>`）は本文やコメントで SHA に言及しただけの PR も返すので使わない）。未マージでも、push 済み（先頭のコミットが手元のどれかのリモートのブランチに含まれ、同じ問い合わせの `object` が null でなく GitHub にもある）で先頭のコミットを含む open の PR・merge queue 中の PR が無いブランチ（試し・閉じた PR・やめた作業）は、取り込み済みと同じく消せる側に入れ、一覧と結果に「未マージ・push 済み。リモートのブランチは残る」と出す。push していないコミット（先頭のコミットから辿れて、手元のどのリモートのブランチにも含まれないコミット）があるブランチは、どの呼び方でも「未マージ」で残す。そのうち残す理由がそれだけの thread は、一覧の別の欄「捨てると失うコミットがある thread」に、ブランチ・失うコミットの数・件名（`git log --format='%h %s' <先頭> --not --remotes` の新しい順に 3 つまでと残りの数）を添えて出し、一覧の記録（`cleanup-listed`）に `discard <id> <先頭の SHA>...` の行で残す。`--discard-unmerged <id>...` で呼んだときだけ、この欄に載った id を worktree・ブランチごと消す（user の承認を得てから呼ぶ。消せる thread の id つきの呼び出しとは引数で分け、互いの欄の id は断る。欄ごとに 1 回だけ使う）。消す直前に判定し直し、ほかの理由ができた thread と、先頭のコミットが一覧のときと違う thread は消さずに理由を出す。結果の行に捨てたブランチと先頭の SHA を出す（gc までは `git branch <ブランチ> <SHA>` で戻せる）。消すのは記録した worktree とローカルブランチ、thread の terminal、thread の claude の一時フォルダ（Claude Code が `/tmp/claude-<uid>/<作業フォルダ>/<会話の id>/` に作る scratchpad など。セッションが終わっても数日残るため。場所が確かでないときは理由を出して残す）で、thread のフォルダは `threads/.deleted/` へ移す。移した後に報告の写し（`reports/`）を減らす。中身が後の写しか `report.md` にそのまま含まれる写しを消し、それでも 2 つ以上残れば `claude -p`（haiku・ツールなし）に `summary.md`（頼まれたこと・決めたこと・結果とコミット・未確認の点や残したこと）を書かせてから、最後の写しのほかを消す。要約に失敗したら写しは残して片付けは続ける。`--merged` を付けると、マージ後の片付けをする（user が PR のマージを伝えたとき・`/pj-threads:merged` を打ったときに coordinator が呼ぶ）。判定は上と同じで、違うのは、一覧の承認を省いてその場で消すこと、取り込み済みを確かめた worktree が 1 つも無い thread（`worktrees.txt` が無い・記録した worktree がもう無い・未マージで push 済みの worktree だけ）を消さないこと、残す理由が merge queue 中の PR だけの thread は、その PR を thread の `prs.json` に「マージされたら片付ける」印つきで書き、見張りがマージを確かめたら `--pr-merged <id>`（渡した thread だけを同じ判定で消す）で消すこと。coordinator が自分で main に取り込んだことはきっかけにしない。消す呼び出し（id つき・`--merged`・`--handoff`・`--pr-merged`）は project のフォルダの `cleanup.lock` で 1 本ずつにする（`--pr-merged` は取れなければ待たずに終わり、ほかは最大 3 分待つ）。見張りは 5 分ごとに `bin/pr-watch` で thread の PR を見る: `worktrees.txt` の worktree のうち upstream のある（push した）ブランチの PR を `gh api graphql`（GitHub の repo ごとに 1 回）で探して `threads/<id>/prs.json` に控え、マージ・マージされない close・merge queue に入った／外れた・thread が done の後の CI の失敗を、1 回の分をまとめて `[project-threads pr]` で始まる 1 行で coordinator に送る。マージされても片付けない（片付けは `/pj-threads:merged` か引き継ぎのとき）。マージ・close を扱った PR は以後見ないが、`prs.json` には残す（同じ PR を見つけ直して知らせを繰り返さないため）。送れなかった知らせは `pr-notice-pending` に残して次に送る。`message` が新しい thread に引き継ぐときは `prs.json` も移す。project に umbrella があれば、thread の外の PR（クラウドの自動実装のルーチンや、thread を通さずに作った PR）も見る: 同じ 1 回の問い合わせで、gh にログインしている user が作った open の PR のうち、umbrella か、その sub-issue か、その sub-issue の sub-issue を closes する issue かブランチ名の `<番号>-` で指すものを `<project>/prs.json` に控え、見つけたら 1 回知らせ、以後はマージ・close・merge queue の出入り・CI の失敗（失敗に変わったら）を知らせ、マージ・close を知らせたら控えから消す。thread が控えた PR（同じ `.local/hc-projects/` のほかの project の thread も）と、thread の worktree のブランチの PR は控えず（upstream の無いブランチの PR はその thread の PR にする）、thread が引き継いだら記録をその thread へ移す。`--deleted` を付けると、片付け済みの thread（`threads/.deleted/`）の写しを同じように減らす（id を付けなければ写しをいくつ消すか・要約を作るかの一覧だけを出し、一覧に載った id を付けると判定し直して処理する。`summary.md` がある thread と、写しが 1 つ以下の thread には何もしない）。リモートのブランチは消さず、片付けた id は使い直さない）を、thread は `bin/report`（`done` / `blocked` / `needs-you` / `waiting` の報告。coordinator の入力に届く。`waiting` には `--within <分>` で完了見込みを付ける。`--detail-file` のファイルは報告ごとに thread のフォルダの `reports/<時刻>-<status>.md` へ写し、coordinator にはその写しのパスを送るので、前の報告の詳細は消えない。報告の 1 行と `status.json` の `contextTokens` には、会話の記録の最後の assistant の `usage` から取った thread の context の大きさ（トークン数。claude の statusline と同じ値）を付け、取れなければ付けずに報告する。coordinator が許可の確認や認証のダイアログで止まっていて `hc send` が断ったときは、記録（`status.json`・ラベル・詳細の写し）はしたまま終了コード 3 で終わり、記録は済んでいて打ち直さなくてよいことを出力で伝え、送れなかった報告を thread のフォルダの `report-pending` に残す。見張りが 1 分ごとに `bin/resend-reports` で、thread が送ったときと同じ `<hc from="<thread の terminal>">` の形に「後から送り直した」ことを添えて送り直す。その後に次の報告をしたか引き継いだ報告は送らずに消す。同じ報告を打ち直したときは、記録はし直さず送信だけをやり直す）を呼ぶ。`open` は coordinator の terminal の子として見張り（`bin/watch`）を起動し、`waiting` の完了見込みを過ぎても次の報告が無い thread と、一度も報告が無いまま会話の記録に 10 分行が足されていない thread（記録の最後の行の時刻で数える。Claude Code は行を足さずに記録の更新時刻だけを進めることがあるため、更新時刻では決めない。最後の行から 10 分たつまでは記録を読まず、その時刻を `threads/<id>/stall-due` に書いておく。許可待ちを除き、thread ごとに 1 回）を coordinator に知らせる（`open` が渡した coordinator の claude の PID が消えたら終わる。terminal の子でも、`open` を打ったシェルが残る限り hc は止めないため。開き直すと新しい見張りが前の見張りを止めるので、project ごとに 1 本で、動いている見張りの PID は project の `watch.pid`）。`open` は同じく coordinator の terminal の子として、クラウドのセッション（claude.ai の自動実装など）の知らせの常駐（`bin/cloud-watch.mjs`）を起動する。常駐は project の `cloud-sessions.jsonl`（自動実装を呼んだときに記録される）にある呼び出しの着手・終わり・止まった・期限を過ぎたを、`bin/cloud-notice` で `[project-threads cloud]` で始まる 1 行にして coordinator に送る（送れなければ `cloud-notice-pending` に残し、次の見回り・送信で送り直す。動いている常駐の PID は `cloud-watch.pid` で、見張りと同じく開き直すと前の常駐を止める）。読む先は手元の設定 `~/.config/project-threads/cloud-watch.conf` の `SOURCE=` で選ぶ（plugin にも対象の repo にも書かない）。既定の `github` は、自動実装が GitHub に残すラベル（`auto-impl:running`・`auto-impl:failed`）と head が `implflow/<issue>` の PR を `POLL_SEC`（既定 90）秒ごとに gh の REST で読む。見るのは終わっていない呼び出しだけで、無い間は gh を呼ばない。ある間は repo ごとに 1 回の見回りで 3 回（running の issue・failed の issue・新しい順の PR）呼ぶ（PR が 1 ページに収まらないときと、failed を初めて見た issue で呼ぶ前から付いていたかを events で確かめるときだけ足す）。着手・draft PR で終わった・止まった（呼んだ後に failed が付いた）のほか、呼んでから `NO_START_MIN`（既定 15）分 running が付かない・`NO_END_MIN`（既定 180）分たっても running のまま・running が外れたのに PR も failed も見えないを知らせ、`GIVE_UP_MIN`（既定 1440）分で見るのをやめる。判定の状態は project の `cloud-github-state.json`（初めての起動では、いまの状態を控えるだけで知らせない）。`bin/cloud-watch.mjs --once <project のフォルダ>` で 1 回だけ見回れる。`SOURCE=workers` は、状態を集める Cloudflare Workers（cloud-session-hub）の設定（`~/.config/cloud-session-hub/config` の `URL=` の行と、Keychain のサービス名 `cloud-session-hub` の手元用のトークン）を使い、Node 22 の組み込みの WebSocket で Workers につなぎっぱなしにして出来事を 3 秒まとめて知らせる。処理した出来事の通し番号を `cloud-cursor` に書き、つなぎ直すたびにそこから後を読み直す（初めての起動では過去を流さない）。60 秒ごとの ping に 10 秒答えが無ければつなぎ直す。このとき `pr-watch` は thread の外の PR のマージ・close を Workers の issue の表にも書く（書けなければ `cloud-hub-pending` に残して次に書き直す）。`workers` で URL が無いときと、`SOURCE=` の値が違うときは、常駐を起動しない。別の project の coordinator へ依頼を送る（回送）ときは、coordinator が user の承認を得てから `bin/relay <自分の project のフォルダ> <送り先の project のフォルダ> --file <本文>` を呼ぶ。送り先の `project.json` の coordinator の terminal で、その project の coordinator の claude が動いているときだけ、先頭に `[project <送り元の名前> relay] 送り元: <フォルダ>` を付けて送る（シェルや terminal が無いときは送らずに失敗する。作業の結果を返す経路は無く、受けた coordinator が受け取ったことだけを知らせる。下の「project-threads の回送」）。project の umbrella（project の作業をまとめる親 issue）は、coordinator が user に頼まれて `bin/umbrella <project のフォルダ> <owner/repo#番号 か issue の URL>`（外すときは `--clear`）で登録する。user は言葉で頼むほか、`/pj-threads:umbrella <owner/repo#番号 か issue の URL>`・`/pj-threads:umbrella --clear` を打ってもよい（引数なしの `/pj-threads:umbrella` はいまの登録を伝える）。名前空間の `pj-threads:` は省けない（`/umbrella …` は command にならない）。`gh issue view` で読めることと、project を置いた checkout の repo の issue であることを確かめてから、`project.json` の `umbrella` と `umbrellaTitle`（登録した時点の題名）に書き、一覧のヘッダに `owner/repo#番号 題名` を出す。coordinator は user に次の一手を聞かれたときと作業の区切りに `bin/next-actions <project のフォルダ>` を呼び、project を置いた checkout で作者の plugin `devflow` の skill `/next-actions <番号>` を `claude -p`（plugin を `--settings` で有効にする・haiku・読み取りのツールだけ・MCP なし・セッションを残さない・10 分で打ち切り・同時に 1 本）で 1 回回して、AFK と HITL の行を受け取る。報告の全文は project の `next-actions.md` に残し、失敗したときは前のものを残す。coordinator の会話が長くなったら、coordinator に「引き継いで」と言うか `/pj-threads:clear` を打つ（どちらも同じ手順）。coordinator の prompt の改訂を効かせたいときは、「終わらせて」と言うか `/pj-threads:exit` を打つ。coordinator は同じく progress を書いて `bin/handoff --exit` を呼び、開き直しのコマンド（`hc-pj <name> --new`）を user に伝える。補助はターンの終わりと片付けを待ち、片付けの結果を progress の末尾（「## 終了の前に handoff が足したこと」）に足してから `/exit` を打って自分も終わる。見張りは coordinator の claude の PID が消えた次の周期（60 秒以内）に終わる。開き直した会話は「会話を始めるとき」の手順で progress を読んで続ける（`/clear` では system prompt が新しくならないため）。以下は `clear` の流れ。coordinator が進行状況を `memory/progress.md` に書いて `bin/handoff` を呼ぶと、補助がそのターンの終わりを待って coordinator の terminal に `/clear` を打ち、続けて progress と thread の `status.json` を読むよう入力を送る。progress の保存より後に届いた報告は、`status.json` の時刻で拾う。補助はターンの終わりを待つ間に、終わった thread を `bin/cleanup <project のフォルダ> --handoff` で片付け、片付けた thread の id と残した thread の理由の種類を最初の入力に添える（判定は一覧と同じで、一覧を出さずに消す。引き継ぎを頼んだことを承認とみなし、user には聞かない。消せても、progress の「動いている thread」に id がある thread と、progress の後に `status.json` を書いた thread は残す。片付けに失敗しても `/clear` は止めず、失敗を最初の入力で知らせる）。会話の途中では、coordinator は user に頼まれたときと `--merged` のほかは片付けない。`bin/handoff` は、project memory の索引（`memory/MEMORY.md`）の行が前の整理（project の `memory-tidied` に行数を残す）から 10 行以上増えたか、要約（リンクの後ろの `— ` より後。jq の length で文字単位に数える）が 120 文字を超える行があれば、整理の候補を洗い出す thread（sonnet）も起動する（引き継ぎを頼んだことを承認とみなし、user には聞かない。候補が答えを待っている間と、前の整理の thread が終わっていない間は起動しない）。thread は終わった件にしか効かない memory と、直した要約を project の `memory-cleanup.md` に通しの番号つきで書き、`bin/memory <project のフォルダ> check` で検査する。coordinator は中身を読まずに件数だけを user に示し、承認された番号を `bin/memory <project のフォルダ> apply <番号...>`（`all`・`all --except <番号...>`・`<番号>-<番号>`・`none`）で行う。外す memory は `memory/archive/` へ移して索引から行を外し、要約は索引の行を書き換え、候補のファイルを消す。全件を先に検査し、1 件でも通らなければ何も変えない（名前を渡す `archive <名前>...`・`summary <名前> <新しい要約>...` もある）。thread は起動時に索引を読まず、brief の「関係する memory」に挙がったファイルを読む（brief にその欄が無ければ、これまでどおり索引を読む）。`/clear` では prompt と許可の更新は効かないので、効かせるには開き直す。振る舞いは `prompts/coordinator.md` と `prompts/thread.md` で決まる。`.local/` は repo の `.gitignore` に入れておく。project の `CLAUDE.md` にほかのファイルを `@` で取り込むと、thread が起動時に許可の確認で止まる。テストは `core/tests/run.sh`（`hc`・`claude`・`herdr-app`・`gh`・`curl`・`security` を偽物に差し替える。`jq` と `node` と `git` が要る） |
+| [local-projects](herdr-mod/src/) | 1 つの依頼を複数の Claude Code に分けて進めるための一式（mod とスクリプトと prompt）。repo の `.local/hc-projects/<name>/` を 1 つの project とし、user と話す coordinator（対話の claude）が、作業を thread（herdr-core の別の terminal で動く claude）に任せる。Claude Code の mod には依存せず、起動と連絡は `hc` だけで行う。Claude Code の plugin は、`/pj-threads:clear`・`/pj-threads:exit`・`/pj-threads:umbrella`・`/pj-threads:overview`・`/pj-threads:relay`・`/pj-threads:merged`・`/pj-threads:dashboard-thread-count` のための command 7 つだけの小さなもの（雛形は `core/src/prompts/commands/`）で、`open` が project ごとに展開して `--plugin-dir` で coordinator に読ませる（下の「local projects の coordinator の command」）。Artifact ツールを遅延ロード（名前だけ載せ、使うときに `ToolSearch` で定義を読み込む）にする Claude Code の plugin（`core/src/defer-artifact/`。hooks module の `tool.describe` で `isDeferred` を返す）も同梱し、coordinator と thread の起動に `--plugin-dir` で渡す。置き方は会話を始めたときに決まるので、再開した会話は始めたときのまま。mod は thread の一覧を pane に出す。thread の記録（`threads/<id>/thread.json`・`status.json`）と terminal の状態を合わせ、要対応（許可待ち・エラー・あなた待ち・行き詰まり）/ 作業中 / 待ち（待機中・未報告）/ 対応完了（報告済み・停止）のタブに分け、タブには thread の数を添える（開いたときは要対応を選ぶ）。タブの文字は theme の色で塗り分ける（要対応 `blocked`、作業中と待ち `working`、対応完了 `ansi2`）。選んだタブの thread を見出しごとに、id・題名・モデル・最後の報告の時点の context の大きさ（例 `150k`）・最新の報告の要約を並べる。行を押すと、あなた待ち・行き詰まりと止まった thread は pane の中で質問か最後の報告を開き（下の「local projects の質問」）、ほかの thread は画面を重ねて開く（`terminal.peek`）。行の上のボタンで、押して開かない側（画面か詳細）を開く・タブに出す・停止する。一覧は thread の起動と報告のたびに描き直す。使うときは herdr-app の terminal で、repo の中から `pj open <name>` を呼ぶ（入口の alias は下の「入れ方」の「project を開く入口」。`--new` で前回の会話を引き継がない）。project のフォルダを作り、右に一覧の pane を開き、その terminal で coordinator を起動する。coordinator は `bin/start`（thread の起動。会話の記録で最初のメッセージの後に API への送信が書かれたことを確かめる。API に送る前に取り消されて brief が入力欄に戻ったら、入力欄が brief であることを確かめて Enter で 2 回まで送り直し、それでも始まらなければ terminal を終わらせて失敗する。`bin/message` の再開も同じ。terminal には会話の id のラベル `thread.session` を付け、`hc run` が失敗を返しても作られていた terminal はそれで探して止める。起動できなかった thread のフォルダは `threads/.deleted/` へ移し、id を使い直さない）と `bin/message`（追加の依頼。止まった thread は同じ会話を再開してから送る。記録の terminal の状態を hc から読めないときと、同じ会話の claude がほかの terminal で動いているときは再開しない。prompt cache が切れた大きな thread は再開せず、新しい thread で続ける。下の「local projects のキャッシュ切れの引き継ぎ」）と `bin/cleanup`（終わった thread の片付け。id を付けずに呼ぶと消せる / 残す thread の一覧を理由つきで出すだけで、一覧に載った id を付けて呼ぶと消す直前に判定し直して消す。一覧と結果は、coordinator の会話の context に積もらないよう短く出す。消せる thread には題名と、どの thread にも決まって行うこと（terminal と一時フォルダを消す、報告の写しを減らす）のほかだけを添え、残す thread は理由の種類ごとに id を並べる。`--verbose` を付けた一覧は、消すものの全部と、残す thread の題名と理由の全文を出す。消せるのは最後の報告が `done` で、その後に追加の依頼を受けておらず、作業中・許可待ち・エラーでなく、thread が `worktrees.txt` に記録した worktree がどれも未コミットの変更なしで、ブランチが取り込み済みの thread。取り込み済みは、先頭のコミットが default branch の祖先か、先頭のコミットを含む PR がマージ済みのとき（`gh api graphql` を worktree 1 つにつき 1 回呼び、先頭のコミットの `associatedPullRequests` を見る。squash merge・merge commit・検証用や agent slot のように自分の PR を持たないブランチを拾い、未マージなら merge queue 中の PR を理由に添える。PR の検索（`is:pr <SHA>`）は本文やコメントで SHA に言及しただけの PR も返すので使わない）。未マージでも、push 済み（先頭のコミットが手元のどれかのリモートのブランチに含まれ、同じ問い合わせの `object` が null でなく GitHub にもある）で先頭のコミットを含む open の PR・merge queue 中の PR が無いブランチ（試し・閉じた PR・やめた作業）は、取り込み済みと同じく消せる側に入れ、一覧と結果に「未マージ・push 済み。リモートのブランチは残る」と出す。push していないコミット（先頭のコミットから辿れて、手元のどのリモートのブランチにも含まれないコミット）があるブランチは、どの呼び方でも「未マージ」で残す。そのうち残す理由がそれだけの thread は、一覧の別の欄「捨てると失うコミットがある thread」に、ブランチ・失うコミットの数・件名（`git log --format='%h %s' <先頭> --not --remotes` の新しい順に 3 つまでと残りの数）を添えて出し、一覧の記録（`cleanup-listed`）に `discard <id> <先頭の SHA>...` の行で残す。`--discard-unmerged <id>...` で呼んだときだけ、この欄に載った id を worktree・ブランチごと消す（user の承認を得てから呼ぶ。消せる thread の id つきの呼び出しとは引数で分け、互いの欄の id は断る。欄ごとに 1 回だけ使う）。消す直前に判定し直し、ほかの理由ができた thread と、先頭のコミットが一覧のときと違う thread は消さずに理由を出す。結果の行に捨てたブランチと先頭の SHA を出す（gc までは `git branch <ブランチ> <SHA>` で戻せる）。消すのは記録した worktree とローカルブランチ、thread の terminal、thread の claude の一時フォルダ（Claude Code が `/tmp/claude-<uid>/<作業フォルダ>/<会話の id>/` に作る scratchpad など。セッションが終わっても数日残るため。場所が確かでないときは理由を出して残す）で、thread のフォルダは `threads/.deleted/` へ移す。移した後に報告の写し（`reports/`）を減らす。中身が後の写しか `report.md` にそのまま含まれる写しを消し、それでも 2 つ以上残れば `claude -p`（haiku・ツールなし）に `summary.md`（頼まれたこと・決めたこと・結果とコミット・未確認の点や残したこと）を書かせてから、最後の写しのほかを消す。要約に失敗したら写しは残して片付けは続ける。`--merged` を付けると、マージ後の片付けをする（user が PR のマージを伝えたとき・`/pj-threads:merged` を打ったときに coordinator が呼ぶ）。判定は上と同じで、違うのは、一覧の承認を省いてその場で消すこと、取り込み済みを確かめた worktree が 1 つも無い thread（`worktrees.txt` が無い・記録した worktree がもう無い・未マージで push 済みの worktree だけ）を消さないこと、残す理由が merge queue 中の PR だけの thread は、その PR を thread の `prs.json` に「マージされたら片付ける」印つきで書き、見張りがマージを確かめたら `--pr-merged <id>`（渡した thread だけを同じ判定で消す）で消すこと。coordinator が自分で main に取り込んだことはきっかけにしない。消す呼び出し（id つき・`--merged`・`--handoff`・`--pr-merged`）は project のフォルダの `cleanup.lock` で 1 本ずつにする（`--pr-merged` は取れなければ待たずに終わり、ほかは最大 3 分待つ）。見張りは 5 分ごとに `bin/pr-watch` で thread の PR を見る: `worktrees.txt` の worktree のうち upstream のある（push した）ブランチの PR を `gh api graphql`（GitHub の repo ごとに 1 回）で探して `threads/<id>/prs.json` に控え、マージ・マージされない close・merge queue に入った／外れた・thread が done の後の CI の失敗を、1 回の分をまとめて `[project-threads pr]` で始まる 1 行で coordinator に送る。マージされても片付けない（片付けは `/pj-threads:merged` か引き継ぎのとき）。マージ・close を扱った PR は以後見ないが、`prs.json` には残す（同じ PR を見つけ直して知らせを繰り返さないため）。送れなかった知らせは `pr-notice-pending` に残して次に送る。`message` が新しい thread に引き継ぐときは `prs.json` も移す。project に umbrella があれば、thread の外の PR（クラウドの自動実装のルーチンや、thread を通さずに作った PR）も見る: 同じ 1 回の問い合わせで、gh にログインしている user が作った open の PR のうち、umbrella か、その sub-issue か、その sub-issue の sub-issue を closes する issue かブランチ名の `<番号>-` で指すものを `<project>/prs.json` に控え、見つけたら 1 回知らせ、以後はマージ・close・merge queue の出入り・CI の失敗（失敗に変わったら）を知らせ、マージ・close を知らせたら控えから消す。thread が控えた PR（同じ `.local/hc-projects/` のほかの project の thread も）と、thread の worktree のブランチの PR は控えず（upstream の無いブランチの PR はその thread の PR にする）、thread が引き継いだら記録をその thread へ移す。`--deleted` を付けると、片付け済みの thread（`threads/.deleted/`）の写しを同じように減らす（id を付けなければ写しをいくつ消すか・要約を作るかの一覧だけを出し、一覧に載った id を付けると判定し直して処理する。`summary.md` がある thread と、写しが 1 つ以下の thread には何もしない）。リモートのブランチは消さず、片付けた id は使い直さない）を、thread は `bin/report`（`done` / `blocked` / `needs-you` / `waiting` の報告。coordinator の入力に届く。`waiting` には `--within <分>` で完了見込みを付ける。`--detail-file` のファイルは報告ごとに thread のフォルダの `reports/<時刻>-<status>.md` へ写し、coordinator にはその写しのパスを送るので、前の報告の詳細は消えない。報告の 1 行と `status.json` の `contextTokens` には、会話の記録の最後の assistant の `usage` から取った thread の context の大きさ（トークン数。claude の statusline と同じ値）を付け、取れなければ付けずに報告する。coordinator が許可の確認や認証のダイアログで止まっていて `hc send` が断ったときは、記録（`status.json`・ラベル・詳細の写し）はしたまま終了コード 3 で終わり、記録は済んでいて打ち直さなくてよいことを出力で伝え、送れなかった報告を thread のフォルダの `report-pending` に残す。見張りが 1 分ごとに `bin/resend-reports` で、thread が送ったときと同じ `<hc from="<thread の terminal>">` の形に「後から送り直した」ことを添えて送り直す。その後に次の報告をしたか引き継いだ報告は送らずに消す。同じ報告を打ち直したときは、記録はし直さず送信だけをやり直す）を呼ぶ。`open` は coordinator の terminal の子として見張り（`bin/watch`）を起動し、`waiting` の完了見込みを過ぎても次の報告が無い thread と、一度も報告が無いまま会話の記録に 10 分行が足されていない thread（記録の最後の行の時刻で数える。Claude Code は行を足さずに記録の更新時刻だけを進めることがあるため、更新時刻では決めない。最後の行から 10 分たつまでは記録を読まず、その時刻を `threads/<id>/stall-due` に書いておく。許可待ちを除き、thread ごとに 1 回）を coordinator に知らせる（`open` が渡した coordinator の claude の PID が消えたら終わる。terminal の子でも、`open` を打ったシェルが残る限り hc は止めないため。開き直すと新しい見張りが前の見張りを止めるので、project ごとに 1 本で、動いている見張りの PID は project の `watch.pid`）。`open` は同じく coordinator の terminal の子として、クラウドのセッション（claude.ai の自動実装など）の知らせの常駐（`bin/cloud-watch.mjs`）を起動する。常駐は project の `cloud-sessions.jsonl`（自動実装を呼んだときに記録される）にある呼び出しの着手・終わり・止まった・期限を過ぎたを、`bin/cloud-notice` で `[project-threads cloud]` で始まる 1 行にして coordinator に送る（送れなければ `cloud-notice-pending` に残し、次の見回り・送信で送り直す。動いている常駐の PID は `cloud-watch.pid` で、見張りと同じく開き直すと前の常駐を止める）。読む先は手元の設定 `~/.config/local-projects/cloud-watch.conf` の `SOURCE=` で選ぶ（plugin にも対象の repo にも書かない）。既定の `github` は、自動実装が GitHub に残すラベル（`auto-impl:running`・`auto-impl:failed`）と head が `implflow/<issue>` の PR を `POLL_SEC`（既定 90）秒ごとに gh の REST で読む。見るのは終わっていない呼び出しだけで、無い間は gh を呼ばない。ある間は repo ごとに 1 回の見回りで 3 回（running の issue・failed の issue・新しい順の PR）呼ぶ（PR が 1 ページに収まらないときと、failed を初めて見た issue で呼ぶ前から付いていたかを events で確かめるときだけ足す）。着手・draft PR で終わった・止まった（呼んだ後に failed が付いた）のほか、呼んでから `NO_START_MIN`（既定 15）分 running が付かない・`NO_END_MIN`（既定 180）分たっても running のまま・running が外れたのに PR も failed も見えないを知らせ、`GIVE_UP_MIN`（既定 1440）分で見るのをやめる。判定の状態は project の `cloud-github-state.json`（初めての起動では、いまの状態を控えるだけで知らせない）。`bin/cloud-watch.mjs --once <project のフォルダ>` で 1 回だけ見回れる。`SOURCE=workers` は、状態を集める Cloudflare Workers（cloud-session-hub）の設定（`~/.config/cloud-session-hub/config` の `URL=` の行と、Keychain のサービス名 `cloud-session-hub` の手元用のトークン）を使い、Node 22 の組み込みの WebSocket で Workers につなぎっぱなしにして出来事を 3 秒まとめて知らせる。処理した出来事の通し番号を `cloud-cursor` に書き、つなぎ直すたびにそこから後を読み直す（初めての起動では過去を流さない）。60 秒ごとの ping に 10 秒答えが無ければつなぎ直す。このとき `pr-watch` は thread の外の PR のマージ・close を Workers の issue の表にも書く（書けなければ `cloud-hub-pending` に残して次に書き直す）。`workers` で URL が無いときと、`SOURCE=` の値が違うときは、常駐を起動しない。別の project の coordinator へ依頼を送る（回送）ときは、coordinator が user の承認を得てから `bin/relay <自分の project のフォルダ> <送り先の project のフォルダ> --file <本文>` を呼ぶ。送り先の `project.json` の coordinator の terminal で、その project の coordinator の claude が動いているときだけ、先頭に `[project <送り元の名前> relay] 送り元: <フォルダ>` を付けて送る（シェルや terminal が無いときは送らずに失敗する。作業の結果を返す経路は無く、受けた coordinator が受け取ったことだけを知らせる。下の「local projects の回送」）。project の umbrella（project の作業をまとめる親 issue）は、coordinator が user に頼まれて `bin/umbrella <project のフォルダ> <owner/repo#番号 か issue の URL>`（外すときは `--clear`）で登録する。user は言葉で頼むほか、`/pj-threads:umbrella <owner/repo#番号 か issue の URL>`・`/pj-threads:umbrella --clear` を打ってもよい（引数なしの `/pj-threads:umbrella` はいまの登録を伝える）。名前空間の `pj-threads:` は省けない（`/umbrella …` は command にならない）。`gh issue view` で読めることと、project を置いた checkout の repo の issue であることを確かめてから、`project.json` の `umbrella` と `umbrellaTitle`（登録した時点の題名）に書き、一覧のヘッダに `owner/repo#番号 題名` を出す。coordinator は user に次の一手を聞かれたときと作業の区切りに `bin/next-actions <project のフォルダ>` を呼び、project を置いた checkout で作者の plugin `devflow` の skill `/next-actions <番号>` を `claude -p`（plugin を `--settings` で有効にする・haiku・読み取りのツールだけ・MCP なし・セッションを残さない・10 分で打ち切り・同時に 1 本）で 1 回回して、AFK と HITL の行を受け取る。報告の全文は project の `next-actions.md` に残し、失敗したときは前のものを残す。coordinator の会話が長くなったら、coordinator に「引き継いで」と言うか `/pj-threads:clear` を打つ（どちらも同じ手順）。coordinator の prompt の改訂を効かせたいときは、「終わらせて」と言うか `/pj-threads:exit` を打つ。coordinator は同じく progress を書いて `bin/handoff --exit` を呼び、開き直しのコマンド（`pj open <name> --new`）を user に伝える。補助はターンの終わりと片付けを待ち、片付けの結果を progress の末尾（「## 終了の前に handoff が足したこと」）に足してから `/exit` を打って自分も終わる。見張りは coordinator の claude の PID が消えた次の周期（60 秒以内）に終わる。開き直した会話は「会話を始めるとき」の手順で progress を読んで続ける（`/clear` では system prompt が新しくならないため）。以下は `clear` の流れ。coordinator が進行状況を `memory/progress.md` に書いて `bin/handoff` を呼ぶと、補助がそのターンの終わりを待って coordinator の terminal に `/clear` を打ち、続けて progress と thread の `status.json` を読むよう入力を送る。progress の保存より後に届いた報告は、`status.json` の時刻で拾う。補助はターンの終わりを待つ間に、終わった thread を `bin/cleanup <project のフォルダ> --handoff` で片付け、片付けた thread の id と残した thread の理由の種類を最初の入力に添える（判定は一覧と同じで、一覧を出さずに消す。引き継ぎを頼んだことを承認とみなし、user には聞かない。消せても、progress の「動いている thread」に id がある thread と、progress の後に `status.json` を書いた thread は残す。片付けに失敗しても `/clear` は止めず、失敗を最初の入力で知らせる）。会話の途中では、coordinator は user に頼まれたときと `--merged` のほかは片付けない。`bin/handoff` は、project memory の索引（`memory/MEMORY.md`）の行が前の整理（project の `memory-tidied` に行数を残す）から 10 行以上増えたか、要約（リンクの後ろの `— ` より後。jq の length で文字単位に数える）が 120 文字を超える行があれば、整理の候補を洗い出す thread（sonnet）も起動する（引き継ぎを頼んだことを承認とみなし、user には聞かない。候補が答えを待っている間と、前の整理の thread が終わっていない間は起動しない）。thread は終わった件にしか効かない memory と、直した要約を project の `memory-cleanup.md` に通しの番号つきで書き、`bin/memory <project のフォルダ> check` で検査する。coordinator は中身を読まずに件数だけを user に示し、承認された番号を `bin/memory <project のフォルダ> apply <番号...>`（`all`・`all --except <番号...>`・`<番号>-<番号>`・`none`）で行う。外す memory は `memory/archive/` へ移して索引から行を外し、要約は索引の行を書き換え、候補のファイルを消す。全件を先に検査し、1 件でも通らなければ何も変えない（名前を渡す `archive <名前>...`・`summary <名前> <新しい要約>...` もある）。thread は起動時に索引を読まず、brief の「関係する memory」に挙がったファイルを読む（brief にその欄が無ければ、これまでどおり索引を読む）。`/clear` では prompt と許可の更新は効かないので、効かせるには開き直す。振る舞いは `prompts/coordinator.md` と `prompts/thread.md` で決まる。`.local/` は repo の `.gitignore` に入れておく。project の `CLAUDE.md` にほかのファイルを `@` で取り込むと、thread が起動時に許可の確認で止まる。テストは `core/tests/run.sh`（`hc`・`claude`・`herdr-app`・`gh`・`curl`・`security` を偽物に差し替える。`jq` と `node` と `git` が要る） |
 
 ## 入れ方
 
 - Herdr の一覧の mod: `herdr-mod/install.sh` で `~/.config/herdr-app/mods/local-projects/` に置き（`herdr-app-config/install.sh` からも呼ばれる）、`herdr-app check ~/.config/herdr-app/mods/local-projects` で確かめる。Herdr の mod は自分のフォルダの外を import できないので、`herdr-mod/src` の `main.js`・`umbrella-view.js`・`mod.json`・`package.json` と、それが import する中核の `core/src` の `state.js`・`answer.js`・`question-view.js`・`umbrella-model.js` を 1 つのフォルダに平らに写す（写すファイルの一覧はスクリプトの中に 1 か所で持つ）。置き先にあって写すものに無いファイルは消す（Herdr が書く `*.d.ts`・`jsconfig.json` は残す）。置き場は `HERDR_APP_HOME`（既定 `~/.config/herdr-app`）で変えられる。中核の一覧の判定を直したら、置き直すまで Herdr の一覧は古い判定のまま動く
-- terminal の一覧（TUI）: `pnpm -C tui install`（下の「project-threads の一覧を terminal で開く（tui）」）
-- project を開く入口: `alias hc-pj=<この repo>/core/src/bin/open`
+- terminal の一覧（TUI）: `pnpm -C tui install`（下の「local projects の一覧を terminal で開く（tui）」）
+- project を開く入口: `alias pj=<この repo>/core/src/bin/pj`。`pj open <名前>` で開く（`pj open <引数>` は `bin/open <引数>` と同じ）。Claude のアカウント（設定フォルダ。下の「local projects の Claude のアカウント（設定フォルダ）」）ごとに開く関数は、`pj-sub() { pj open "$1" --config-dir <設定フォルダの絶対パス> "${@:2}"; }` の形で `pj-sub`・`pj-team` を作る
 
-## project-threads の一覧を terminal で開く（tui）
+## local projects の一覧を terminal で開く（tui）
 
-[tui](tui/) は、project-threads の一覧（mod）と同じ情報を、terminal の中で動く画面（node と [Ink](https://github.com/vadimdemedes/ink)）として出すもの。mod ではないので `~/.config/herdr-app/mods/` には置かず、この repo の中から直接動かす。一覧と thread の状態は中核の `pj ls --json --watch` から読み、thread の画面は `pj attach`、回答欄の答えは `pj answer` で扱う（`pj` は repo の `core/src/bin/pj` を、TUI のフォルダからの相対パスで呼ぶ）。hc・Herdr・Tern と thread のファイル・`project.json` には直接触らない。どの thread をどの見出し・タブに入れるかは `pj ls` が決めた値（`group`・`tab`・`summary`・`tabs`）をそのまま描き、自分では判定しない。回答の 1 行の形、送信済みの印を出す条件と、色・ラベル・経過時間などの表示は、mod と同じ `core/src/state.js`・`answer.js`・`question-view.js` を import して使う（写しは作らない）。
+[tui](tui/) は、local projects の一覧（mod）と同じ情報を、terminal の中で動く画面（node と [Ink](https://github.com/vadimdemedes/ink)）として出すもの。mod ではないので `~/.config/herdr-app/mods/` には置かず、この repo の中から直接動かす。一覧と thread の状態は中核の `pj ls --json --watch` から読み、thread の画面は `pj attach`、回答欄の答えは `pj answer` で扱う（`pj` は repo の `core/src/bin/pj` を、TUI のフォルダからの相対パスで呼ぶ）。hc・Herdr・Tern と thread のファイル・`project.json` には直接触らない。どの thread をどの見出し・タブに入れるかは `pj ls` が決めた値（`group`・`tab`・`summary`・`tabs`）をそのまま描き、自分では判定しない。回答の 1 行の形、送信済みの印を出す条件と、色・ラベル・経過時間などの表示は、mod と同じ `core/src/state.js`・`answer.js`・`question-view.js` を import して使う（写しは作らない）。
 
 - 入れ方: `pnpm -C tui install`（依存は `package.json` で版を固定し、`pnpm-lock.yaml` を git に入れる）。node 22 以上
 - 起動: `node tui/src/main.mjs <project のフォルダ>`（1 project に 1 つ）
 - 出すもの: ヘッダ（project の名前・未回答の質問の数・thread の数・umbrella）、4 つのタブ（要対応・作業中・待ち・対応完了）と件数、見出しごとの行（id・質問／回答を送信済みの印・題名・モデル・context の大きさ・経過時間と、質問の一言か報告の要約）。質問（`question.md`）のある行で Enter を押すと質問の Markdown を開く（見出しは太字と下の線、推奨の選択肢は色と「推奨」の印、表は日本語の幅で桁をそろえる）。それ以外の行で Enter を押すと、`pj attach` で thread の画面を開く（Ink の画面を止めて端末を渡し、戻ったら描き直す）。開けなければ（terminal が動いていないなど）、`pj attach` の理由を一覧の上に一言で出す
 - 回答欄: 質問を読んでいる間に選択肢の記号（`A`〜`Z`、小文字も可）を押すと、回答欄の先頭に `A。` を入れて回答欄へ移る。選択肢でない文字（日本語の確定など）を打つと、回答欄へ移ってそのまま入る。Enter は改行、`Ctrl+S` で送る（kitty keyboard protocol で ⌘ が届く terminal では ⌘Enter も）。`Tab` で質問と回答欄を行き来し、`Esc` で一覧に戻る。送るのは `pj answer`（mod と同じ `bin/answer`）で、1 行の形も同じ `<id> は <答え>（一覧の回答欄から）`。送れなければ `pj answer` の理由を回答欄の下に出す（待ちの上限は 150 秒）。日本語の変換は terminal が受け持ち、TUI は回答欄のカーソルの位置に terminal のカーソルを置く（変換中の文字がそこに出る）
 - 一覧のキー: `↑↓`（`j` `k`）で行、`←→`（`h` `l`・`Tab`）か `1`〜`4` でタブ、`q` か `Ctrl+C` で終わる
-- 読み方: `pj ls <project> --json --watch` を子のプロセスとして 1 本流し、届いた一覧の行を描く（変わったときだけ届くので、何も起きていない間は何もしない。監視の仕組みは「project-threads の入口 `pj`」の節）。`pj ls` の stderr の最後の 1 行を画面の上にエラーとして出し、次の一覧の行を受けたら消す。`pj ls` が終わったら、理由を出して 2 秒後につなぎ直す。経過時間の表示は 30 秒ごとに描き直して進める
+- 読み方: `pj ls <project> --json --watch` を子のプロセスとして 1 本流し、届いた一覧の行を描く（変わったときだけ届くので、何も起きていない間は何もしない。監視の仕組みは「local projects の入口 `pj`」の節）。`pj ls` の stderr の最後の 1 行を画面の上にエラーとして出し、次の一覧の行を受けたら消す。`pj ls` が終わったら、理由を出して 2 秒後につなぎ直す。経過時間の表示は 30 秒ごとに描き直して進める
 - mod にあって、まだ無いもの: タブで開く・停止、最後の報告のファイルを開く（質問が回答済みになった後は報告の要約だけを出す）、方針（自律的にやってよいこと・確認すること）の欄
 - テスト: `pnpm -C tui test`（`node --test tui/tests/*.test.mjs`）
 
-## project-threads の「自律的にやってよいこと」「確認すること」
+## local projects の「自律的にやってよいこと」「確認すること」
 
 coordinator と thread が user に聞かずに進めてよい操作と、進める前に user に確認する操作を、user が手でファイルに書く。全 project 共通と repo 固有のそれぞれに、coordinator 用と thread 用の 2 つがある。どれも `## 自律的にやってよいこと` と `## 確認すること` の 2 つの見出しの下に `- ` で 1 行ずつ書く Markdown で、無くても project は動く（書いていない操作は、これまでどおり破壊的・外向きなら確認する）。
 
 | ファイル | 対象 | 雛形 |
 |---|---|---|
-| `~/.config/project-threads/coordinator-rules.md` | 全 project の coordinator | `core/src/templates/coordinator-rules.md` |
-| `~/.config/project-threads/thread-rules.md` | 全 project の thread（coordinator も従う） | `core/src/templates/thread-rules.md` |
+| `~/.config/local-projects/coordinator-rules.md` | 全 project の coordinator | `core/src/templates/coordinator-rules.md` |
+| `~/.config/local-projects/thread-rules.md` | 全 project の thread（coordinator も従う） | `core/src/templates/thread-rules.md` |
 | `<repo の元の checkout>/.local/hc-projects/repo-coordinator-rules.md` | その repo を扱うどの project の coordinator も | `core/src/templates/repo-coordinator-rules.md` |
 | `<repo の元の checkout>/.local/hc-projects/repo-thread-rules.md` | その repo で作業するどの project の thread も（coordinator も従う） | `core/src/templates/repo-thread-rules.md` |
 
@@ -52,7 +52,7 @@ coordinator と thread が user に聞かずに進めてよい操作と、進め
 - coordinator は prompt の指示で 4 つのファイルを読む（許可の確認なしに読める）。書き換えは次に読んだときから効く
 - thread はファイルを読まない。`bin/start` が thread の prompt を書き出すとき、共通の `thread-rules.md` と、repo 固有の `repo-thread-rules.md` の中身を末尾の「決まり」の節に写す。説明のコメント（`<!-- … -->`）と空の欄は写さず、写す物が無ければ節を作らない。repo 固有は project を置いた repo の分を写し、`start` に `--repo <パス>`（繰り返せる。worktree のパスでもよい）を付けると、付けた repo の分だけを写す。写した repo は `thread.json` の `repos` に残り、`message` の引き継ぎも同じ repo で起動する。prompt に写していない repo で作業するときだけ、thread はその repo の `repo-thread-rules.md` を読む
 - 書き換えが thread に効くのは、次に起動する thread から。動いている thread と、`message` で再開した thread には効かない（claude は `--resume`・`--continue` で再開すると元の system prompt のまま続く）。coordinator の指示の改訂も、`bin/open <name> --new` で開いた coordinator にだけ効く
-- `bin/open` は新しい project を作るとき、その repo に `repo-coordinator-rules.md`・`repo-thread-rules.md` が無ければ雛形を置く。全 project 共通のファイルと、既にある repo・project を置いていない repo のファイルは手で作る: `mkdir -p ~/.config/project-threads && cp core/src/templates/coordinator-rules.md core/src/templates/thread-rules.md ~/.config/project-threads/`、`mkdir -p <repo>/.local/hc-projects && cp core/src/templates/repo-coordinator-rules.md core/src/templates/repo-thread-rules.md <repo>/.local/hc-projects/`
+- `bin/open` は新しい project を作るとき、その repo に `repo-coordinator-rules.md`・`repo-thread-rules.md` が無ければ雛形を置く。全 project 共通のファイルと、既にある repo・project を置いていない repo のファイルは手で作る: `mkdir -p ~/.config/local-projects && cp core/src/templates/coordinator-rules.md core/src/templates/thread-rules.md ~/.config/local-projects/`、`mkdir -p <repo>/.local/hc-projects && cp core/src/templates/repo-coordinator-rules.md core/src/templates/repo-thread-rules.md <repo>/.local/hc-projects/`
 - 一覧の pane のヘッダの「方針 N ▸」（N は項目の数。無ければ「方針 未設定」）を押すと、project を置いた repo と、thread の `worktrees.txt`（片付け済みを含む）に出てくる repo の、coordinator 用と thread 用の欄を開く。全 project 共通のファイルは出さない。開いたときと 30 秒ごとに読み直す
 
 書き方の例（`herdr-app-mods/.local/hc-projects/repo-coordinator-rules.md`）:
@@ -67,7 +67,7 @@ coordinator と thread が user に聞かずに進めてよい操作と、進め
 - main への取り込み
 ```
 
-## project-threads の thread と auto-memory
+## local projects の thread と auto-memory
 
 thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）は `--settings` に `autoMemoryEnabled: false` を渡し、auto-memory（Claude Code が repo ごとに `~/.claude/projects/<名前>/memory/` に書き溜めるメモ）を切る。thread は auto-memory に書かず（学びは project memory に書く）、要る場面でだけ索引を読めばよいのに、切らないと索引（zumen-engine で約 10k トークン）が毎回の入力に載るため。coordinator・通常のセッション・`claude -p` の子は切らない。
 
@@ -77,7 +77,7 @@ thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）は `-
 - coordinator は起動時に索引を読み込んでいるので、効きそうなメモを brief の「関係する memory」に挙げる
 - 効くのは新しく起動した thread から。切る前に起動した会話を `message` で再開すると、system prompt は起動時のまま（索引を読む行が無い）で、会話の冒頭に入った索引は履歴に残る
 
-## project-threads の質問
+## local projects の質問
 
 thread が `blocked` / `needs-you` を報告して user の判断が要るとき、coordinator はチャットに本文を書かず、thread ごとの質問のファイル `threads/<id>/question.md` に書く。チャットには `t052 が判断待ちです: 通知の重複をどちらの案で直すか（一覧の要対応で読めます。未回答 2 件）` のように、質問の最初の見出しを添えた 1 行だけを返す。複数の thread から続けて届いても、前の質問がチャットで流れない。`done` の報告が user の判断を求めている件（報告の「人の判断が要るもの」、取り込む前に user がする確認など）も、チャットで聞かずに質問のファイルに書く（下の質問だけの行）。1 つの報告に問いが複数あるときは、1 回に 1 問だけを書き（見出しに「全 N 問中 n 問目」、末尾にこれまでの答えとこのあとの問いの題名）、答えを受けるたびに同じファイルを次の問いで書き直し、最後の答えを受けてから全部の答えをまとめて thread に送る。`message` は送るたびに質問を回答済みにするため、途中の答えは送らない。
 
@@ -90,7 +90,7 @@ coordinator が自分で立てた問い（`done` の報告・見張りの知ら�
 - 一覧は `threads/` を `watchFolder` で見張り、`question.md` の書き込みと移動で読み直す（coordinator の Write は terminal の変化を伴わないため）。thread のフォルダそのものの作成・移動でも読み直す（`cleanup` は terminal を消した後にフォルダを `threads/.deleted/` へ移すため）
 - 質問のファイルを書く決まりは coordinator の prompt にあるので、効くのは `bin/open <name> --new` で開いた coordinator だけ（`--resume`・`--continue` は元の system prompt のまま続く）。`message`・`report`・`close-question` での移動と一覧の表示は、取り込みと一覧の写しの置き直しで効く
 
-## project-threads の完了の報告
+## local projects の完了の報告
 
 thread の `done` の詳細（`--detail-file`）には、見出し「確認した根拠」（完了条件ごとに、確認した方法。実行したコマンドと結果）と「前提との食い違い」（brief の前提と食い違った事実。無ければ「なし」）の 2 欄が要る。coordinator は done を user に伝える前に、この 2 欄だけを読む。thread の言い切りをそのまま user に流さず、brief の前提の誤りを後の thread に持ち越さないため。
 
@@ -98,13 +98,13 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 - 1 つ目の欄は、名前を「確認した根拠」に改める前の「確かめた根拠」も受け付ける。改める前の指示で起動した thread は、再開しても system prompt が起動時のままで古い名前を書くため。失敗の出力の雛形は新しい名前だけを出す
 - 欄を求める指示は prompt にあるので、新しく起動した thread と `bin/open <name> --new` で開いた coordinator にだけ効く。前に起動した thread も `report` の失敗の出力で欄を知って書き足せる。開き直していない coordinator は 2 欄を読まないが、詳細の写しはこれまでどおり届く
 
-## project-threads と hc の境目
+## local projects と hc の境目
 
 `bin/` のスクリプトは hc を直接呼ばず、`bin/_host.sh` の `host_*` だけを使う。別の terminal で動かすときは、同じ関数を持つ実装に替える。`hc events --json` の行の読み替え（`bin/hc-events.mjs`・`bin/hc-terminals.mjs`）は `host_events` の hc の実装の一部で、`pj ls --watch` の本体は hc の行の形を知らない。Claude Code の画面や会話の記録の読み方は `bin/_lib.sh` にあり、host には入れない。
 
 `bin/` は Herdr アプリ（`herdr-app`）も直接呼ばない。一覧の pane を割って開く・前回の一覧の pane を閉じる・進み具合のタブを開くか選ぶ処理は、Herdr の画面の側の処理の置き場 `herdr-mod/src/bin/` のスクリプト（`open-list`・`open-overview`）にある。`bin/open`・`bin/overview` は、Herdr アプリの terminal の中（環境変数 `HERDR_SESSION` がある）でだけそれを呼ぶ。それ以外では一覧・タブを開かない旨を stderr に出して、coordinator の起動・進み具合の取り直しはそのまま進める。一覧の pane を開けなくても project は開く。開いた pane の番号は `open-list` が stdout で返し、`bin/open` が `project.json` の `listPane` に記録する。一覧を開かなかったとき（Herdr アプリの外・開けなかった）は記録を消す（古い番号が別の pane に使われた後に、その pane を閉じないため）。
 
-## project-threads の入口 `pj`
+## local projects の入口 `pj`
 
 `bin/pj` は `bin/` のスクリプトを呼び分ける入口。`pj open`・`pj start`・`pj message`・`pj report`・`pj answer` は、後ろの引数をそのまま `bin/<サブコマンド>` に渡す（`pj answer` は一覧の回答欄の答えを送る `bin/answer`。TUI が使う）。`bin/` のスクリプトはいまのパスのまま使える（`project.json` の `coordinator.bin` と、動いている coordinator・thread の prompt が絶対パスで呼ぶ）。`pj` は symlink から呼んでも、symlink の先の `bin/` を使う。
 
@@ -117,7 +117,7 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
   - 読めないファイルがある間は、理由を stderr に 1 行出してその回の一覧を出さずに監視を続け、直ったら次の変化で出す。host から変化を受けられなくなったら、理由を stderr に 1 行出して 1 で終わる（つなぎ直すのは呼び出し側）
 - `pj attach <project のフォルダ> <thread の id>`: thread の terminal の画面を開く（`host_attach`。hc なら `hc attach`）。thread が無い・`thread.json` に terminal が無い・terminal が動いていないときは、理由を出して失敗する
 
-## project-threads の done の後の入力と報告の印
+## local projects の done の後の入力と報告の印
 
 thread の最後の報告が、続きの依頼を受けないまま残っていることは、thread のフォルダの `report-current`（`<status> <報告の時刻>` の 1 行。報告の印）で表す。一覧・`cleanup`・`start` の「並行して動く thread」はこのファイルを読む。hc の terminal のラベル（`report`・`report.at`）は、thread のフォルダを見ない sidebar（`my-agents` の `kids.js`）のための写し。一覧の mod と `my-agents` の件数は、ラベルの時刻の変化を `threads/` を読み直すきっかけにも使う（`threads/` の監視が止まっても報告が遅れないように）が、判定には使わない。`bin/` は印のファイルを変えてからラベルを変える。
 
@@ -137,7 +137,7 @@ thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submit
 - 続きの入力が 2 件、ごく短い間に重なると見分けられない。2 件目の入力の hook が記録の大きさを測ってから 2 件目が順番待ちに入るまで（Claude Code 2.1.355 で約 40 ミリ秒）の間に、1 件目だけが thread に渡り、その時点で前の依頼を報告すると、2 件目が残っていても印が付く。その後に 2 件目を報告せずに終えるか terminal が消えると、`cleanup` の「消せる」に入りうる。2 件をまとめて順番待ちに入れた場合（間が 0.2 秒でも）は一緒に渡るので起きない
 - `cleanup` は、terminal が無い・止まっている thread でも、`input-id` があれば印で続きの依頼を見分けて残す。`input-id` の無い thread（入力で印を消す版より前に報告した）は、terminal が動いているときだけ見る
 
-## project-threads の報告の印の版の入れ替え
+## local projects の報告の印の版の入れ替え
 
 報告の印をファイル（`report-current`）で持つ版と、hc のラベルだけで持つ前の版を入れ替える手順。coordinator と thread は main の checkout の `bin/` を直接使うので、main を変えた瞬間に、動いている thread の全部に効く。衝突の解消や revert のやり直しは main の checkout で行わず、作業用の worktree で済ませてから取り込む。見張り・coordinator・thread の開き直しは、どの向きでも要らない。
 
@@ -172,7 +172,7 @@ thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submit
 2. 作業用の worktree で、main から切ったブランチに `git revert <控えた revert のコミット>` をしてから、直しのあるブランチを取り込む。revert をやり直さないと、同じブランチは `Already up to date` で何も入らず、直しを足したブランチは、`bin/` が衝突するか、衝突せずに直しの分だけが入る。`git diff --stat <直しのあるブランチ> HEAD -- core tui herdr-mod` に、main がその後に進めた分のほかの差が無いことを見る
 3. できたブランチを、上の「取り込む」の 1 から取り込む
 
-## project-threads のキャッシュ切れの引き継ぎ
+## local projects のキャッシュ切れの引き継ぎ
 
 claude の prompt cache は、最後の要求から 1 時間で切れる。切れた会話に送ると、次の要求で会話全体を cache に書き直し、入力単価の 2 倍がかかる（300k の会話なら入力 600k トークン分）。起動直後の thread は約 80k なので、大きな会話は再開せず、最後の報告を材料に新しい thread で続けるほうが安い。
 
@@ -184,18 +184,18 @@ claude の prompt cache は、最後の要求から 1 時間で切れる。切�
 - `cleanup` は、引き継ぎ先が残っている間は前の thread を「残す」に理由つきで出し（引き継ぎ先の brief が前の thread のフォルダを指す）、引き継ぎ先を消すときに一緒に消す（`--merged` も同じ）。worktree は引き継ぎ先だけが記録するので、前の thread の片付けが引き継ぎ先の worktree を消すことはない
 - user が前の thread の画面で直接話しかけたときは `message` を通らないので、この判定はかからない。thread の prompt は、引き継げるように report.md へ worktree・変更したファイル・未完了の作業と次の手を書くよう求める（新しく起動した thread から効く）
 
-## project-threads の coordinator の引き継ぎの提案
+## local projects の coordinator の引き継ぎの提案
 
 coordinator（opus）の prompt cache が切れると、次の入力で会話の全体を書き直す。書き込みの単価は読み込みの 40 倍で、300k の会話なら 1 回 API 換算で約 $2.2 かかる。引き継ぐ（progress を書いて `/clear`）と会話は約 110k から始まるが、progress を書くターンも cache が切れた後だと書き直しを払う。そこで、cache が温かいうちに user へ引き継ぎを提案させる。提案するかは script が決め、実行は user の承認の後（coordinator の prompt の「会話の引き継ぎ」）。
 
 - `bin/open` は coordinator に SessionStart hook を渡し、起動・再開・`/clear` のたびに会話の id を project の `coordinator-session` に書かせる（`/clear` で会話の id が変わる）。見張りと `report` は、この id で coordinator の会話の記録から context（最後の assistant の `usage`）と最後の応答の時刻（`last_api_call_epoch`）を取る
-- 見張り（`bin/watch`）: cache を延ばす時間帯（下の「project-threads の coordinator の prompt cache の延長」）の外で、coordinator の最後の応答から 50 分たち、55 分を過ぎる前で、context が 200k 以上、coordinator の hc の状態が idle か done なら、`[project-threads cache]` で始まる知らせを送る。時間帯の中では、見張りが cache を延ばすので送らない（「あと数分で切れる」が成り立たない）。知らせは user に返す 1 行を含み、ほかの作業をしないよう求める。知らせのターンで cache は 1 時間延びるので、user が戻ってから承認しても温かいうちに引き継げる。55 分を過ぎたら送らない（知らせのターンが書き直しを払う）。coordinator の会話の記録を読むのは、最後に読んだ応答から 50 分たつ時刻だけで、ほかの周期はプロセスを起動しない（その間に新しい応答があっても、その 50 分後はもっと後なので見逃さない）。記録の更新時刻では決めない。Claude Code は止まっている会話の記録も先頭の metadata の行を書き直し、行が増えないまま更新時刻が進む（最後の応答の約 41 分後に進んだ例がある）ので、更新時刻で 50 分を数えると機会を見送る
+- 見張り（`bin/watch`）: cache を延ばす時間帯（下の「local projects の coordinator の prompt cache の延長」）の外で、coordinator の最後の応答から 50 分たち、55 分を過ぎる前で、context が 200k 以上、coordinator の hc の状態が idle か done なら、`[project-threads cache]` で始まる知らせを送る。時間帯の中では、見張りが cache を延ばすので送らない（「あと数分で切れる」が成り立たない）。知らせは user に返す 1 行を含み、ほかの作業をしないよう求める。知らせのターンで cache は 1 時間延びるので、user が戻ってから承認しても温かいうちに引き継げる。55 分を過ぎたら送らない（知らせのターンが書き直しを払う）。coordinator の会話の記録を読むのは、最後に読んだ応答から 50 分たつ時刻だけで、ほかの周期はプロセスを起動しない（その間に新しい応答があっても、その 50 分後はもっと後なので見逃さない）。記録の更新時刻では決めない。Claude Code は止まっている会話の記録も先頭の metadata の行を書き直し、行が増えないまま更新時刻が進む（最後の応答の約 41 分後に進んだ例がある）ので、更新時刻で 50 分を数えると機会を見送る
 - `bin/report`: `waiting` でない報告を送るとき、coordinator の context が 200k 以上なら、報告の行の末尾に `[project-threads cache]` の添え書き（報告を扱った後に添える 1 行）を付ける。user がその場にいる作業の区切りで提案させるため。coordinator の会話の大きさが取れなくても報告は送る
 - 同じ会話で提案を重ねない: 提案した会話の id と context を project の `handoff-proposed` に書き、見張りと `report` で共有する。同じ会話では、前の提案から context が 50k 以上増えるまで提案しない。`/clear` で会話が変われば数え直す
 - 閾値は `bin/watch` の `CACHE_NOTICE_IDLE_MIN`・`CACHE_NOTICE_LATEST_MIN`・`CACHE_NOTICE_MIN_TOKENS`、`bin/report` の `HANDOFF_PROPOSE_MIN_TOKENS`、`bin/_lib.sh` の `HANDOFF_PROPOSE_STEP_TOKENS`
 - 効くのは、SessionStart hook を渡した `open` で開き直した coordinator から（`--new` は要らない。知らせの本文が何をするかを伝えるので、前の prompt のままの会話でも動く）。開き直すと見張りも新しいコードに入れ替わる
 
-## project-threads の coordinator・thread の prompt cache の延長
+## local projects の coordinator・thread の prompt cache の延長
 
 決めた時間帯（既定は平日の 9:00〜21:00。祝日は考えない）は、coordinator の prompt cache が切れる前に、見張り（`bin/watch`）が coordinator に短い入力を送って cache を 1 時間延ばす。切れた後の最初の入力は会話の全体を書き直す（opus 5.5 は書き込みが読み込みの 40 倍で、150k の会話なら API 換算で約 $1.0）が、延ばす入力は読み込みが大半で約 $0.04 で済む。報告した thread も同じ時間帯に延ばす（下の「thread の延長」）。
 
@@ -204,7 +204,7 @@ coordinator（opus）の prompt cache が切れると、次の入力で会話の
 - 入力欄が空でないとき: 中身は人の書きかけか、Claude Code が turn の後に出す次の入力の候補（灰色の文字）。`hc read` の画面は色を落とし、候補は会話の記録にも残らないので見分けられない。次の周期（60 秒後）も同じ中身なら Ctrl+S を押してから送る。書きかけなら退避され、送った後に Claude Code が入力欄へ戻す。候補なら Ctrl+S は何も起こさず、送った本文は候補とつながらずに届く。中身が変わり続ける（人が打っている）間は押さない
 - 送らないとき: coordinator が作業中・許可待ちなど待ちでない（作業中は要求のたびに延びる）、退避がある（入力欄の上の罫線のすぐ上の行の右端に、Claude Code 2.1.325 までは `› stashed`、2.1.326 からは `draft stashed`。Ctrl+S は前の退避を上書きするか取り出してしまう）、入力欄が人の打っている途中で変わり続ける、最後の要求の cache の寿命が 1h でない（利用枠を超えて usage credits を使う間は 5m で、もう切れている）、最後の応答が API のエラー（利用枠の上限など）、55 分を過ぎてから初めて見た（PC の sleep など。切れているかもしれない）。待ちでない・退避・入力欄が空でないときは周期ごとに見直す
 - 時間帯の中では、見張りの `[project-threads cache]` は送らない。時間帯の外と、止めたときは今までどおり送る。`bin/report` の作業の区切りの提案は時間帯によらない
-- 止め方・時間帯の変え方: `~/.config/project-threads/coordinator-keepalive.txt` に 1 行で書く。`1-5 09:00-21:00`（曜日 1=月〜7=日 の範囲と時刻の範囲。終わりの時刻は含まない）の形か、`off` で止める。`#` から後ろは読まない。ファイルが無ければ `1-5 09:00-21:00`。書式が違えば延ばさずに記録に `setting` と残す。設定は機会ごとに読み直すので、開き直さずに効く
+- 止め方・時間帯の変え方: `~/.config/local-projects/coordinator-keepalive.txt` に 1 行で書く。`1-5 09:00-21:00`（曜日 1=月〜7=日 の範囲と時刻の範囲。終わりの時刻は含まない）の形か、`off` で止める。`#` から後ろは読まない。ファイルが無ければ `1-5 09:00-21:00`。書式が違えば延ばさずに記録に `setting` と残す。設定は機会ごとに読み直すので、開き直さずに効く
 - 記録: project の `keepalive.log` に、cache が切れそうになった機会（会話と最後の応答の組）ごとに 1 行。タブ区切りで、時刻・project・`sent` か `skipped`・理由・最後の応答からの分・context・会話の id・相手（`coordinator` か thread の id）。`sent` の理由は、入力欄が空なら `-`、書きかけを退避して送ったら `stash`、候補だったら `suggestion`。`skipped` の理由は `outside-hours`・`late`・`draft`（入力欄が変わり続けたまま 55 分を過ぎた）・`stashed`・`working`・`blocked`・`ttl-5m`・`api-error`・`setting` など。55 分までに延ばせなかった機会は、最後に延ばせなかった理由で残す。数えるときは `awk -F'\t' '$3 == "skipped" { print $4 }' keepalive.log | sort | uniq -c`。扱っている機会は `keepalive-state` に置き、見張りが入れ替わっても同じ機会を 2 度記録しない
 - 効くのは、`open` で開き直して見張りが新しいコードになった coordinator から（`--new` は要らない）
 
@@ -213,13 +213,13 @@ coordinator（opus）の prompt cache が切れると、次の入力で会話の
 thread に続きを頼む・質問の答えを送るときに cache が切れていると、受けたターンが会話の全体を書き直すか、context が大きければ `bin/message` が新しい thread に引き継ぐ（作業の文脈を失う）。見張りが `bin/thread-keepalive` を呼び、報告した thread にも coordinator と同じ時間帯・同じ時刻（最後の応答から 50〜55 分）に延ばす入力を送る。
 
 - 送る相手: needs-you・blocked・waiting を報告した thread は時間帯の終わりまで延ばし続ける。done を報告した thread は、報告から 60 分の間の機会（報告の直後の 1 回）だけ延ばす。報告していない thread と、引き継いだ thread（superseded）には送らない。決めた根拠は、直近 14 日の thread 479 本の記録をなぞって、送り方ごとに延ばす費用と、避けられた書き直し・引き継ぎを比べた結果（pj-mod の t155）
-- 本文は `[project-threads keepalive]` で始まり、ツールを呼ばず、report も打たず「.」だけを返すよう求める（thread の prompt にも同じ行がある）。この入力では、UserPromptSubmit の hook（`bin/prompt-submitted`）が報告の印を消さず、Stop の hook（`bin/turn-stopped`）が done の付け直しの判定で人の入力に数えないので、一覧の見出しと cleanup の判定は変わらない。延ばしたターンの間（数秒）だけ、thread は作業中と出る
+- 本文は `[project-threads keepalive]` で始まり、ツールを呼ばず、report も打たず「.」だけを返すよう求める（thread の prompt にも同じ行がある）。この入力（新しい目印の `[local-projects keepalive]` で始まる入力も同じ）では、UserPromptSubmit の hook（`bin/prompt-submitted`）が報告の印を消さず、Stop の hook（`bin/turn-stopped`）が done の付け直しの判定で人の入力に数えないので、一覧の見出しと cleanup の判定は変わらない。延ばしたターンの間（数秒）だけ、thread は作業中と出る
 - 送らないとき: coordinator と同じもの（時間帯の外・55 分を過ぎた・cache の寿命が 1h でない・API のエラー・作業中や許可待ち・退避がある）に加え、thread の claude が動いていないとき、入力欄が空でないとき。thread の claude は次の入力の候補を切って起動するので、入力欄に中身があれば人の書きかけとみて、Ctrl+S で退避してまでは送らない。作業中・書きかけ・退避のときは周期ごとに見直す
 - 止め方: coordinator と同じ設定（`coordinator-keepalive.txt`）。thread だけを止める設定は無い
 - 記録: coordinator と同じ `keepalive.log` に、相手の列を thread の id にして残す。done の報告から 60 分を過ぎた機会は `skipped done`、claude が動いていない機会は `skipped not-running`。thread ごとの扱っている機会は `threads/<id>/keepalive-state`、次に見る時刻（epoch 秒）は `threads/<id>/keepalive-due` に置く。見張りは次に見る時刻を過ぎた thread があるときだけ補助を起動する
 - 効くのは、`open` で開き直して見張りが新しいコードになった coordinator の project から。hook と補助のスクリプトは、動いている thread にも次の入力から効く
 
-## project-threads の coordinator の command
+## local projects の coordinator の command
 
 coordinator の prompt は会話の初回から毎回の入力に載る。まれにしか使わない手順（会話の引き継ぎ、umbrella の登録・解除・確認、別の project との回送）は、prompt ではなく command（`/pj-threads:clear`・`/pj-threads:exit`・`/pj-threads:umbrella`・`/pj-threads:relay`）の本文に置き、使う場面でだけ読ませる。
 
@@ -234,7 +234,7 @@ coordinator の prompt は会話の初回から毎回の入力に載る。まれ
   - 「一覧」は umbrella の子ごとの帯に、完了を番号だけの小さな印、未完了をカード（状態・着手の根拠・待ち先・積む先）で並べる。「依存の図」は未完了の issue どうしの依存を左から右へ段に並べ、待ちを実線、積むを点線の矢印で描く（`window.paint_path`）。図のカードには親の番号と題名（umbrella の子なら「umbrella 直下」）を出し、押すと親の詳細へ移る。issue を押すと pane の右に詳細（依存・本文）を出し、その幅は境目のドラッグで変えられる（`localStorage` に覚える。既定 560px、320〜1400px で、図と一覧に 360px を残す）
 - `/pj-threads:dashboard-thread-count [日数]` は、全 project（`bin/projects` と同じ探し方）の thread の起動本数を、JST の日ごと × project ごとの表（既定は今日までの 14 日。片付けた `.deleted` の thread も数える）と、直近 7 日の 1 日平均（今日を含む・除く）・今日の途中の本数・期間で最大の日・model の内数・引き継ぎで起動した本数で返す。数えるのは `bin/thread-count <project のフォルダ> [日数]`（`thread.json` の `startedAt`）で、coordinator は出力をそのまま示す。prompt には載せず、command の一覧から選ばせる
 
-## project-threads の回送
+## local projects の回送
 
 別の project の coordinator へ依頼を送ること（回送）には、作業の結果を返す経路は無い。受けた coordinator が回送を照合して扱い始めたときに、送り元の coordinator へ「受け取った」とだけ知らせる。
 
@@ -262,7 +262,7 @@ coordinator は `bin/projects <自分の project>` で、いまある project �
 - 説明は `project.json` の `description`（1 行）。coordinator が user に頼まれて `bin/describe <project> "<1 行>"`（外すときは `--clear`）で書く。空の project には、umbrella の題名と最近の thread の題名 3 件（片付けた thread を含む）が代わりに出る
 - 読むのは、会話を始めるとき（coordinator を開いた直後と `/clear` の直後）の 1 回と、回送を提案する直前の 1 回だけ。user の入力のたびには読まない（project ごとに数行出るので、読むたびに context を使う）
 
-## project-threads の thread の claude.ai の connector
+## local projects の thread の claude.ai の connector
 
 claude.ai の connector（Datadog・Slack・Claude Docs など）は、使わない会話でも、遅延ツールの名前の一覧（Datadog だけで約 500 件）と MCP の指示が毎回の入力に載り、thread から起動する subagent にも載る。coordinator は常に切る（`bin/open` が `--settings` に `disableClaudeAiConnectors: true` を渡す）。thread は使う project があるので、project ごとに決める。
 
@@ -272,7 +272,7 @@ claude.ai の connector（Datadog・Slack・Claude Docs など）は、使わな
 - 効くのは次に起動・再開する thread から。動いている thread は起動時の設定のまま。再開した会話では connector のツールは使えなくなるが、会話の冒頭に入った名前の一覧は履歴に残るので、入力が減るのは新しく起動した thread から
 - 切った project の thread と subagent は connector を使えない。coordinator は、使う作業を頼む前に `on` にするか user に聞く
 
-## project-threads の Claude のアカウント（設定フォルダ）
+## local projects の Claude のアカウント（設定フォルダ）
 
 1 台の Mac で 2 つの Claude アカウントを使い分けるときは、アカウントごとに Claude Code の設定フォルダを分け（`CLAUDE_CONFIG_DIR`）、project ごとにどちらで動かすかを決める。coordinator・thread・その Bash から起動する `claude -p`（`next-actions`・`cleanup` の要約）が同じアカウントで動き、費用と利用の上限もそのアカウントに付く。
 
@@ -284,7 +284,7 @@ claude.ai の connector（Datadog・Slack・Claude Docs など）は、使わな
 - 会話の記録・auto-memory の索引・skill の一覧を読むスクリプト（`start`・`message`・`report`・`watch`・`cleanup`・`handoff`）は、起動するとまず `project.json` の値を `CLAUDE_CONFIG_DIR` に入れる。見張りと handoff の補助は `hc run` で起動され、coordinator の環境を受け取らないため
 - 変えた値が効くのは、開き直した coordinator と、次に起動・再開する thread から。動いている thread は前のアカウントのまま動く。前の coordinator の会話は前の設定フォルダの `projects/` にあるので、2 つのフォルダで `projects/` を共有していなければ `--new` で開く
 
-## project-threads の coordinator と thread の Opus の版
+## local projects の coordinator と thread の Opus の版
 
 coordinator と opus の thread は、Opus 5.5（`claude-opus-5-5`）・effort high で動く。`--model opus` は Claude Code が決める最新の Opus を指すので、`bin/open`（coordinator）と thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）が `--settings` の `env` に `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5` を渡して、opus の指す先を 5.5 に固定する。
 
@@ -295,29 +295,29 @@ coordinator と opus の thread は、Opus 5.5（`claude-opus-5-5`）・effort h
 - 効くのは、開き直した coordinator と、次に起動・再開する thread から。model が変わったターンは会話の cache を読めず、会話の全体を書き直す分だけ費用が増える（取り込んだ後に開き直した coordinator と、再開した thread の最初のターン）
 - 新しい Opus に戻すときは、`PINNED_OPUS_MODEL` の値を変えるか、`bin/open` と `bin/_lib.sh` の `launch_thread` の `--settings` の `env` から `ANTHROPIC_DEFAULT_OPUS_MODEL` を消す
 
-## project-threads の thread の skill の一覧
+## local projects の thread の skill の一覧
 
-skill の一覧（名前と説明）は、会話の毎回の入力に載る。thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）では、user が説明を残すと決めた skill のほかは説明を外して名前だけにする（`--settings` の `skillOverrides` に `"name-only"` を渡す）。新しく足した skill は、何もしなくても名前だけで載る。coordinator は別の一覧で同じことをする（下の「project-threads の coordinator の skill の一覧と MCP」）。thread でも coordinator でもない会話は変えない。
+skill の一覧（名前と説明）は、会話の毎回の入力に載る。thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）では、user が説明を残すと決めた skill のほかは説明を外して名前だけにする（`--settings` の `skillOverrides` に `"name-only"` を渡す）。新しく足した skill は、何もしなくても名前だけで載る。coordinator は別の一覧で同じことをする（下の「local projects の coordinator の skill の一覧と MCP」）。thread でも coordinator でもない会話は変えない。
 
-- 説明を残す skill は `~/.config/project-threads/thread-skills.txt` に、1 行に 1 つ skill の名前で user が手で書く。`#` から後ろと空行は読まない。名前は skill のフォルダの名前で、claude.ai から同期される skill は `anthropic-skills:<名前>`。名前が 1 つも無ければ、どの skill も名前だけになる。ファイルが無ければ、thread の起動のときに雛形（`core/src/templates/thread-skills.txt`）から作る
+- 説明を残す skill は `~/.config/local-projects/thread-skills.txt` に、1 行に 1 つ skill の名前で user が手で書く。`#` から後ろと空行は読まない。名前は skill のフォルダの名前で、claude.ai から同期される skill は `anthropic-skills:<名前>`。名前が 1 つも無ければ、どの skill も名前だけになる。ファイルが無ければ、thread の起動のときに雛形（`core/src/templates/thread-skills.txt`）から作る
 - 説明を戻すときは名前の行を足し、名前だけにするときは行を消すか行頭に `#` を付ける。効くのは次に起動・再開する thread から。動いている thread は起動したときのまま
 - `skillOverrides` には全部をまとめて名前だけにする書き方が無い（キーは skill の名前の完全一致だけ）ので、起動のたびに thread から見える skill の名前を集め、一覧に無いものを 1 つずつ渡す。集めるのは、user の skill（`~/.claude/skills/<名前>/SKILL.md`）、claude.ai から同期した skill（`~/.claude/skills/synced/<バケット>/<名前>/SKILL.md`）、thread のフォルダから git の最上位までの `.claude/skills/<名前>/SKILL.md`（claude が起動時に読む範囲）と、下の覚えた名前
-- Claude Code の組み込みの skill（`dataviz` など）はファイルから列挙できないので、thread の会話の記録の skill の一覧に出た名前を `~/.local/state/project-threads/thread-skill-names.txt` に覚え、次の thread から名前だけにする。Claude Code の更新で増えた組み込みの skill は、それを初めて見る thread でだけ説明つきで載る。起動の後に読まれる skill（作業中に開いた下のフォルダの `.claude/skills`）は、起動のときに集められないので説明つきで載る
+- Claude Code の組み込みの skill（`dataviz` など）はファイルから列挙できないので、thread の会話の記録の skill の一覧に出た名前を `~/.local/state/local-projects/thread-skill-names.txt` に覚え、次の thread から名前だけにする。Claude Code の更新で増えた組み込みの skill は、それを初めて見る thread でだけ説明つきで載る。起動の後に読まれる skill（作業中に開いた下のフォルダの `.claude/skills`）は、起動のときに集められないので説明つきで載る
 - 名前だけの skill を thread が説明を見て選ぶことは無くなる。名前を指定すれば Skill ツールで呼べるので、coordinator は thread に使わせたい skill の名前を brief に書く（prompt の指示）
 - user 設定（`~/.claude/settings.json`）の `skillOverrides` に書いた skill は渡さない。`--settings` の値が skill ごとに勝つので、渡すと user 設定で隠した skill（`user-invocable-only`・`off`）が一覧に出てしまう。plugin の skill（`glane:run` など）には `skillOverrides` が効かず、説明つきのまま
 - skill の一覧には文字数の上限（約 23k 文字）があり、超えると一部の skill の説明が落ちる。名前だけにして空いた分には、落ちていた説明が戻るので、上限に当たっている repo ほど入力の減り方は小さい
 
-## project-threads の coordinator の skill の一覧と MCP
+## local projects の coordinator の skill の一覧と MCP
 
 coordinator は調べる作業を thread に任せるので、skill を説明から選んで使うことも、MCP のツールを使うこともほぼ無い。それでも skill の一覧の説明と MCP の指示・遅延ツールの名前は毎回の入力に載る。`bin/open` は、skill の説明を外し、MCP を読まずに coordinator を起動する。
 
-- skill: user が説明を残すと決めた skill のほかは名前だけにする（`--settings` の `skillOverrides`）。一覧は thread 用とは別の `~/.config/project-threads/coordinator-skills.txt`（書き方は thread 用と同じ。無ければ開くときに雛形 `core/src/templates/coordinator-skills.txt` から作る。雛形は名前が 0 件で、どの skill も名前だけになる）。thread 用の一覧は repo の skill の説明を残すので、共有すると coordinator の一覧がほとんど減らない。名前の集め方・user 設定の `skillOverrides` の扱い・plugin の skill に効かないことは thread と同じ（集める起点は coordinator の作業フォルダ）
+- skill: user が説明を残すと決めた skill のほかは名前だけにする（`--settings` の `skillOverrides`）。一覧は thread 用とは別の `~/.config/local-projects/coordinator-skills.txt`（書き方は thread 用と同じ。無ければ開くときに雛形 `core/src/templates/coordinator-skills.txt` から作る。雛形は名前が 0 件で、どの skill も名前だけになる）。thread 用の一覧は repo の skill の説明を残すので、共有すると coordinator の一覧がほとんど減らない。名前の集め方・user 設定の `skillOverrides` の扱い・plugin の skill に効かないことは thread と同じ（集める起点は coordinator の作業フォルダ）
 - 名前だけの skill も、user が `/<名前>` で打てば動き、coordinator が名前を指定すれば Skill ツールで呼べる（hook が起動させる `session-goal` など）。`/pj-threads:*` は plugin の command なので説明つきのまま
 - 一覧のファイルを読めない・雛形から作れないときは、project を作らず coordinator も起動せずに止め、対応を出す
 - MCP: `--strict-mcp-config` を渡し、repo の `.mcp.json`（coordinator の作業フォルダ `.local/hc-projects/<name>` から上へたどって読まれる。zumen-engine の Datadog・Terraform）・user と plugin の MCP を読まない。mod が登録する easel（グラフ）は残る。thread の起動は coordinator の引数を受け継がないので、thread はこれまでどおり MCP を読む
 - 効くのは、この版の `open` で起動した claude の新しい会話（`--new` で開いた会話と、`/clear` の後の会話）から。`--continue` で開き直した会話は、skill の一覧が始めたときのまま（説明つき）で、MCP のツールは使えなくなるが冒頭に入った名前の一覧と指示は履歴に残るので、入力は減らない（削除の知らせの分だけ少し増える。cache はそのまま使われる）。動いている coordinator は起動したときの引数のままなので、一度終えて `open` で開き直す
 
-## project-threads の thread の Claude in Chrome
+## local projects の thread の Claude in Chrome
 
 Claude in Chrome（ブラウザの操作）は、使わない会話でも system prompt の節・MCP の指示・遅延ツールの名前 20 件が毎回の入力に載る。thread でブラウザを使うのは画面を確かめる作業（PR 環境の QA など）に限られるので、thread は既定で切り、要る thread だけ起動のときに有効にする。coordinator は常に切る（`bin/open` が `--no-chrome` を渡す）。
 
@@ -328,7 +328,7 @@ Claude in Chrome（ブラウザの操作）は、使わない会話でも system
 - thread の prompt は、画面の確認に Chrome のツールが要るのに無いとき、確認を省かずに `blocked` で報告させる。coordinator の prompt は、ブラウザで画面を確かめる作業に `--chrome` を付けることと、報告を受けたら `message --chrome` で戻すことを持つ
 - 効くのは新しく起動した thread から。prompt の 2 行は、coordinator は `open <name> --new` で開き直した会話から、thread は新しく起動したものから効く
 
-## project-threads の常駐の thread の起動
+## local projects の常駐の thread の起動
 
 アラートの見張りのように、決まった手順を定期実行で繰り返す常駐の thread は、会話が大きくなるたびに新しい thread に作り直す。起動した時点の入力が大きいほど作り直しが早まるので、使わない skill の一覧とツールを読み込まない起動の形を選べるようにする。付けない thread の起動は変わらない。
 
@@ -339,7 +339,7 @@ Claude in Chrome（ブラウザの操作）は、使わない会話でも system
 - できなくなること: thread が skill を呼ぶこと（brief に名前を書いても呼べない）、subagent への委譲、選択肢つきの質問、Artifact の公開。要る作業は、付けずに起動した別の thread に頼む
 - `bin/message` の再開と引き継ぎは、`thread.json` の `lean` と同じ形で起こす。欄の無い thread（この指定ができる前に起動したもの）はいつもの形で起こす。起動した後に形を変えるオプションは無い
 
-## project-threads の並行して動く thread
+## local projects の並行して動く thread
 
 並行する thread が同じファイル（README の同じ行、テストの同じ場所など）を触ると取り込みで衝突し、テストの全件を同時に流すとマシン全体が重くなる。`bin/start` は、起動の時点で同じ project で動いている thread を brief の末尾に 1 節で添え、起動した thread が前もって判断できるようにする。
 
@@ -348,7 +348,7 @@ Claude in Chrome（ブラウザの操作）は、使わない会話でも system
 - `brief.md` にも書く（最初のメッセージが取り消されたとき、thread は `brief.md` を読む）。`message` の引き継ぎは `--handoff-from <前の id>` を渡し、起動の後に止める前の thread を載せない
 - 起動の時点の写しなので、後から起動した thread は載らない。別の project の thread も載せない
 
-## project-threads の coordinator からの送信の印
+## local projects の coordinator からの送信の印
 
 `bin/message` は、thread に送る本文をいつも `<hc from="<project.json の coordinator の terminal>">本文</hc>` で包む。thread の会話の記録の上では、coordinator の中継も user が thread の画面で直接打った入力も、同じ人の入力（`origin.kind: human`）になる。印があれば、dot-claude の retrospective のように直接の発話だけを数える処理が見分けられる。
 

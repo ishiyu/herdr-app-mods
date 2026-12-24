@@ -7,7 +7,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { terminals, props, run, theme, readTextFile, openOverlay, home, watchFolder, exec } from "herdr";
 import * as fs from "fs/promises";
-import { GROUPS, TABS, threadIdsOf, threadOf, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
+import { GROUPS, TABS, threadIdsOf, threadOf, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, readPolicyText, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
 import { choicesOf, withChoice, answerLine, answerStateFor, submitNewlineAt, isSendingFor, answerDraftFor } from "./answer.js";
 import { sectionsOf, inlineCodeRanges, recommendedOf, choiceHeadingRanges } from "./question-view.js";
 import { UmbrellaOverview } from "./umbrella-view.js";
@@ -51,8 +51,8 @@ export default class ProjectThreads extends View {
     // project.json の umbrella（bin/umbrella が書く）。ヘッダに出す
     this.umbrella = "";
     this.umbrellaError = null;
-    // project が扱う repo ごとの、自律的にやってよいこと・確認すること（<repo>/.local/hc-projects/ の POLICY_FILES）。
-    // ヘッダの「方針」で開閉する。全 project 共通の決まり（~/.config/project-threads/ の下）は出さない
+    // project が扱う repo ごとの、自律的にやってよいこと・確認すること（<repo>/.local/local-projects/ か .local/hc-projects/ の
+    // POLICY_FILES。state.js の policyPathsOf）。ヘッダの「方針」で開閉する。全 project 共通の決まり（~/.config/local-projects/ の下）は出さない
     this.policies = [];
     this.policyError = null;
     this.policyOpen = false;
@@ -154,7 +154,7 @@ export default class ProjectThreads extends View {
         const policies = [];
         for (const repo of policyReposOf(this.project, texts)) {
           for (const { file, label } of POLICY_FILES) {
-            policies.push({ repo, file, label, ...rulesOf(await readTextFile(`${repo}/.local/hc-projects/${file}`)) });
+            policies.push({ repo, file, label, ...rulesOf(await readPolicyText(readTextFile, repo, file)) });
           }
         }
         this.policies = policies;

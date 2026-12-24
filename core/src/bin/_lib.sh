@@ -5,9 +5,10 @@
 source "${BASH_SOURCE[0]%/*}/_host.sh"
 
 # 全 project 共通の決まり（user が手で書く。無くてもよい）のフォルダ。coordinator-rules.md は coordinator だけが従い、
-# thread-rules.md は thread が従う（start が thread の prompt に写す）。repo 固有は <repo の元の checkout>/.local/hc-projects/ の
-# repo-coordinator-rules.md と repo-thread-rules.md。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
-RULES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/project-threads"
+# thread-rules.md は thread が従う（start が thread の prompt に写す）。repo 固有は <repo の元の checkout>/.local/local-projects/
+# か .local/hc-projects/ の repo-coordinator-rules.md と repo-thread-rules.md（読む順は state.js の policyPathsOf）。
+# XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
+RULES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects"
 
 # 雛形の印を置き換えて prompt を書き出す。claude に渡すコマンドとファイルを絶対パスで示すため。本体と印の意味は render-prompt.ts。
 # 元と先の組を並べて渡すと、node を 1 回だけ起動して全部書く。<repo> は thread 用の決まりを写す repo の元の checkout（thread の prompt だけ）
@@ -97,16 +98,16 @@ INPUT_SIZE_FILE=input-transcript-size
 
 # 会話の記録の 1 行が人の入力か（jq の定義。行を入力に取る）。user の行（isMeta でなく、本文が文字列か text の塊）と、作業中に
 # 送られて順番待ちから渡った入力（queued_command の attachment。本文は .attachment.prompt）。バックグラウンドの作業の終わりの
-# 知らせ（<task-notification>）と、見張りが cache を延ばす入力（[project-threads keepalive]。bin/thread-keepalive）は、
-# bin/prompt-submitted が印を消さない入力なので数えない。bin/turn-stopped は user の行だけを数える（queued_command を数えると、
-# 作業中に送った質問に同じターンで返事だけで答えたときに done を付け直すが、そのターンの前に使ったツールで続きの作業と
-# 見分けられない）
+# 知らせ（<task-notification>）と、見張りが cache を延ばす入力（[project-threads keepalive] か [local-projects keepalive]。
+# bin/thread-keepalive）は、bin/prompt-submitted が印を消さない入力なので数えない。bin/turn-stopped は user の行だけを
+# 数える（queued_command を数えると、作業中に送った質問に同じターンで返事だけで答えたときに done を付け直すが、そのターンの
+# 前に使ったツールで続きの作業と見分けられない）
 # shellcheck disable=SC2016  # jq の式
 HUMAN_INPUT_JQ_DEFS='
   def input_text:
     if type == "string" then . else [.[]? | select(.type == "text") | .text] | first end;
   def from_human:
-    . != null and (startswith("<task-notification>") or startswith("[project-threads keepalive]") | not);
+    . != null and (startswith("<task-notification>") or startswith("[project-threads keepalive]") or startswith("[local-projects keepalive]") | not);
   def human_user_line:
     .type == "user" and .isMeta != true and (.message.content | input_text | from_human);
   def human_input:
@@ -218,9 +219,11 @@ new_thread_dir() { # <project のフォルダ>
 }
 
 # いまある project のフォルダ（実パス）を PROJECT_DIRS に、ghq の root を GHQ_ROOTS に入れる。projects（一覧）と
-# thread-count（起動本数）が同じ探し方をする。project は open が <repo>/.local/hc-projects/<名前> に作る。repo はすべて
-# ghq の下にある前提で、ghq の root から探す（ghq の外の repo の project は、自分の project のほかは載らない）。
-# 自分の project を先頭に置く。worktree の .local は元の checkout への symlink のことがあるので、実パスで重ねない
+# thread-count（起動本数）が同じ探し方をする。project は <repo>/.local/local-projects/<名前> か、古い名前の
+# <repo>/.local/hc-projects/<名前> にある（open はまだ古い名前の下に作る）。repo はすべて ghq の下にある前提で、ghq の root
+# から探す（ghq の外の repo の project は、自分の project のほかは載らない）。
+# 自分の project を先頭に置く。worktree の .local は元の checkout への symlink のことがあり、古い名前のフォルダは新しい名前の
+# フォルダへの symlink のことがあるので、実パスで重ねない
 find_projects() { # <自分の project のフォルダ（実パス）>
   local root config dir seen=" $1 "
   GHQ_ROOTS=()
@@ -229,8 +232,8 @@ find_projects() { # <自分の project のフォルダ（実パス）>
     [[ -z "$root" ]] || GHQ_ROOTS+=("$root")
   done < <(ghq root --all)
   for root in "${GHQ_ROOTS[@]+"${GHQ_ROOTS[@]}"}"; do
-    # <root>/<host>/<owner>/<repo>/.local/hc-projects/<名前>/project.json
-    for config in "$root"/*/*/*/.local/hc-projects/*/project.json; do
+    # <root>/<host>/<owner>/<repo>/.local/<local-projects か hc-projects>/<名前>/project.json
+    for config in "$root"/*/*/*/.local/local-projects/*/project.json "$root"/*/*/*/.local/hc-projects/*/project.json; do
       [[ -f "$config" ]] || continue
       dir="$(cd "${config%/project.json}" && pwd -P)"
       [[ "$seen" != *" $dir "* ]] || continue
@@ -239,6 +242,12 @@ find_projects() { # <自分の project のフォルダ（実パス）>
     done
   done
 }
+
+# thread のフォルダのパスの形（<repo>/.local/<local-projects か hc-projects>/<project>/threads/t<番号>）。adopt-report-labels と
+# check-report-labels が、hc の terminal の作業フォルダから thread の terminal を見分ける。bash 3.2 の =~ は右辺のクォートを
+# 文字どおりに扱うので、変数に入れてクォートせずに渡す
+# shellcheck disable=SC2034  # source する adopt-report-labels と check-report-labels が使う
+THREAD_DIR_PATTERN='/\.local/(hc-projects|local-projects)/[^/]+/threads/t[0-9]+$'
 
 # hc の draft_wait の既定値（秒）。hc send は、人の書きかけがあると、人がそれを送るか消すまで、最後の打鍵からこの秒数まで待つ。
 # user が ~/.config/herdr-core/config.toml の draft_wait を延ばしたら、ここも合わせる。短いままだと、退避した後も hc send が
@@ -444,11 +453,11 @@ format_tokens() { # <トークン数>
 # coordinator の会話の id を REPLY に入れる。/clear で会話の id が変わるので、open が coordinator に渡す SessionStart hook が
 # 起動・再開・/clear のたびに project の coordinator-session に書く。無ければ失敗する
 # user が coordinator を新しい会話で開き直すときに打つコマンド。handoff --exit が coordinator に伝えさせ、open が claude の
-# 起動の前に画面に出す。open は repo の中で打つ（project のフォルダを git の最上位から決める）。README は open に hc-pj の
-# alias を付けるよう勧めている。呼ぶスクリプトが MOD_DIR を決めておく
+# 起動の前に画面に出す。open は repo の中で打つ（project のフォルダを git の最上位から決める）。README は bin/pj に pj の
+# alias を付けるよう勧めている（pj open <引数> は bin/open <引数> と同じ）。呼ぶスクリプトが MOD_DIR を決めておく
 reopen_command() { # <project の名前>
   # shellcheck disable=SC2016  # バッククォートは Markdown のコードの印で、コマンド置換ではない
-  printf '`hc-pj %s --new`（alias が無ければ `%s/bin/open %s --new`。repo の中で打つ）' "$1" "$MOD_DIR" "$1"
+  printf '`pj open %s --new`（pj が無ければ `%s/bin/pj open %s --new`。repo の中で打つ）' "$1" "$MOD_DIR" "$1"
 }
 
 # クラウドのセッション（claude.ai の自動実装など）の状態を集める Cloudflare Workers（cloud-session-hub）の設定と、手元用の
@@ -475,7 +484,7 @@ cloud_hub_url() {
 # 手で書く。無ければ github）。github はクラウドの自動実装が GitHub に残すラベルと PR を読み、Workers を使わない。
 # workers は上の Workers から出来事を受け、pr-watch もマージ・close を Workers に書く。読み方は cloud-watch/common.mjs と同じ
 # （# で始まる行は飛ばし、同じ名前が 2 回あれば後ろを使い、値の前後の空白を除く）
-CLOUD_WATCH_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/project-threads/cloud-watch.conf"
+CLOUD_WATCH_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/cloud-watch.conf"
 
 # 読む先（github か workers）を REPLY に入れる。値が決めた形でなければ理由を stderr に出して失敗する
 cloud_watch_source() {
@@ -535,7 +544,7 @@ handoff_proposal_line() { # <context>
 # 「<曜日の範囲> <時刻の範囲>」の 1 行で、曜日は 1（月）〜7（日）、時刻は終わりを含まない（例 1-5 09:00-21:00）。
 # off の 1 行で延ばさない。# から後ろは読まない。無ければ KEEPALIVE_DEFAULT_HOURS（user が決めた営業時間。祝日は考えない）。
 # XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため（手元では ~/.config と同じ）
-KEEPALIVE_HOURS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/project-threads/coordinator-keepalive.txt"
+KEEPALIVE_HOURS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/coordinator-keepalive.txt"
 KEEPALIVE_DEFAULT_HOURS="1-5 09:00-21:00"
 
 # 延ばす時間帯を REPLY に入れる。off なら空。書式が違えば失敗する
@@ -673,11 +682,11 @@ LEAN_UNUSED_TOOLS="Skill,Agent,AskUserQuestion,Artifact"
 # 名前だけにする。一覧の説明は thread の毎回の入力に載るので、新しく足した skill が何もしなくても入力を増やさないようにする。
 # 名前だけの skill も、名前を指定すれば Skill ツールで呼べる。XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため
 # （手元では ~/.config と同じ）
-THREAD_SKILLS="${XDG_CONFIG_HOME:-$HOME/.config}/project-threads/thread-skills.txt"
+THREAD_SKILLS="${XDG_CONFIG_HOME:-$HOME/.config}/local-projects/thread-skills.txt"
 # thread の会話の記録の skill の一覧に出た名前（launch_thread が足す）。Claude Code の組み込みの skill はファイルから列挙
 # できないので、記録から覚える。覚える前（Claude Code の更新で増えた組み込みの skill を初めて見る thread）は説明つきで載る。
 # coordinator（open）も読む（組み込みの skill は coordinator と thread で同じ）
-THREAD_SKILL_NAMES_SEEN="${XDG_STATE_HOME:-$HOME/.local/state}/project-threads/thread-skill-names.txt"
+THREAD_SKILL_NAMES_SEEN="${XDG_STATE_HOME:-$HOME/.local/state}/local-projects/thread-skill-names.txt"
 
 # thread の起動の settings に、THREAD_SKILLS の skill のほかを名前だけにする skillOverrides を足して返す。
 # THREAD_SKILLS が無ければ雛形から作る。出力は coordinator が読む
@@ -795,7 +804,7 @@ stop_unconfirmed_launch() { # <会話の id> <host_launch の出力>
   fi
 }
 
-# project-threads が起動する claude の --settings の env に渡す OTEL_RESOURCE_ATTRIBUTES の値を返す。user の settings.json の env で
+# local projects が起動する claude の --settings の env に渡す OTEL_RESOURCE_ATTRIBUTES の値を返す。user の settings.json の env で
 # テレメトリを送ると、event に作業フォルダが付かず、thread・coordinator の会話を手元の対話の会話と見分けられない。--settings の
 # env は user の env と鍵ごとに合わさり、同じ鍵は --settings が勝つ。テレメトリを送らない環境では使われない。
 # 値の区切りは , と = なので、どちらも入らない名前だけを渡す（project の名前は open が英小文字・数字・ハイフンに限り、

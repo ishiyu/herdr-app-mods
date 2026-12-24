@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { policyPathsOf } from "../state.js";
 
 export type Context = {
   bin: string;
@@ -108,7 +109,8 @@ function threadRulesSection(rulesDir: string, repos: string[]): string {
   const common = rulesSectionsOfFile(`${rulesDir}/thread-rules.md`);
   if (common !== "") out += `\n### 全 project 共通\n\n${common}\n`;
   for (const repo of repos) {
-    const body = rulesSectionsOfFile(`${repo}/.local/hc-projects/repo-thread-rules.md`);
+    const path = policyPathsOf(repo, "repo-thread-rules.md").find(isFile);
+    const body = path === undefined ? "" : rulesSectionsOfFile(path);
     if (body !== "") out += `\n### repo 固有: ${repo}\n\n${body}\n`;
   }
   return out === "" ? "" : `\n## 決まり\n${out.slice(0, -1)}`;

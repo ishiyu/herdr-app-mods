@@ -1,5 +1,5 @@
 ---
-description: project の umbrella（作業をまとめる親 issue）の配下の進み具合を GitHub から取り直し、図の pane を新しいタブで開く（project-threads の coordinator 用）
+description: project の umbrella（作業をまとめる親 issue）の配下の進み具合を GitHub から取り直し、図の pane を新しいタブで開く（local projects の coordinator 用）
 ---
 
 user が umbrella の配下の進み具合（完了・着手中・未着手と、未完了の issue の待ち先・積む先の図）を見たいと頼みました。

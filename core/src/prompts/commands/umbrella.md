@@ -1,5 +1,5 @@
 ---
-description: project の umbrella（作業をまとめる親 issue）を登録する・外す・いまの登録を見る（project-threads の coordinator 用）
+description: project の umbrella（作業をまとめる親 issue）を登録する・外す・いまの登録を見る（local projects の coordinator 用）
 argument-hint: "[owner/repo#番号 | issue の URL | --clear]"
 ---
 

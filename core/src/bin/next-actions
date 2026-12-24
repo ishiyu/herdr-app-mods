@@ -118,7 +118,7 @@ SCHEMA='{
 }'
 
 # user の CLAUDE.md や hook がセッションの始めに振り返りなどを求めても、この実行ではしない
-INSTRUCTION="このセッションは project-threads の bin/next-actions が非対話で起動した、${UMBRELLA} についての読み取り専用の実行です。
+INSTRUCTION="このセッションは local projects の bin/next-actions が非対話で起動した、${UMBRELLA} についての読み取り専用の実行です。
 セッション開始のプロトコル（/retrospective・session-goal）は行いません。/next-actions の手順どおりに判定し、GitHub と repo の追跡されているファイルは書き換えません。走査が台帳の写し（.local/devflow/）を更新するのは構いません。
 scan.sh は \`bash ${SCAN} <番号>\` の形で、cd・パイプ・リダイレクトを付けず、環境変数を前に置かずに 1 コマンドで実行してください。
 最後に、AFK と HITL の欄に出した行を actions に 1 行ずつ入れ、/next-actions の報告の全文を report に入れて返してください。"

@@ -42,7 +42,7 @@ test("日本語を含む prompt は、印だけを置き換えたバイト列に
   const t = tempDir();
   const repo = join(t, "日本語repo");
   const project = join(repo, ".local/hc-projects/demo");
-  const rulesDir = join(t, "config/project-threads");
+  const rulesDir = join(t, "config/local-projects");
   const config = join(t, "claude-config");
   gitInit(repo);
   mkdirSync(project, { recursive: true });
@@ -91,6 +91,40 @@ test("日本語を含む prompt は、印だけを置き換えたバイト列に
       "- 日本語の行",
       `索引は \`${index}\` を読む`,
     ),
+  );
+});
+
+test("repo 固有の thread 用の決まりは、置き場の新しい名前（.local/local-projects）にあればそれを、無ければ古い名前（.local/hc-projects）を写す", () => {
+  const t = tempDir();
+  const fresh = join(t, "fresh");
+  const old = join(t, "old");
+  for (const repo of [fresh, old]) mkdirSync(join(repo, ".local/hc-projects"), { recursive: true });
+  mkdirSync(join(fresh, ".local/local-projects"), { recursive: true });
+  writeFileSync(join(fresh, ".local/local-projects/repo-thread-rules.md"), lines("## 確認すること", "- 新しい置き場の行"));
+  writeFileSync(join(fresh, ".local/hc-projects/repo-thread-rules.md"), lines("## 確認すること", "- 古い置き場の行"));
+  writeFileSync(join(old, ".local/hc-projects/repo-thread-rules.md"), lines("## 確認すること", "- 古い置き場だけの行"));
+  const src = join(t, "template.md");
+  writeFileSync(src, "{thread_rules}\n");
+  rendered(t, join(t, "claude-config"), ["/b", join(t, "project"), join(t, "rules"), "2", fresh, old, src, join(t, "out.md")]);
+  assert.equal(
+    readFileSync(join(t, "out.md"), "utf8"),
+    [
+      "",
+      "## 決まり",
+      "",
+      `### repo 固有: ${fresh}`,
+      "",
+      "#### 確認すること",
+      "",
+      "- 新しい置き場の行",
+      "",
+      `### repo 固有: ${old}`,
+      "",
+      "#### 確認すること",
+      "",
+      "- 古い置き場だけの行",
+      "",
+    ].join("\n"),
   );
 });
 
