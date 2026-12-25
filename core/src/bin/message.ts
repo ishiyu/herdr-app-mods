@@ -372,7 +372,8 @@ function main(args: string[]): void {
   // claude が出した次の入力の候補は、止めて消えてよい
   if (claudeRunning) {
     refuseIfBusy();
-    switch (draftBeforeStop(terminal)) {
+    const draft = draftBeforeStop(terminal);
+    switch (draft) {
       case "clear":
         break;
       case "suggestion":
@@ -395,6 +396,11 @@ function main(args: string[]): void {
       case "failed":
         // 理由は hc が stderr に出している
         process.exit(1);
+      default: {
+        // 層が返す種類を足したら、ここで扱いを足すまで型の検査が落ちる。扱いの無い種類で thread を止めて書きかけを消さない
+        const unhandled: never = draft;
+        throw new Error(`draftBeforeStop の知らない結果です: ${unhandled}`);
+      }
     }
     if (!hostKill(terminal, "ignore").ok) {
       reject(
