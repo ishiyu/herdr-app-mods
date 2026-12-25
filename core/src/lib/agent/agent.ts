@@ -178,26 +178,18 @@ export function headlessAgentOf(projectDir: string): HeadlessAgent {
   return { name, driver: loadRegistered<AgentDriver>("agent/agents.json", name) };
 }
 
-// 要約に使う model の名前。agent が要約を作れなければ null
-export function summaryModelOf(agent: HeadlessAgent): string | null {
-  return agent.driver.summaryHeadless?.model ?? null;
+export type SummaryOp = NonNullable<AgentDriver["summaryHeadless"]>;
+export type NextActionsOp = NonNullable<AgentDriver["nextActionsHeadless"]>;
+
+// agent の要約の操作。持たなければ、呼び出し側がそのまま文に埋める理由。持たないときの文をここ 1 か所にし、一覧・結果の行・
+// summary.md の model の名前を同じ操作から取るため
+export function summaryOpOf(agent: HeadlessAgent): SummaryOp | HeadlessFailure {
+  return agent.driver.summaryHeadless ?? { ok: false, reason: `この agent（${agent.name}）は要約を作れない` };
 }
 
-export function summarizeHeadless(agent: HeadlessAgent, o: SummaryRequest): Promise<SummaryDone | HeadlessFailure> {
-  const op = agent.driver.summaryHeadless;
-  if (op === undefined) return Promise.resolve({ ok: false, reason: `この agent（${agent.name}）は要約を作れない` });
-  return op.run(o);
-}
-
-// 次の一手に使う model の名前。agent が次の一手を回せなければ null
-export function nextActionsModelOf(agent: HeadlessAgent): string | null {
-  return agent.driver.nextActionsHeadless?.model ?? null;
-}
-
-export function runNextActionsHeadless(agent: HeadlessAgent, o: NextActionsRequest): Promise<NextActionsDone | HeadlessFailure> {
-  const op = agent.driver.nextActionsHeadless;
-  if (op === undefined) return Promise.resolve({ ok: false, reason: `この agent（${agent.name}）では next-actions を使えません` });
-  return op.run(o);
+// agent の次の一手の操作。持たなければ、呼び出し側がそのまま文に埋める理由
+export function nextActionsOpOf(agent: HeadlessAgent): NextActionsOp | HeadlessFailure {
+  return agent.driver.nextActionsHeadless ?? { ok: false, reason: `この agent（${agent.name}）では next-actions を使えません` };
 }
 
 export const MISSING_TRANSCRIPT = driver.MISSING_TRANSCRIPT;

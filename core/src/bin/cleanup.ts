@@ -98,8 +98,7 @@ import {
   type HeadlessAgent,
   headlessAgentOf,
   scratchpadOf,
-  summarizeHeadless,
-  summaryModelOf,
+  summaryOpOf,
   turnEnded,
   useAgentConfigOf,
 } from "../lib/agent/agent.ts";
@@ -123,7 +122,7 @@ const USAGE = [
 
 // 要約は 1 本あたり数十秒かかるので、複数の thread の分を同時に回す。agent を起動しすぎないよう、この数ずつにする
 const SUMMARY_JOBS = 4;
-// 要約 1 本の打ち切り（秒）。Claude Code の haiku で 10〜30 秒の見込み。ここで止まると片付け全体が待つので、next-actions より短くする
+// 要約 1 本の打ち切り（秒）。1 本は 10〜30 秒の見込み（Claude Code での実測）。ここで止まると片付け全体が待つので、next-actions より短くする
 const SUMMARY_TIMEOUT = 120;
 const SUMMARY_PROMPT = `あなたは local projects の bin/cleanup から非対話で呼ばれ、片付ける thread の要約を Markdown で書きます。ツールは使えません。
 入力は、thread への依頼（brief.md）と、thread が作業の区切りごとに残した報告の写し（古い順）です。thread は報告のたびに前の内容を書き直すことがあり、この要約を書いた後に、最後の写しのほかは消えます。途中の写しにしか無い調査の結果・選択肢・決定を残すことが目的です。
@@ -293,11 +292,11 @@ function judgeReports(dir: string): ReportsJudgment {
 function reportsText({ drops, keeps }: ReportsJudgment, agent: HeadlessAgent): string {
   const drop = drops.length;
   const keep = keeps.length;
-  const model = summaryModelOf(agent);
+  const op = summaryOpOf(agent);
   const summary =
-    model === null
-      ? `summary.md を作らずに残す（この agent（${agent.name}）は要約を作れない）`
-      : `${model} で summary.md を作って、最後の 1 つのほかを消す（要約に失敗したら残す）`;
+    "reason" in op
+      ? `summary.md を作らずに残す（${op.reason}）`
+      : `${op.model} で summary.md を作って、最後の 1 つのほかを消す（要約に失敗したら残す）`;
   if (keep >= 2 && drop > 0) return `報告の写し ${drop + keep} つのうち、後の写しか report.md に中身が含まれる ${drop} つを消し、残る ${keep} つから ${summary}`;
   if (keep >= 2) return `報告の写し ${keep} つから ${summary}`;
   if (drop > 0) return `報告の写し ${drop + keep} つのうち、後の写しか report.md に中身が含まれる ${drop} つを消す`;
@@ -1437,12 +1436,14 @@ function activeIdsOf(progress: string): string[] {
 // 返す。失敗したら（agent が要約を作れないときを含む）写しは消さない
 async function summarizeThread(agent: HeadlessAgent, dir: string, id: string, title: string, files: string[], index: number): Promise<string> {
   if (summaryDir === null) throw new Error("要約の一時フォルダを作る前に要約を起こそうとしました");
+  const op = summaryOpOf(agent);
+  if ("reason" in op) return `要約を作れなかった（${op.reason}）ので、報告の写しは残した`;
   const last = files[files.length - 1];
   let input = `thread ${id}「${title}」を片付ける前に、次のファイルを要約してください。`;
   if (isFileOrThrow(`${dir}/brief.md`)) input += `\n\n<file name="brief.md">\n${readText(`${dir}/brief.md`)}\n</file>`;
   for (const file of files) input += `\n\n<file name="reports/${basename(file)}">\n${readText(file)}\n</file>`;
   const names = files.map((file) => basename(file)).join("、");
-  const done = await summarizeHeadless(agent, {
+  const done = await op.run({
     cwd: dir,
     input,
     systemPrompt: SUMMARY_PROMPT,
@@ -1450,8 +1451,7 @@ async function summarizeThread(agent: HeadlessAgent, dir: string, id: string, ti
     scratch: join(summaryDir, String(index)),
   });
   if (!done.ok) return `要約を作れなかった（${done.reason}）ので、報告の写しは残した`;
-  // summaryModelOf が null の agent は上で失敗を返すので、ここでは model がある
-  const model = summaryModelOf(agent);
+  const model = op.model;
   const elapsed = done.elapsedSec;
   const result = done.text;
   const cost = done.costUsd === null ? "費用は不明" : `$${Math.round(done.costUsd * 1000) / 1000}`;

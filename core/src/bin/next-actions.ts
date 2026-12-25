@@ -10,7 +10,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { headlessAgentOf, nextActionsModelOf, runNextActionsHeadless } from "../lib/agent/agent.ts";
+import { headlessAgentOf, nextActionsOpOf } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { otelResourceAttributes } from "../lib/otel.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
@@ -104,9 +104,8 @@ function section(actions: Action[], mode: Action["mode"], label: string): string
 async function main(args: string[]): Promise<void> {
   if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ>"]);
   const projectDir = resolve(args[0]);
-  const agent = headlessAgentOf(projectDir);
-  const model = nextActionsModelOf(agent);
-  if (model === null) reject(`この agent（${agent.name}）では next-actions を使えません`);
+  const op = nextActionsOpOf(headlessAgentOf(projectDir));
+  if ("reason" in op) reject(op.reason);
   // project は open が <repo>/.local/local-projects/<name> に作る
   const repoRoot = resolve(projectDir, "../../..");
   const report = `${projectDir}/next-actions.md`;
@@ -158,7 +157,7 @@ async function main(args: string[]): Promise<void> {
 最後に、AFK と HITL の欄に出した行を actions に 1 行ずつ入れ、/next-actions の報告の全文を report に入れて返してください。`;
 
   // テレメトリの属性は、この実行の費用を coordinator・thread の会話と分けて引けるように付ける
-  const ran = await runNextActionsHeadless(agent, {
+  const ran = await op.run({
     checkout: repoRoot,
     issue: number,
     instruction,
@@ -176,7 +175,7 @@ async function main(args: string[]): Promise<void> {
   const at = `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
   // 費用は jq の .total_cost_usd * 1000 | round / 1000 と同じ値と書き方
   const costText = ran.costUsd === null ? "" : `（$${jqRound(ran.costUsd * 1000) / 1000}）`;
-  writeFileSync(report, `# /next-actions ${umbrella}\n\n${at} に bin/next-actions が ${model} で実行${costText}。\n\n${structured.report}\n`);
+  writeFileSync(report, `# /next-actions ${umbrella}\n\n${at} に bin/next-actions が ${op.model} で実行${costText}。\n\n${structured.report}\n`);
 
   console.log(section(structured.actions, "AFK", "AFK（投げれば回る）"));
   console.log(section(structured.actions, "HITL", "HITL（人が座る）"));

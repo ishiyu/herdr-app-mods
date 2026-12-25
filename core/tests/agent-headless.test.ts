@@ -54,16 +54,16 @@ function callWithProject(config: Record<string, unknown>): Record<string, unknow
   writeFileSync(
     join(repo, "call.ts"),
     `import { writeFileSync } from "node:fs";
-import { headlessAgentOf, nextActionsModelOf, runNextActionsHeadless, summarizeHeadless, summaryModelOf } from ${JSON.stringify(join(repo, "core/src/lib/agent/agent.ts"))};
+import { headlessAgentOf, nextActionsOpOf, summaryOpOf } from ${JSON.stringify(join(repo, "core/src/lib/agent/agent.ts"))};
+// 操作を持たなければ理由をそのまま、持てば model と、要求を渡した run の結果
+const called = async (op, request) => ("reason" in op ? op : { model: op.model, ran: await op.run(request) });
 let result;
 try {
   const agent = headlessAgentOf(${JSON.stringify(join(repo, "project"))});
   result = {
     name: agent.name,
-    summaryModel: summaryModelOf(agent),
-    summary: await summarizeHeadless(agent, ${JSON.stringify(SUMMARY_REQUEST)}),
-    nextActionsModel: nextActionsModelOf(agent),
-    nextActions: await runNextActionsHeadless(agent, ${JSON.stringify(NEXT_ACTIONS_REQUEST)}),
+    summary: await called(summaryOpOf(agent), ${JSON.stringify(SUMMARY_REQUEST)}),
+    nextActions: await called(nextActionsOpOf(agent), ${JSON.stringify(NEXT_ACTIONS_REQUEST)}),
   };
 } catch (e) {
   result = { error: e.message };
@@ -79,20 +79,17 @@ writeFileSync(${JSON.stringify(out)}, JSON.stringify(result));
 test("project.json に agent の欄が無ければ登録の先頭を選び、操作を持たないので名前つきの理由で失敗を返す", () => {
   const r = callWithProject({ name: "demo" });
   assert.equal(r.name, "plain");
-  assert.equal(r.summaryModel, null);
   assert.deepEqual(r.summary, { ok: false, reason: "この agent（plain）は要約を作れない" });
-  assert.equal(r.nextActionsModel, null);
   assert.deepEqual(r.nextActions, { ok: false, reason: "この agent（plain）では next-actions を使えません" });
 });
 
-test("project.json の agent に登録の名前があればその実装を選び、要求をそのまま run に渡して結果をそのまま返す", () => {
+test("project.json の agent に登録の名前があればその実装の操作を選び、model と run を返す", () => {
   const r = callWithProject({ name: "demo", agent: "headless" });
   assert.equal(r.name, "headless");
-  assert.equal(r.summaryModel, "m-summary");
-  const summary = r.summary as { ok: boolean; text: string; elapsedSec: number; costUsd: number | null };
-  assert.deepEqual({ ...summary, text: JSON.parse(summary.text) }, { ok: true, text: SUMMARY_REQUEST, elapsedSec: 7, costUsd: 0.25 });
-  assert.equal(r.nextActionsModel, "m-next");
-  assert.deepEqual(r.nextActions, { ok: true, structured: NEXT_ACTIONS_REQUEST, costUsd: null });
+  const summary = r.summary as { model: string; ran: { ok: boolean; text: string; elapsedSec: number; costUsd: number | null } };
+  assert.equal(summary.model, "m-summary");
+  assert.deepEqual({ ...summary.ran, text: JSON.parse(summary.ran.text) }, { ok: true, text: SUMMARY_REQUEST, elapsedSec: 7, costUsd: 0.25 });
+  assert.deepEqual(r.nextActions, { model: "m-next", ran: { ok: true, structured: NEXT_ACTIONS_REQUEST, costUsd: null } });
 });
 
 test("project.json の agent が登録に無い名前なら、ほかの実装に倒さずに投げる", () => {
