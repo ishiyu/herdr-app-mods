@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# テスト用の curl。bin/pr-watch が Workers（cloud-session-hub）に書くときだけ呼ばれる。引数と stdin（-H @- で渡すヘッダー）を
+# テスト用の curl。bin/pr-watch から渡された出来事を monitor/src/claude-cloud/hub.ts が Workers（cloud-session-hub）に書くときだけ呼ばれる。引数と stdin（-H @- で渡すヘッダー）を
 # $STUB_LOG に ["curl", ...引数, "stdin:<stdin>"] の 1 行で記録し、$STUB_STATE のファイルで応答を決める。
 #   curl-code   返す HTTP の状態（-w の %{http_code}）。無ければ 200
 #   curl-fails  あればつながらない形にする（状態 000 を出して終了コード 7）

@@ -23,12 +23,12 @@
 #   gh-fails     あれば gh が失敗する
 #   gh-issue-title  gh issue view の応答（issue の題名）。無ければ「issue が無い」として失敗する
 #   gh-repo      gh repo view の応答（owner/name）。呼ばれた作業フォルダを gh-repo-cwd に書く
-#   gh-rest.json bin/cloud-watch.mjs（読む先が github）の REST（gh api [--paginate --slurp] repos/<repo>/…）の答え。repo は見ない。
+#   gh-rest.json monitor/src/claude-cloud/cloud-watch.mjs（読む先が github）の REST（gh api [--paginate --slurp] repos/<repo>/…）の答え。repo は見ない。
 #                {"running": [11, …], "failed": [12, …], "pulls": [{"number": 80, "head": "implflow/11", "created_at": "<ISO>"}, …],
 #                 "events": {"12": [{"event": "labeled", "label": "auto-impl:failed", "created_at": "<ISO>"}, …]}}
 #                running・failed は issues?labels= の答え（番号のほかに、そのまま返すオブジェクトも置ける）。pulls は作られた新しい順に
 #                page・per_page で切って返す。--slurp なら本物と同じくページの配列で包む
-# run.sh が source して関数として export する（理由は stubs/hc の先頭）。PATH から実行しても同じに答える（bin/cloud-watch.mjs が使う）
+# run.sh が source して関数として export する（理由は stubs/hc の先頭）。PATH から実行しても同じに答える（monitor/src/claude-cloud/cloud-watch.mjs が使う）
 gh() (
   set -euo pipefail
   stub_log gh "$@"
