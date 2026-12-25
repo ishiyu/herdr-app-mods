@@ -30,28 +30,24 @@
 // 終了コード: 全部決められた 0、決められない thread があった 1、usage 2
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { contextTokensOf, IDLE_MIN, lastApiCallEpoch, lastRequestCacheOf, LATEST_MIN, transcriptOf, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { claudeWithIn, inputBoxIsEmpty, inputBoxOf, inputBoxStashed, screenOf } from "../lib/claude-terminal.ts";
-import { useClaudeConfigOf } from "../lib/claude-config.ts";
 import { usage } from "../lib/cli.ts";
 import { parseUtcStamp } from "../lib/clock.ts";
 import { HOST_NAME, hostGet, hostSend, hostSendUnsigned } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import {
-  IDLE_MIN,
-  LATEST_MIN,
   hoursCheckEpoch,
   hoursCover,
   keepaliveHours,
   keepaliveLog,
   keepaliveStateOf,
-  lastRequestCacheOf,
   missedReason,
   weekdayHhmmAt,
   writeKeepaliveState,
   type KeepaliveHours,
 } from "../lib/keepalive.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
-import { contextTokensOf, lastApiCallEpoch, transcriptOf } from "../lib/transcript.ts";
 
 // done の報告から延ばす分数。報告の直後の機会（最後の応答から 50〜55 分）は入り、その次（100 分過ぎ）は入らない
 const DONE_KEEP_MIN = 60;
@@ -175,7 +171,7 @@ function main(args: string[]): number {
     usage(["<project のフォルダ> <thread のフォルダ>..."], { exitCode: 2 });
   }
   const projectDir = resolve(args[0]);
-  useClaudeConfigOf(projectDir);
+  useAgentConfigOf(projectDir);
   // 本文を <hc from=…> で包ませない。hook（prompt-submitted・turn-stopped）は入力の先頭の目印で見分ける
   hostSendUnsigned();
   const now = Math.floor(Date.now() / 1000);

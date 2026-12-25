@@ -12,9 +12,9 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { contextTokensOf, humanInputAfter, transcriptOf, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
 import { reject, usage } from "../lib/cli.ts";
-import { useClaudeConfigOf } from "../lib/claude-config.ts";
 import { localHourMinute, utcStamp } from "../lib/clock.ts";
 import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposalLine, markHandoffProposed } from "../lib/handoff-proposal.ts";
 import { hostGet, hostSelf } from "../lib/host.ts";
@@ -23,7 +23,6 @@ import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { firstLineOf, INPUT_SIZE_FILE, showReportOrWarn, writeLine } from "../lib/report-mark.ts";
 import { markReportUnlessInput } from "../lib/report-mark-steps.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
-import { contextTokensOf, humanInputAfter, transcriptOf } from "../lib/transcript.ts";
 
 // close-question・resend-reports を呼ぶ。本体の .ts の場所から決める
 const MOD_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -167,7 +166,7 @@ function main(argv: string[]): number {
   const threadId = basename(dir);
   const projectDir = dirname(dirname(dir));
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子のコマンドも同じアカウントで動かす
-  useClaudeConfigOf(projectDir);
+  useAgentConfigOf(projectDir);
   const session = jqRawOrEmpty(readProjectConfig(`${dir}/thread.json`).sessionId);
 
   // 入力の hook が受けた最後の入力が、まだ会話の記録に渡っていないか。作業中に送られた入力は、hook が送った時点で動いて印を消し、

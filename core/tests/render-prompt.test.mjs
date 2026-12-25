@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { memoryDirNameOf, renderPrompt, rulesSectionsOf } from "../src/bin/render-prompt.ts";
+import { renderPrompt, rulesSectionsOf } from "../src/bin/render-prompt.ts";
 
 // git は repo のパスを実体のパスで返すので、/var → /private/var のような symlink を解いておく
 function tempDir() {
@@ -218,10 +218,6 @@ test("決まりのファイルは、コメントと題名を除き、本文の�
   // 改行で終わるファイルも同じ。本文のある欄が無ければ空
   assert.equal(rulesSectionsOf("## 欄\n- a\n"), "#### 欄\n\n- a");
   assert.equal(rulesSectionsOf("# 題名\n## 欄\n<!-- 説明 -->\n"), "");
-});
-
-test("索引のフォルダの名前は、英数字以外を 1 字ずつ - にする。サロゲートのペアの字も 1 字", () => {
-  assert.equal(memoryDirNameOf("/Users/a.b_c=1/日本語🎉"), "-Users-a-b-c-1-----");
 });
 
 test("元のファイルが読めなければ投げる", () => {

@@ -1,15 +1,21 @@
 // thread の claude を host の terminal で起動し、最初のターンが始まったことを確かめる。start と message の再開が使う。
 // PINNED_OPUS_MODEL・UNUSED_TOOLS は coordinator の起動（open.ts）も使う
 import { readFileSync, rmSync, statSync } from "node:fs";
-import { claudeConfigDirOf } from "./claude-config.ts";
+import {
+  agentLaunchEnvOf,
+  rememberThreadSkillNames,
+  threadSkillNamesSeenFile,
+  transcriptOf,
+  turnProgressAfter,
+  withThreadSkills,
+  type TurnProgress,
+} from "./agent/agent.ts";
 import { inputBoxOf, screenOf, sleepSeconds } from "./claude-terminal.ts";
 import { HOST_SESSION_LABEL, hostFind, hostGet, hostKeys, hostKill, hostLaunch, hostStatus } from "./host.ts";
 import { jqField, jqRawOrEmpty } from "./jq.ts";
 import { otelResourceAttributes } from "./otel.ts";
 import { readProjectConfig } from "./project-config.ts";
 import { clearCurrentReport, INPUT_ID_FILE, INPUT_SIZE_FILE } from "./report-mark.ts";
-import { rememberThreadSkillNames, threadSkillNamesSeenFile, withThreadSkills } from "./skill-overrides.ts";
-import { linesContaining, readTranscriptAfter, transcriptOf } from "./transcript.ts";
 
 // coordinator（open）と thread の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。
 // --model opus は Claude Code が決める最新の Opus を指すので、版を固定するためにこの env で opus の指す先を差し替える。
@@ -101,43 +107,6 @@ export function stopUnconfirmedLaunch(session: string, runOut: string): void {
   }
 }
 
-// 会話の記録の、先頭から <バイト数> より後ろ（tail -c +<バイト数 + 1> と同じくバイトで数える）で、最初のメッセージのターンが
-// どこまで進んだか。記録を読めなければ null。
-//   none      メッセージ（type が user の行）がまだ無い。記録のファイルが無いときも
-//   received  メッセージはあるが、その後に API への送信（api-request・api-request-shape）も応答（assistant）も無い
-//   started   メッセージの後に API への送信か応答がある
-// claude は API に送る前に取り消されたメッセージを会話から外して入力欄に戻すが、記録の user の行は残す（t044）ので、user の行だけでは
-// ターンが始まったと言えない。--resume では既存の記録に追記され、メッセージより前にほかの行も書かれるので、大きさの増加では判定しない
-export type TurnProgress = "none" | "received" | "started";
-export function turnProgressAfter(session: string, offset: number): TurnProgress | null {
-  const file = transcriptOf(session);
-  if (file === null) return "none";
-  let buffer: Buffer;
-  try {
-    buffer = readTranscriptAfter(file, offset);
-  } catch (e) {
-    console.error((e as Error).message);
-    return null;
-  }
-  let progress: TurnProgress = "none";
-  // 記録には 1 行が数 MB の行（api-request-blob）があるので、見る種類の行だけを取り出してから読む
-  const needles = ['"type":"user"', '"type":"assistant"', '"type":"api-request"', '"type":"api-request-shape"'];
-  for (const text of linesContaining(buffer, needles)) {
-    let line: unknown;
-    try {
-      line = JSON.parse(text);
-    } catch {
-      // 書きかけの行は JSON として読めないので飛ばす
-      continue;
-    }
-    if (typeof line !== "object" || line === null || Array.isArray(line)) continue;
-    const type = (line as { type?: unknown }).type;
-    if (progress === "none" && type === "user") progress = "received";
-    else if (progress === "received" && (type === "api-request" || type === "api-request-shape" || type === "assistant")) progress = "started";
-  }
-  return progress;
-}
-
 // 空白を除いた文字列。除くのは IFS の 4 字（空白・タブ・改行・CR）と NBSP（U+00A0。claude は入力欄の「❯」の後ろに置く）だけ
 export function withoutSpaces(text: string): string {
   return text.replace(/[ \t\n\r\u00a0]/g, "");
@@ -225,10 +194,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
   let configEnv: string[];
   let offset = 0;
   try {
-    // project が Claude の設定フォルダ（アカウント）を持つなら、env で CLAUDE_CONFIG_DIR を付けてから claude を exec させる
-    // （hc run は呼び出し元の環境変数を子に渡さない）。前面のプロセスは claude になる
-    const configDir = claudeConfigDirOf(project);
-    configEnv = configDir === "" ? [] : ["env", `CLAUDE_CONFIG_DIR=${configDir}`];
+    configEnv = agentLaunchEnvOf(project);
     // project の threadConnectors（bin/connectors が書く）が false なら、claude.ai の connector（Datadog・Slack・Claude Docs など）を
     // 切る。使わない project でも、遅延ツールの名前の一覧（Datadog だけで約 500 件）と MCP の指示が、thread と subagent の毎回の入力に
     // 載る。欄が無ければ切らない（欄ができる前に作った project。bin/open が新しく作る project は false から始まる）

@@ -19,8 +19,8 @@ import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readFileS
 import { constants, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { useAgentConfigOf } from "../lib/agent/agent.ts";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
-import { useClaudeConfigOf } from "../lib/claude-config.ts";
 import { isClaudeWith, sendKeepingDraft, sleepSeconds } from "../lib/claude-terminal.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { isReachableFile, visibleNames } from "../lib/fs-glob.ts";
@@ -247,7 +247,7 @@ async function exitAfterTurn(project: string, coordinator: string, cleanup: Clea
 // 補助: 終わった thread を片付けながら coordinator のターンが終わるのを待ち、/clear と最初の入力を送る（--exit なら /exit を打つ）
 async function afterTurn(project: string, coordinator: string, exitMode: boolean): Promise<void> {
   // hc run で起動され、coordinator の環境を受け取らない。片付け（cleanup の要約の claude -p）も project のアカウントで動かす
-  useClaudeConfigOf(project);
+  useAgentConfigOf(project);
   // 送り手の印が付くと、本文が <hc from="..."> で囲まれて slash command にならない
   hostSendUnsigned();
   const cleanup = startCleanup(project);
@@ -290,7 +290,7 @@ async function main(args: string[]): Promise<void> {
   if (rest.length !== 1 || !isFileOrThrow(`${rest[0]}/project.json`)) usage(USAGE);
   const project = resolve(rest[0]);
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
-  useClaudeConfigOf(project);
+  useAgentConfigOf(project);
 
   const ownTerminal = hostSelf();
   if (ownTerminal === null) process.exit(1);

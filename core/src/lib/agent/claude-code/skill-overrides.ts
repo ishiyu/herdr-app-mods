@@ -2,8 +2,9 @@
 // 覚える skill の名前。thread の起動（launch-thread.ts）と coordinator の起動（open.ts）が使う
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { isReachableFile, visibleNames } from "./fs-glob.ts";
-import { compareCodePoints } from "./jq.ts";
+import { isReachableFile, visibleNames } from "../../fs-glob.ts";
+import { compareCodePoints } from "../../jq.ts";
+import { configDirInUse } from "./config-dir.ts";
 import { linesContaining, readTranscriptAfter, transcriptOf } from "./transcript.ts";
 
 type Settings = Record<string, unknown>;
@@ -52,7 +53,7 @@ function skillFolders(dir: string): string[] {
 // coordinator の作業フォルダには無い。名前が 1 つも無ければ settings をそのまま返す。
 // 読めないファイルがあれば、<何の一覧> を組み立てられないことと <止めたことと対応> を stderr に出して null
 export function withKeptSkills(settings: Settings, keepFile: string, workDir: string, what: string, stopped: string): Settings | null {
-  const config = process.env.CLAUDE_CONFIG_DIR || `${process.env.HOME}/.claude`;
+  const config = configDirInUse();
   const names: string[] = [...skillFolders(`${config}/skills`)];
   for (const bucket of visibleNames(`${config}/skills/synced`)) {
     for (const name of skillFolders(`${config}/skills/synced/${bucket}`)) names.push(`anthropic-skills:${name}`);

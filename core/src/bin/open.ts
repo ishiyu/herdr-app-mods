@@ -16,8 +16,8 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { agentConfigDirOf, checkAgentConfigDirOption, setAgentConfigDir, withKeptSkills } from "../lib/agent/agent.ts";
 import { spawnFailure } from "../lib/child-process.ts";
-import { claudeConfigDirOf } from "../lib/claude-config.ts";
 import { isClaudeWith } from "../lib/claude-terminal.ts";
 import { usage, reject } from "../lib/cli.ts";
 import { cloudHubConfigFile, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
@@ -30,7 +30,6 @@ import { otelResourceAttributes } from "../lib/otel.ts";
 import { isFileOrThrow, readProjectConfig, type ProjectConfig } from "../lib/project-config.ts";
 import { reopenCommand } from "../lib/reopen-command.ts";
 import { rulesDir } from "../lib/rules-dir.ts";
-import { withKeptSkills } from "../lib/skill-overrides.ts";
 import { renderPrompt } from "./render-prompt.ts";
 
 const USAGE = ["<name> [--new] [--config-dir <絶対パス> | --config-dir default]  (name は小文字英数字とハイフン)"];
@@ -157,39 +156,25 @@ function main(args: string[]): void {
   // coordinator を動かす Claude の設定フォルダ（アカウント）を、project の値（--config-dir で渡せば、その値）にそろえる。
   // coordinator は open を打った terminal の環境を受け継ぐので、terminal の CLAUDE_CONFIG_DIR に任せると、別のアカウントで
   // 開いたり、--continue で別のアカウントの会話を拾ったりする。値の無い project では外す（既定のアカウント）。~/.claude を
-  // 明示して付けると、Claude Code が Keychain の認証の項目の名前を変え、ログインが見えなくなる（claude-config.ts）。
+  // 明示して付けると、Claude Code が Keychain の認証の項目の名前を変え、ログインが見えなくなる（agent/claude-code/config-dir.ts）。
   // skill の一覧（withKeptSkills）と prompt の auto-memory の索引も、このフォルダから引くので、先にそろえる。
   // 後で起こす子（open-list・hc run）も、この環境を受け継ぐ
   let claudeDir: string;
   if (a.configDir !== null) {
-    const home = `${process.env.HOME}/.claude`;
-    if (a.configDir === "default") {
-      claudeDir = "";
-    } else if (!a.configDir.startsWith("/") || !isDirectory(a.configDir)) {
-      reject(
-        `--config-dir には、ある Claude の設定フォルダを絶対パスで渡してください: ${a.configDir}（まだ無ければ CLAUDE_CONFIG_DIR=<パス> claude auth login でログインすると作られます）`,
-      );
-    } else if (isDirectory(home) && realpathSync(a.configDir) === realpathSync(home)) {
-      reject(
-        `--config-dir に既定の設定フォルダ（${home}）は渡せません。既定のアカウントに戻すときは --config-dir default を使ってください（明示して渡すと、Claude Code が Keychain の認証の項目の名前を変え、ログインが見えなくなります）`,
-      );
-    } else {
-      // 値はそのまま書く。Claude Code は Keychain の項目の名前を渡されたパスの文字列から作るので、symlink を解いて書くと
-      // ログインしたときの名前と変わる
-      claudeDir = a.configDir;
-    }
+    const checked = checkAgentConfigDirOption(a.configDir);
+    if ("reason" in checked) reject(checked.reason);
+    claudeDir = checked.dir;
   } else if (isFileOrThrow(configFile)) {
-    claudeDir = claudeConfigDirOf(projectDir);
+    claudeDir = agentConfigDirOf(projectDir);
   } else {
     claudeDir = "";
   }
-  if (claudeDir !== "") process.env.CLAUDE_CONFIG_DIR = claudeDir;
-  else delete process.env.CLAUDE_CONFIG_DIR;
+  setAgentConfigDir(claudeDir);
 
   // coordinator の skill の一覧で説明を残す skill を 1 行に 1 つ書いたファイル（user が手で書く）。載せていない skill は名前だけに
   // する。coordinator は調べる作業を thread に任せ、説明を見て skill を選ぶことがほぼ無いのに、一覧の説明が毎回の入力に載る。
   // user が打つ /<名前> と、名前を指定した Skill ツールの呼び出し（hook が起動させる session-goal など）は名前だけでも動く。
-  // thread 用の一覧（skill-overrides.ts の threadSkillsFile）とは分ける。thread 用は repo の skill の説明を残すので、共有すると
+  // thread 用の一覧（agent/claude-code/skill-overrides.ts の threadSkillsFile）とは分ける。thread 用は repo の skill の説明を残すので、共有すると
   // coordinator の一覧がほぼ減らない。project のフォルダを作る前に組み立てる（読めなければ何も作らずに止める）。まだ無いフォルダからも
   // git の最上位までたどって repo の skill を集められる。置き場は全 project 共通の決まりと同じフォルダ
   const coordinatorSkills = `${rulesDir()}/coordinator-skills.txt`;

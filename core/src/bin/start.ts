@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { useClaudeConfigOf } from "../lib/claude-config.ts";
+import { useAgentConfigOf } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
 import { concurrentThreadsSection } from "../lib/concurrent-threads.ts";
@@ -102,7 +102,7 @@ function main(args: string[]): void {
   const a = parseArgs(args);
   if (!hasContent(a.brief)) reject(`brief のファイルが無いか空です: ${a.brief}`);
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
-  useClaudeConfigOf(a.project);
+  useAgentConfigOf(a.project);
   // jq -er '.name' と同じく、無い・null・false なら失敗する
   const name = readProjectConfig(`${a.project}/project.json`).name;
   if (name === undefined || name === null || name === false) throw new Error(`${a.project}/project.json に name がありません`);

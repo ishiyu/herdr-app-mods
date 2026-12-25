@@ -4,6 +4,7 @@
 // 印: {bin}・{project}・{rules_dir} はそのまま置き換える。{rules_repos} は repo の並び、{thread_rules} の行は thread 用の
 // 決まりの節、{auto_memory} は project を置いた repo の auto-memory の索引のパス。写す物・索引が無ければその行ごと書かない
 import { readFileSync } from "node:fs";
+import { autoMemoryIndexOf } from "../lib/agent/agent.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
 import { repoCheckoutOf } from "../lib/repo-checkout.ts";
 import { isBlank } from "../lib/text.ts";
@@ -107,21 +108,6 @@ function threadRulesSection(rulesDir: string, repos: string[]): string {
   return out === "" ? "" : `\n## 決まり\n${out.slice(0, -1)}`;
 }
 
-// Claude Code が auto-memory の索引を置くフォルダの名前。元の checkout のパスの英数字以外を、1 字（コードポイント）ずつ - にする
-export function memoryDirNameOf(checkout: string): string {
-  return checkout.replace(/[^0-9A-Za-z]/gu, "-");
-}
-
-// <フォルダ> を置いた repo の auto-memory の索引のパス。thread は起動で auto-memory を切るので、prompt にパスを書いて要る場面で読ませる。
-// 索引が無い・git の repo でなければ null
-function autoMemoryIndexOf(dir: string): string | null {
-  const checkout = repoCheckoutOf(dir);
-  if (checkout === null) return null;
-  const configDir = process.env.CLAUDE_CONFIG_DIR || `${process.env.HOME}/.claude`;
-  const index = `${configDir}/projects/${memoryDirNameOf(checkout)}/memory/MEMORY.md`;
-  return isFileOrThrow(index) ? index : null;
-}
-
 // 雛形 src の印を置き換えた prompt を返す（末尾に改行 1 つ）。置き換えは上から順に行い、前の置き換えで入った印も後の置き換えの対象になる
 export function renderPrompt(src: string, ctx: Context): string {
   let text = stripTrailingNewlines(readFileSync(src, "utf8"));
@@ -134,7 +120,10 @@ export function renderPrompt(src: string, ctx: Context): string {
     text = replaceLinesWith(text, "{thread_rules}", threadRulesSection(ctx.rulesDir, ctx.repos));
   }
   if (text.includes("{auto_memory}")) {
-    const index = autoMemoryIndexOf(ctx.project);
+    // project を置いた repo の索引。thread は起動で auto-memory を切るので、prompt にパスを書いて要る場面で読ませる。
+    // git の repo でなければ索引も無い
+    const checkout = repoCheckoutOf(ctx.project);
+    const index = checkout === null ? null : autoMemoryIndexOf(checkout);
     text = index === null ? replaceLinesWith(text, "{auto_memory}", "") : replaceAll(text, "{auto_memory}", index);
   }
   return `${text}\n`;

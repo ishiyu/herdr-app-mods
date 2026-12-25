@@ -1,11 +1,20 @@
-// claude の会話の記録の読み方（src/lib/transcript.ts）。一時フォルダを CLAUDE_CONFIG_DIR にして記録を置く。
+// claude の会話の記録の読み方（src/lib/agent/claude-code/transcript.ts）。一時フォルダを CLAUDE_CONFIG_DIR にして記録を置く。
 // report を通した使われ方は tests/run.sh の test_report_*_context_tokens*・test_report_*_input_*
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { contextTokensOf, humanInputAfter, lastApiCallEpoch, lastLineEpoch, linesContaining, transcriptOf, turnEnded } from "../src/lib/transcript.ts";
+import { dirname, join } from "node:path";
+import {
+  contextTokensOf,
+  humanInputAfter,
+  lastApiCallEpoch,
+  lastLineEpoch,
+  linesContaining,
+  transcriptOf,
+  turnEnded,
+  turnProgressAfter,
+} from "../src/lib/agent/claude-code/transcript.ts";
 
 let config = "";
 const saved = process.env.CLAUDE_CONFIG_DIR;
@@ -198,4 +207,22 @@ test("lastLineEpoch は時刻を持つ本体の会話の行（応答に限らな
   assert.equal(lastLineEpoch(file), epochAtSec(30));
   assert.equal(lastLineEpoch(transcript("s2", [{ type: "mode" }, { type: "user", message: { content: "brief" } }])), null);
   assert.equal(lastLineEpoch(join(config, "none.jsonl")), null);
+});
+
+test("turnProgressAfter は、バイトで数えた位置より後ろの行だけで、メッセージと API への送信を見る", () => {
+  const SESSION = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
+  const file = join(config, "projects", "stub", `${SESSION}.jsonl`);
+  assert.equal(turnProgressAfter(SESSION, 0), "none");
+  mkdirSync(dirname(file), { recursive: true });
+  // 前の会話の行（多バイトの字を含む）。--resume ではここより後ろだけを見る
+  const before = '{"type":"user","message":{"content":"前の入力"}}\n{"type":"assistant"}\n';
+  writeFileSync(file, before);
+  const offset = Buffer.byteLength(before);
+  assert.equal(turnProgressAfter(SESSION, 0), "started");
+  assert.equal(turnProgressAfter(SESSION, offset), "none");
+  // 書きかけの行・api-request-blob は数えない
+  writeFileSync(file, `${before}{"type":"user","message":{"content":"新しい"}}\n{"type":"api-request-blob"}\n{"type":"api-requ`);
+  assert.equal(turnProgressAfter(SESSION, offset), "received");
+  writeFileSync(file, `${before}{"type":"user"}\n{"type":"api-request-shape"}\n`);
+  assert.equal(turnProgressAfter(SESSION, offset), "started");
 });
