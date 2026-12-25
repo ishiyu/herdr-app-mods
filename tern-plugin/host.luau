@@ -65,6 +65,12 @@ local function alive(pane: number): boolean
 	return false
 end
 
+-- 非同期の知らせを受けたときに、このブロックの instance がもう描けないか。閉じた後と、再読み込みで別の instance に移った後
+-- （pane は残るので alive だけでは分からない）の両方で、cx:render() は失敗する
+local function gone(state: State, cx: BlockCx): boolean
+	return state.closed or not alive(cx.pane)
+end
+
 -- start から親へたどり、project.json のあるフォルダを返す。見つからなければ nil
 local function projectOf(start: string): string?
 	local dir = string.gsub(start, "(.)/+$", "%1")
@@ -220,7 +226,7 @@ local function startList(state: State, cx: BlockCx, project: string)
 	local lastError: string? = nil
 	state.child = tern.process.spawn({ PJ, "ls", project, "--json", "--watch" }, {
 		stdout = function(line)
-			if not alive(cx.pane) then
+			if gone(state, cx) then
 				return
 			end
 			state.listing = tern.json.decode(line)
@@ -228,7 +234,7 @@ local function startList(state: State, cx: BlockCx, project: string)
 			cx:render()
 		end,
 		stderr = function(line)
-			if not alive(cx.pane) then
+			if gone(state, cx) then
 				return
 			end
 			lastError = line
@@ -237,7 +243,7 @@ local function startList(state: State, cx: BlockCx, project: string)
 		end,
 		exit = function(result)
 			state.child = nil
-			if state.closed or not alive(cx.pane) then
+			if gone(state, cx) then
 				return
 			end
 			local why = lastError or `終了コード {result.status}`
@@ -245,7 +251,7 @@ local function startList(state: State, cx: BlockCx, project: string)
 			cx:render()
 			state.retry = tern.timer(RETRY_MS, function()
 				state.retry = nil
-				if state.closed or not alive(cx.pane) then
+				if gone(state, cx) then
 					return
 				end
 				startList(state, cx, project)
@@ -266,7 +272,7 @@ local function submit(state: State, row: Thread, draft: Draft, cx: BlockCx)
 		{ PJ, "answer", state.project :: string, id, "--value", value },
 		{ timeout_ms = ANSWER_TIMEOUT_MS },
 		function(result)
-			if not alive(cx.pane) then
+			if gone(state, cx) then
 				return
 			end
 			if result.status == 0 then
@@ -369,7 +375,7 @@ local function listKey(state: State, rows: { Thread }, row: Thread?, at: number,
 			return false
 		end
 		enterAnswer(state, row, cx)
-	elseif row and row.choices and string.match(text, "^%a$") then
+	elseif row and row.choices and not isSending(state) and string.match(text, "^%a$") then
 		-- h・j・k・l は行とタブを動かすので、小文字のそれらは上で取る（大文字なら選択肢になる）
 		local upper = string.upper(text)
 		for _, choice in row.choices do
