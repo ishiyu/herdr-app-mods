@@ -10460,6 +10460,9 @@ test_core_has_no_cloud_monitor() {
   done
   found="$(grep -nE 'cloud-watch|cloudHub|CLOUD_HUB|cloud-notice|cloud-session-hub' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核の TS にあるクラウドのセッションの知識"
+  # 報告の遅れと止まりの知らせは監視の部品 overdue（monitor/src/overdue/）が持ち、中核の見張りは登録から回すだけ
+  found="$(grep -nE 'overdue-notified|stall-notified|checkOverdue|checkStalled' "$BIN/watch.ts" | grep -vE '^[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "中核の見張りに残った報告の遅れと止まりの知らせ"
   # フォルダの有無ではなく中のファイルを見る。git mv の後の手元には空のフォルダが残る（git は空のフォルダを持たない）
   [[ ! -d "$BIN/../cloud-watch" || -z "$(find "$BIN/../cloud-watch" -type f)" ]] || ng "中核にクラウドのセッションの常駐の置き場 cloud-watch/ のファイルが残っている"
   # bin/cloud-notice だけは除く。取り込む前に起動した常駐が知らせのたびにこのパスを起動するので、monitor/src/claude-cloud/ の
@@ -10472,8 +10475,8 @@ test_core_has_no_cloud_monitor() {
   # 許すのは lib/monitor-api.ts と、型だけを読む import type {…} from（実行時に読まない）。入口（cloud-watch.mjs と拡張子の無い
   # cloud-notice）も見る。入口から中核を直接 import しても見落とさないように
   while IFS= read -r file; do monitor_files+=("$file"); done < <(find "$BIN/../../../monitor/src" -type f \( -name '*.ts' -o -name '*.mjs' -o ! -name '*.*' \))
-  for file in monitor.ts cloud-notice.ts cloud-watch.mjs cloud-notice; do
-    [[ " ${monitor_files[*]} " == *"/monitor/src/claude-cloud/$file "* ]] || ng "検査する監視の部品に $file が無い: ${monitor_files[*]}"
+  for file in claude-cloud/monitor.ts claude-cloud/cloud-notice.ts claude-cloud/cloud-watch.mjs claude-cloud/cloud-notice overdue/monitor.ts; do
+    [[ " ${monitor_files[*]} " == *"/monitor/src/$file "* ]] || ng "検査する監視の部品に $file が無い: ${monitor_files[*]}"
   done
   found="$(bun -e '
     const { readFileSync } = require("node:fs");
