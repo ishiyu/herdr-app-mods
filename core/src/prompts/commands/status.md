@@ -4,7 +4,7 @@ description: 前回見せた後に終わった thread・あなた待ち・取り
 
 user が thread 全体の状況をまとめて見たいと頼みました。
 
-次の 1 コマンドを 1 回実行してください。この command を Skill ツールで呼び直す必要はありません。手元のファイルと git だけを読み、GitHub には問い合わせません。
+次の 1 コマンドを 1 回実行してください。{agent:commandNoReload}手元のファイルと git だけを読み、GitHub には問い合わせません。
 
 ```
 {bin}/status {project}

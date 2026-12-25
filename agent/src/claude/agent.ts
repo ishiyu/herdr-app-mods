@@ -12,6 +12,7 @@ import { IDLE_MIN, LATEST_MIN, lastRequestCacheOf } from "./prompt-cache.ts";
 import { coordinatorSkillsTemplate, writeCoordinatorCommands, writeProjectInstructions } from "./project-files.ts";
 import { pointsToClaudeScratch, scratchpadOf } from "./scratchpad.ts";
 import { rememberThreadSkillNames, threadSkillNamesSeenFile, withKeptSkills, withThreadSkills } from "./skill-overrides.ts";
+import { terms } from "./terms.ts";
 import {
   contextTokensOf,
   humanInputAfter,
@@ -47,8 +48,8 @@ export default {
   IDLE_MIN,
   LATEST_MIN,
   lastRequestCacheOf,
-  autoMemoryIndexOf,
-  scratchpadOf,
+  repoMemoryIndexOf: autoMemoryIndexOf,
+  agentTempDirOf: scratchpadOf,
   agentWithIn: claudeWithIn,
   agentWithSessionIn: claudeWithSessionIn,
   isAgentWith: isClaudeWith,
@@ -67,4 +68,5 @@ export default {
   threadLaunchSettings,
   summaryHeadless,
   nextActionsHeadless,
+  terms,
 } satisfies AgentDriver;

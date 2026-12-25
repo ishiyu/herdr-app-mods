@@ -6,6 +6,8 @@
 
 Claude Code の plugin は、`/pj:clear`・`/pj:exit`・`/pj:umbrella`・`/pj:overview`・`/pj:relay`・`/pj:merged`・`/pj:dashboard-thread-count`・`/pj:status` のための command 8 つだけの小さなもの（雛形は `core/src/prompts/commands/`）で、`open` が project ごとに展開して `--plugin-dir` で coordinator に読ませる（下の「local projects の coordinator の command」）。
 
+command の雛形は agent によらない中身（front matter の `description`・`argument-hint` の値と本文）だけを中核の `core/src/prompts/commands/` に持つ。`open` が描いた雛形を `core/src/lib/command-template.ts` の `splitCommandTemplate` で説明・引数の例・本文に分け、Claude の実装が plugin の形（front matter の書式・`/pj:` の名前空間・plugin のフォルダ）にして書き出す。
+
 ## local projects の coordinator の command
 
 coordinator の prompt は会話の初回から毎回の入力に載る。まれにしか使わない手順（会話の引き継ぎ、umbrella の登録・解除・確認、別の project との回送）は、prompt ではなく command（`/pj:clear`・`/pj:exit`・`/pj:umbrella`・`/pj:relay`）の本文に置き、使う場面でだけ読ませる。

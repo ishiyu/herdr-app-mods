@@ -46,6 +46,63 @@ export type DraftBeforeStop = "clear" | "suggestion" | "stashed" | "unreadable" 
 //   empty       入力欄が空
 export type InputBoxState = { kind: "unreadable" } | { kind: "stashed" } | { kind: "filled"; box: string } | { kind: "empty" };
 
+// prompt の雛形・command の雛形・中核の利用者向けの文に差し込む、agent に固有の語と段落。雛形の {agent:<キー>}・{agent:<キー>:<引数>}
+// （bin/render-prompt.ts の expandPartMarks）と、TS の文の agentTerms.<キー> から引く。手順の文は中核に 1 つ置き、agent の名前・ツール・
+// 機能に触れる所だけを agent ごとに持つため。値の文字列が空なら、印だけの行はその行ごと書かない（*Line の段落を持たない agent のため）
+export type AgentTerms = {
+  // 動いているプログラムの名前（「thread の claude」など）
+  name: string;
+  // 製品の名前（許可の確認を出す・返事を催促する主体）
+  product: string;
+  // アカウント・一時フォルダの持ち主の名前
+  brand: string;
+  // thread の片付けで消える一時フォルダの呼び名
+  scratchpad: string;
+  // project のフォルダに置く、agent が起動時に読む指示のファイルの名前
+  instructionsFile: string;
+  // project.json の、agent の設定フォルダ（アカウント）の欄の名前
+  configDirField: string;
+  // repo ごとに agent が持つメモの呼び名
+  repoMemory: string;
+  // ブラウザを操るツールの名前と、そのツールの名前の形
+  browserTool: string;
+  browserToolNames: string;
+  // thread で読み込むかを切り替える外部の connector の呼び名と例
+  connectors: string;
+  connectorExamples: string;
+  // thread の既定の model・軽い作業の model・報告の写しの要約の model
+  threadModel: string;
+  lightThreadModel: string;
+  summaryModel: string;
+  // 会話を空にする・終える操作（入力欄に打つ文字）
+  clearCommand: string;
+  exitCommand: string;
+  // command を読み込む手段（「<commandLoader> <command(name)> を読み込む」の形で続く）
+  commandLoader: string;
+  // command の本文の、読み込み直さなくてよいという 1 文
+  commandNoReload: string;
+  // command の本文で、user が打った引数に置き換わる印
+  commandArguments: string;
+  // 終わりの知らせを待つ形でコマンドを走らせる手段
+  backgroundRun: string;
+  // ターンを終えた後も動き続ける作業の呼び名
+  backgroundWork: string;
+  // worktree を作るときに使わないツールの注記（文の後ろに続ける）
+  worktreeToolNote: string;
+  // thread の prompt の、agent のツールの使い方だけの行（行の全文。持たなければ空）
+  backgroundStopLine: string;
+  artifactToolLine: string;
+  namedSkillLine: string;
+  // coordinator の command の、読み込むときの名前と user が打つ形
+  command: (name: string) => string;
+  typedCommand: (name: string) => string;
+  // user が打つ形を短く書くと command にならないことの注記。引数は短く書いた形（先頭の / を除く）
+  typedCommandNote: (text: string) => string;
+};
+
+// coordinator の command の 1 本。説明と引数の例は agent によらない中身で、agent の実装が command の形にして書く
+export type CoordinatorCommand = { name: string; description: string; argumentHint: string | null; text: string };
+
 // 画面なしで 1 回動かす操作（要約・次の一手）の失敗。reason は呼び出し側がそのまま文に埋める理由の文。実装が投げてよいのは
 // 予期しない失敗（起動できないなど）だけ
 export type HeadlessFailure = { ok: false; reason: string };
@@ -96,8 +153,8 @@ export type AgentDriver = {
   IDLE_MIN: number;
   LATEST_MIN: number;
   lastRequestCacheOf(transcript: string): { ttl: string; apiError: boolean } | null;
-  autoMemoryIndexOf(checkout: string): string | null;
-  scratchpadOf(paths: string[], session: string): { path: string } | { note: string } | null;
+  repoMemoryIndexOf(checkout: string): string | null;
+  agentTempDirOf(paths: string[], session: string): { path: string } | { note: string } | null;
   // 前面のプログラムの見分け
   agentWithIn(terminal: unknown, prompt: string): boolean;
   agentWithSessionIn(terminal: unknown, session: string): boolean;
@@ -113,7 +170,7 @@ export type AgentDriver = {
   // project のフォルダに置く、agent が読むファイル
   putAgentConfigDir(config: Record<string, unknown>, dir: string): void;
   writeProjectInstructions(projectDir: string, name: string): void;
-  writeCoordinatorCommands(projectDir: string, commands: { name: string; text: string }[]): void;
+  writeCoordinatorCommands(projectDir: string, commands: CoordinatorCommand[]): void;
   // 送り先で読めなくなる、agent の一時フォルダを指す行か
   pointsToAgentScratch(line: string, uid: number): boolean;
   // thread と coordinator の起動
@@ -150,6 +207,8 @@ export type AgentDriver = {
   // model は一覧・summary.md・next-actions.md に出す名前
   summaryHeadless?: { model: string; run(o: SummaryRequest): Promise<SummaryDone | HeadlessFailure> };
   nextActionsHeadless?: { model: string; run(o: NextActionsRequest): Promise<NextActionsDone | HeadlessFailure> };
+  // prompt と利用者向けの文に差し込む語
+  terms: AgentTerms;
 };
 
 const driver = loadRegistered<AgentDriver>("agent/agents.json");
@@ -188,6 +247,7 @@ export function nextActionsOpOf(agent: HeadlessAgent): NextActionsOp | HeadlessF
 
 export const IDLE_MIN = driver.IDLE_MIN;
 export const LATEST_MIN = driver.LATEST_MIN;
+export const agentTerms: AgentTerms = driver.terms;
 
 export function checkAgentConfigDirOption(value: string): { dir: string } | { reason: string } {
   return driver.checkAgentConfigDirOption(value);
@@ -271,7 +331,7 @@ export function writeProjectInstructions(projectDir: string, name: string): void
   driver.writeProjectInstructions(projectDir, name);
 }
 
-export function writeCoordinatorCommands(projectDir: string, commands: { name: string; text: string }[]): void {
+export function writeCoordinatorCommands(projectDir: string, commands: CoordinatorCommand[]): void {
   driver.writeCoordinatorCommands(projectDir, commands);
 }
 
@@ -283,12 +343,12 @@ export function lastRequestCacheOf(transcript: string): { ttl: string; apiError:
   return driver.lastRequestCacheOf(transcript);
 }
 
-export function autoMemoryIndexOf(checkout: string): string | null {
-  return driver.autoMemoryIndexOf(checkout);
+export function repoMemoryIndexOf(checkout: string): string | null {
+  return driver.repoMemoryIndexOf(checkout);
 }
 
-export function scratchpadOf(paths: string[], session: string): { path: string } | { note: string } | null {
-  return driver.scratchpadOf(paths, session);
+export function agentTempDirOf(paths: string[], session: string): { path: string } | { note: string } | null {
+  return driver.agentTempDirOf(paths, session);
 }
 
 export function agentWithIn(terminal: unknown, prompt: string): boolean {
