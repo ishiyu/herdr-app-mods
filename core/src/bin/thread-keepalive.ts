@@ -20,8 +20,8 @@
 //     コマンドだけが動いている（hc に working と出る）ときも送らない
 //   - 入力欄が空でない・退避がある: coordinator と違い、Ctrl+S で退避してまでは送らない。thread の claude は次の入力の候補を
 //     切って起動する（agent/src/claude/launch.ts の threadLaunchSettings）ので、入力欄に中身があれば人の書きかけで、触らない
-// 送った入力では、thread の報告の印を消さない（bin/prompt-submitted）、done の付け直しの判定で人の入力に数えない
-// （bin/turn-stopped）。一覧の見出しと cleanup の判定を変えないため。
+// 送った入力では、thread の報告の印を消さない（入力の hook が呼ぶ lib/turn-events.ts の inputReceived）、done の付け直しの判定で
+// 人の入力に数えない（ターンの終わりの hook が呼ぶ turnStopped）。一覧の見出しと cleanup の判定を変えないため。
 // 機会（会話と最後の応答の組）ごとに、project の keepalive.log に 1 行残す（相手の列は thread の id）。
 //
 // 見張りは起動したときのコードで動き続けるので、送り方を直したときに開き直さなくても効くよう、別のコマンドにしている。
