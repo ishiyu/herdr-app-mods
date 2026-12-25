@@ -5,6 +5,7 @@ import { execFile, type ExecFileOptions } from "node:child_process";
 import { readFile, writeFile, mkdir, rename, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { buildStatus, missingRefs, refsOf, keyOf, bodyFileOf, countsOf, REF_LABEL, type TreeNode, type Status } from "../umbrella-model.js";
+import { agentTerms } from "./agent/agent.ts";
 import { CHILD_MAX_BUFFER } from "./child-process.ts";
 
 // devflow の走査（scan.sh）の既定の深さと同じ
@@ -169,7 +170,7 @@ export async function write(projectDir: string, { status, bodies }: { status: un
 // 取り直せなければ（umbrella の未登録を含む）、理由を message に持つ誤りを投げ、umbrella/ には触れない
 export async function refetchUmbrellaStatus(projectDir: string): Promise<void> {
   const config = JSON.parse(await readFile(join(projectDir, "project.json"), "utf8"));
-  if (!config.umbrella) throw new Error("umbrella が登録されていません（/pj:umbrella で登録します）");
+  if (!config.umbrella) throw new Error(`umbrella が登録されていません（${agentTerms.typedCommand("umbrella")} で登録します）`);
   // project は <repo>/.local/local-projects/<name> に置かれる（bin/open）
   const repoRoot = resolve(projectDir, "../../..");
   const projectRepo = (await run("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], { cwd: repoRoot })).trim();

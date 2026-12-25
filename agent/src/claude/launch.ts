@@ -65,7 +65,7 @@ function allowRules(bin: string, allowedCommands: string[]): string[] {
 // 知らせでは消さない）。done の後の入力に thread が報告せずに返事だけで答えたら、ターンの終わりに done の印を置き直す（Stop の
 // hook の hooks/turn-stopped）。
 // auto-memory は切る。thread は auto-memory に書かず（学びは project memory に書く）、索引は要る場面でだけ読めばよいのに、
-// 切らないと索引（zumen-engine で約 10k トークン）が毎回の入力に載る。読む場面は prompt に書く（render-prompt.ts の {auto_memory}）。
+// 切らないと索引（zumen-engine で約 10k トークン）が毎回の入力に載る。読む場面は prompt に書く（render-prompt.ts の {repo_memory_index}）。
 // 次の入力の候補（prompt suggestion）は切る。thread の入力は coordinator が送るので候補は使われないのに、ターンごとに候補を作る
 // 呼び出しが走る（2026-11-30〜12-06 のテレメトリで thread 分が $45.92/7 日）。coordinator は user が打つので残す。
 // connectorsOff なら claude.ai の connector（Datadog・Slack・Claude Docs など）を切る
