@@ -25,7 +25,7 @@ description: 別の project の coordinator との回送（提案・送る・受
 
 - 別の project に依頼を送るのは、user が頼むか承認した依頼だけ。自分の判断だけで送らない
 - 送り先は project のフォルダ（一覧の「フォルダ」）で指定する。一覧に無ければ user に聞く
-- 本文は brief と同じく、目的・前提・触ってはいけないもの・確認できた事実と未確認のことを書く。`{project}/drafts/<任意の名前>.md` に Write で書き、次の 1 コマンドで送る。`hc send` を直接使わない
+- 本文は brief と同じく、目的・前提・触ってはいけないもの・確認できた事実と未確認のことを書く。`{project}/drafts/<任意の名前>.md` に Write で書き、次の 1 コマンドで送る。送信のコマンドを直接使わない
   ```
   {bin}/relay {project} <送り先の project のフォルダ> --file {project}/drafts/<名前>.md [--attach <ファイルかフォルダの絶対パス>]...
   ```
