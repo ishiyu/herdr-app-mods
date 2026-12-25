@@ -55,7 +55,7 @@ Tern だけで動かす手順はまだ無い。
 - 字の大きさ: 本文は Tern の UI の字の大きさの 1.25 倍（UI の字の大きさ 12 で 15px）、行の高さは本文の 1.5 倍ほど（同じく 22.2px）で、Tern の UI の字の大きさの設定（`⌘=` など）に合わせて変わる。タブの badge と選択肢などのボタンは UI の字の大きさの 1.08 倍ほど（同じく 12.9px）。プラグインの `tern-plugin/list.css`（`plugin.toml` の `styles`）で当てていて、Tern 自体の設定は変えない。manifest の styles は window 全体に効くので、どの規則もこのブロックの region（`.sf-region[data-surface='plugin.local-projects.list']`）で範囲を絞る
 - `pj ls` が終わったら: stderr の最後の行を出して 2 秒後につなぎ直す（TUI と同じ）。ブロックを閉じると、そのブロックが起こした `pj ls` を止める。選んでいる行と回答欄の書きかけは、再読み込みと daemon の再起動の後には戻さない
 - 外し方: `tern plugin unlink local-projects`
-- テスト: 起こすプログラムと manifest の形、`list.css` の規則がこのブロックに範囲を絞っていることは `bun test core/tests/tern-plugin.test.ts`（CI でも流れる）。画面と操作は Tern の中でしか確かめられないので、repo の中を作業フォルダにして `tern plugin test tern-plugin tern-plugin/tests/<シナリオ>.txt --out <フォルダ>` を手元で流す（daemon に入れず、headless の Tern で開いて PNG を撮る。使い捨ての project は `tern-plugin/tests/make-fixture.sh` が作る）。`list.txt` は一覧を開く・タブを切り替える・`Enter` で詳細の画面へ・`Esc` と「← 一覧」で一覧の画面へ・選択肢で回答欄に入れる・開き直すと書きかけが戻る、`outside.txt` は project の外から開く、`send.txt` は送れなかった理由を出して詳細の画面に残る。headless の Tern は負荷が高いと打ったキーやクリックを取りこぼし、ライトとダークの片方で落ちることがある（#175 で main の `list.txt` でも起きた）。落ちたら流し直す
+- テスト: 起こすプログラムと manifest の形、`list.css` の規則がこのブロックに範囲を絞っていることは `bun test core/tests/tern-plugin.test.ts`（CI でも流れる）。画面と操作は Tern の中でしか確かめられないので、repo の中を作業フォルダにして `tern plugin test tern-plugin tern-plugin/tests/<シナリオ>.txt --out <フォルダ>` を手元で流す（daemon に入れず、headless の Tern で開いて PNG を撮る。使い捨ての project は `tern-plugin/tests/make-fixture.sh` が作る）。`list.txt` は一覧を開く・タブを切り替える・行を押す（質問の無い行は選ぶだけ、質問のある行は詳細の画面へ）・`Enter` で詳細の画面へ・`Esc` と「← 一覧」で一覧の画面へ・選択肢で回答欄に入れる・開き直すと書きかけが戻る、`outside.txt` は project の外から開く、`send.txt` は送れなかった理由を出して詳細の画面に残る。headless の Tern は負荷が高いと打ったキーやクリックを取りこぼし、ライトとダークの片方で落ちることがある。落ちたら流し直す
 
 ## 確かめ方（いまの分）
 

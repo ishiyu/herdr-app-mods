@@ -116,6 +116,8 @@ test("plugin.toml の styles が挙げるファイルがあり、どの規則の
       assert.doesNotMatch(selector, /^@/, `${file} の「${selector}」`);
       for (const part of selector.split(",")) {
         assert.ok(part.trim().startsWith(REGION), `${file} の「${part.trim()}」が ${REGION} で始まらない`);
+        // 兄弟結合子（~ +）は region の後ろにある別のブロックの region を指せる
+        assert.doesNotMatch(part.trim().slice(REGION.length), /^\s*[~+]/, `${file} の「${part.trim()}」が region の外を指す`);
       }
     }
   }

@@ -268,8 +268,12 @@ local function startList(state: State, cx: BlockCx, project: string)
 					-- 片付けなどで一覧から消えた thread の詳細は出せないので、一覧の画面に戻す（Herdr の一覧の mod と同じ）
 					state.screen = { kind = "list" }
 				elseif opened.questionText == nil then
-					-- 回答欄は描かれなくなる。次の質問が来ても、Enter で回答欄へ移るまで書きかけを送らない
+					-- 回答欄は描かれなくなる。次の質問が来ても、Enter で回答欄へ移るまで送らず、前の質問への書きかけも持ち越さない。
+					-- 送っている最中なら、書きかけは submit の終わりの処理に任せる
 					screen.answering = false
+					if state.draft and (state.draft :: Draft).id == opened.id and not isSending(state) then
+						state.draft = nil
+					end
 				end
 			end
 			state.listError = nil
