@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { REFERRERS, changedSymbolsOfDiff, parseShellFile, select } from "./select-tests.ts";
 
 const RUN_SH = "core/tests/run.sh";
-const LIB = "core/src/bin/_lib.sh";
 
 const runSh = `#!/usr/bin/env bash
 BIN="$HERE/../src/bin"
@@ -49,8 +48,7 @@ test_readme_has_no_old_name() {
   ! grep -q old "$BIN/../../../README.md"
 }
 
-test_lib_quotes() {
-  source "$BIN/_lib.sh"
+test_quote_it() {
   quote_it x
 }
 
@@ -62,10 +60,25 @@ test_memory_lists() {
   "$BIN/memory" "$PROJECT"
 }
 
+test_pinned_sends() {
+  send_pinned
+}
+
+# 補助の関数と関数の外の行は末尾に置く（ほかのテストが使う行番号をずらさない）
+shopt -s extglob
+PINNED=opus
+
+quote_it() { printf '%q' "$1"; }
+
+send_pinned() {
+  quote_it "$PINNED"
+}
+
 for name in $(declare -F | grep test_); do setup && "$name"; done
 `;
 
-const lib = `# 共通
+// parseShellFile の分け方を見る例
+const shellSample = `# 共通
 shopt -s extglob
 PINNED=opus
 
@@ -78,28 +91,20 @@ render() {
 
 const files = {
   [RUN_SH]: runSh,
-  [LIB]: lib,
-  "core/src/bin/open": `source "$MOD_DIR/bin/_lib.sh"
-SETTINGS="Bash($MOD_DIR/bin/message *) Bash($MOD_DIR/bin/cleanup *)"
-render
+  "core/src/bin/open": `SETTINGS="Bash($MOD_DIR/bin/message *) Bash($MOD_DIR/bin/cleanup *)"
+cat "$MOD_DIR/prompts/commands"/*.md
 mkdir -p "$PROJECT_DIR/memory"
 `,
-  "core/src/bin/message": `source "$MOD_DIR/bin/_lib.sh"
-"$MOD_DIR/bin/report" x
-echo "$PINNED"
+  "core/src/bin/message": `"$MOD_DIR/bin/report" x
 `,
-  "core/src/bin/report": `source "$MOD_DIR/bin/_lib.sh"
-# bin/cleanup から呼ばれることもある
+  "core/src/bin/report": `# bin/cleanup から呼ばれることもある
 echo report
 `,
-  "core/src/bin/cleanup": `source "$MOD_DIR/bin/_lib.sh"
-echo cleanup
+  "core/src/bin/cleanup": `echo cleanup
 `,
-  "core/src/bin/watch": `source "$MOD_DIR/bin/_lib.sh"
-"$MOD_DIR/bin/cleanup" "$PROJECT_DIR"
+  "core/src/bin/watch": `"$MOD_DIR/bin/cleanup" "$PROJECT_DIR"
 `,
-  "core/src/bin/memory": `source "$MOD_DIR/bin/_lib.sh"
-echo memory
+  "core/src/bin/memory": `echo memory
 `,
 };
 
@@ -115,6 +120,11 @@ function oneLineDiff(path, line, from, to) {
   return `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -${line} +${line} @@\n-${from}\n+${to}\n`;
 }
 
+// 先頭が prefix の行の行番号（1 始まり）
+function lineOf(text, prefix) {
+  return text.split("\n").findIndex((line) => line.startsWith(prefix)) + 1;
+}
+
 function replaceLine(text, line, to) {
   const lines = text.split("\n");
   lines[line - 1] = to;
@@ -122,7 +132,7 @@ function replaceLine(text, line, to) {
 }
 
 test("関数・変数・そのほかの文に分け、空行とコメントの行はどれにも入れない", () => {
-  const symbols = parseShellFile(lib);
+  const symbols = parseShellFile(shellSample);
   assert.deepEqual(
     symbols.map((s) => [s.kind, s.name, s.start, s.end]),
     [
@@ -138,6 +148,7 @@ test("関数・変数・そのほかの文に分け、空行とコメントの�
     [
       ["BIN", 2, 2],
       ["OUTPUT", 3, 5],
+      ["PINNED", 58, 58],
     ],
   );
 });
@@ -202,16 +213,17 @@ test("run.sh の変数を変えたら、それを使うテストだけを選ぶ"
   assert.deepEqual(run([RUN_SH], { [RUN_SH]: { diff, oldText: runSh } }).tests, ["test_output_is_json"]);
 });
 
-test("_lib.sh の関数と変数を変えたら、それを使うスクリプトとテストを選ぶ", () => {
-  const fnDiff = oneLineDiff(LIB, 5, "quote_it() { printf '%q' \"$1\"; }", "quote_it() { printf '%s' \"$1\"; }");
-  assert.deepEqual(run([LIB], { [LIB]: { diff: fnDiff, oldText: lib } }).tests, ["test_lib_quotes"]);
-  const varDiff = oneLineDiff(LIB, 3, "PINNED=opus", "PINNED=sonnet");
-  assert.deepEqual(run([LIB], { [LIB]: { diff: varDiff, oldText: lib } }).tests, ["test_message_sends"]);
+test("run.sh の補助の関数と変数を変えたら、直に使うテストと、補助の関数を通して使うテストを選ぶ", () => {
+  const fnLine = lineOf(runSh, "quote_it() {");
+  const fnDiff = oneLineDiff(RUN_SH, fnLine, "quote_it() { printf '%q' \"$1\"; }", "quote_it() { printf '%s' \"$1\"; }");
+  assert.deepEqual(run([RUN_SH], { [RUN_SH]: { diff: fnDiff, oldText: runSh } }).tests, ["test_pinned_sends", "test_quote_it"]);
+  const varDiff = oneLineDiff(RUN_SH, lineOf(runSh, "PINNED="), "PINNED=opus", "PINNED=sonnet");
+  assert.deepEqual(run([RUN_SH], { [RUN_SH]: { diff: varDiff, oldText: runSh } }).tests, ["test_pinned_sends"]);
 });
 
-test("_lib.sh の関数の外のコード（shopt など）を変えたら全件", () => {
-  const diff = oneLineDiff(LIB, 2, "shopt -s extglob", "shopt -s nullglob");
-  assert.equal(run([LIB], { [LIB]: { diff, oldText: lib } }).mode, "all");
+test("run.sh の関数の外の設定（shopt など）を変えたら全件", () => {
+  const diff = oneLineDiff(RUN_SH, lineOf(runSh, "shopt "), "shopt -s extglob", "shopt -s nullglob");
+  assert.equal(run([RUN_SH], { [RUN_SH]: { diff, oldText: runSh } }).mode, "all");
 });
 
 test("フォルダを組み立てて読むものは、その下のファイルの変更で選ぶ", () => {
@@ -247,11 +259,14 @@ test("参照の見つからないファイルは、.js なら node のテスト�
   assert.equal(run(["core/src/package.json"]).mode, "all");
 });
 
-test(".ts は node のテストだけにせず、_lib.sh の関数から呼ばれていればその関数を使うテストを選ぶ。参照が無ければ全件", () => {
+test(".ts は node のテストだけにせず、run.sh の補助の関数から呼ばれていればその関数を使うテストを選ぶ。参照が無ければ全件", () => {
   const TS = "core/src/bin/render-prompt.ts";
   const withTs = {
     ...files,
-    [LIB]: lib.replace('  cat "$MOD_DIR/prompts/commands"/*.md\n', '  cat "$MOD_DIR/prompts/commands"/*.md\n  bun "${BASH_SOURCE[0]%/*}/render-prompt.ts" "$@"\n'),
+    // open_project（test_open_makes_project・test_message_sends が使う）が、.ts を呼ぶ補助の関数 render_prompt を使う
+    [RUN_SH]: runSh
+      .replace('  "$BIN/open" "$REPO" demo\n', '  "$BIN/open" "$REPO" demo\n  render_prompt\n')
+      .replace("\nfor name", '\nrender_prompt() {\n  bun "$BIN/render-prompt.ts" "$@"\n}\n\nfor name'),
     [TS]: 'import { readFileSync } from "node:fs";\nexport function renderPrompt(src: string): string { return readFileSync(src, "utf8"); }\n',
   };
   const got = select({ paths: [TS], files: withTs, libraryDiffs: {} });

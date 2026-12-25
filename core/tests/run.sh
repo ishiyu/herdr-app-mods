@@ -10181,12 +10181,10 @@ test_core_does_not_know_hc() {
   # もう無い（印は sender-mark.ts で中核が包み、止めるのは hostKillQuietly）
   found="$(grep -nE 'HERDR_|herdr-mod|hostSendUnsigned|hostKillCaptured' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核の TS にある Herdr の知識か、消した host の操作"
-  # _*.sh はコマンドが source する部品で shebang を持たないので、shebang を見ずに足す
   for file in "$BIN"/*; do
-    [[ -f "$file" && "${file##*/}" != _*.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" ]] && bash_files+=("$file")
+    [[ -f "$file" && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" ]] && bash_files+=("$file")
   done
-  bash_files+=("$BIN"/_*.sh)
-  for file in pj open _lib.sh; do
+  for file in pj open; do
     [[ " ${bash_files[*]} " == *" $BIN/$file "* ]] || ng "検査する bash のファイルに $file が無い: ${bash_files[*]}"
   done
   found="$(grep -nE '(^|[^[:alnum:]_.-])hc ' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
@@ -10227,13 +10225,12 @@ test_core_has_no_agent_implementation() {
     # thread を別の agent で動かしても Claude Code のまま使うので、agent の実装に入れない
     grep -vE '^[^:]*/(cleanup|next-actions)\.ts:' || true)"
   eq "" "$found" "中核にある Claude Code の起動と hook の登録の知識"
-  # bash の入口と部品。_*.sh はコマンドが source する部品で shebang を持たないので、shebang を見ずに足す
+  # bash の入口
   local name bash_files=()
   for file in "$BIN"/*; do
-    [[ -f "$file" && "${file##*/}" != _*.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" ]] && bash_files+=("$file")
+    [[ -f "$file" && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" ]] && bash_files+=("$file")
   done
-  bash_files+=("$BIN"/_*.sh)
-  for name in open pj answer _lib.sh; do
+  for name in open pj answer; do
     [[ " ${bash_files[*]} " == *" $BIN/$name "* ]] || ng "検査する bash のファイルに $name が無い: ${bash_files[*]}"
   done
   found="$(grep -nE 'claude|CLAUDE_' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
