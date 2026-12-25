@@ -111,6 +111,7 @@ import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { currentReportOf, firstLineOf, INPUT_ID_FILE } from "../lib/report-mark.ts";
+import { markStopping } from "../lib/thread-stop-mark.ts";
 import { isBlank } from "../lib/text.ts";
 
 const USAGE = [
@@ -811,7 +812,8 @@ class Cleanup {
     }
     if (j.terminalState === "live") {
       // 片付けで止めた thread の終了の知らせを coordinator に届かせない。引き継ぎの補助など coordinator でない terminal から
-      // 呼ばれても同じにする
+      // 呼ばれても同じにする。親に自分で知らせない host では、見張りの監視の部品が印を見て知らせない
+      markStopping(this.threadDir(id), j.terminal);
       const killed = hostKillQuietly(j.terminal, this.coordinatorTerminal);
       if (!killed.ok) return { removed: false, outcome: `残した: terminal ${j.terminal} を終わらせられない: ${headChars(killed.output, 200)}` };
     }

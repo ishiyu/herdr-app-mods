@@ -2268,6 +2268,19 @@ test_message_chrome_restarts_running_thread() {
   eq '{"terminal":"t901","chrome":true}' "$(jq -c '{terminal, chrome}' "$PROJECT/threads/t001/thread.json")" "thread.json"
 }
 
+# Chrome を有効にして再開するために止める前に、止める（前の）terminal を stopping に書く。再開した terminal は印と違うので、
+# その終了は見張りがまた知らせる
+test_message_chrome_restart_marks_stopped_terminal() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  set_status t900 idle
+  claude_screen "" > "$STUB_STATE/read-screen"
+  echo t901 > "$STUB_STATE/next-address"
+  "$BIN/message" "$PROJECT" t001 --chrome "画面を確かめて" >/dev/null || ng "message --chrome が失敗"
+  eq "t900" "$(cat "$PROJECT/threads/t001/stopping")" "止めた印"
+  eq "t901" "$(jq -r .terminal "$PROJECT/threads/t001/thread.json")" "再開した terminal"
+}
+
 # 作業中・許可待ちの claude と、退避した書きかけのある claude は止めない（退避は再開で戻らない）。送らずに失敗し、coordinator の対応を出す
 test_message_chrome_does_not_stop_busy_thread() {
   open_project 2>/dev/null
@@ -3752,6 +3765,19 @@ test_cleanup_kills_without_coordinator_terminal() {
   [[ -d "$PROJECT/threads/.deleted/t002" ]] || ng "coordinator が無くて片付けていない"
   logged '["hc","kill","t901"]'
   logged '["kill-from",""]'
+}
+
+# 片付けで止める前に、止める terminal を thread のフォルダの stopping に書く。親に自分で知らせない host の見張りが、片付けで
+# 止めた終了を知らせないように。印はフォルダと一緒に threads/.deleted/ へ移る
+test_cleanup_marks_stopped_thread() {
+  open_project 2>/dev/null
+  done_thread t900
+  cleanup >/dev/null
+  : > "$STUB_LOG"
+  local out
+  out="$(cleanup t001)" || ng "片付けが失敗: $out"
+  logged '["hc","kill","t900"]'
+  eq "t900" "$(cat "$PROJECT/threads/.deleted/t001/stopping")" "止めた印"
 }
 
 test_cleanup_refuses_ids_not_listed() {
@@ -5998,6 +6024,19 @@ test_message_hands_off_clears_report_of_stopped_thread() {
   local log
   log="$(cat "$STUB_LOG")"
   [[ "$log" == *'["hc","label","t900","report=","report.at="]'*'["hc","kill","t900"]'* ]] || ng "ラベルを止める前に消していない: $log"
+}
+
+# キャッシュ切れで引き継いだ後に前の thread を止めるときも、止める terminal を stopping に書く
+test_message_hands_off_marks_stopped_thread() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  set_status t900 done
+  answered_ago t001 56 300000
+  next_thread t901 "$NEW_SESSION"
+  : > "$STUB_LOG"
+  "$BIN/message" "$PROJECT" t001 "A で進めて" >/dev/null || ng "message が失敗"
+  logged '["hc","kill","t900"]'
+  eq "t900" "$(cat "$PROJECT/threads/t001/stopping")" "止めた印"
 }
 
 # 前の thread の起動引数の prompt のパスが、この thread の prompt と実体で一致しないと（thread のフォルダを移したなど）、動いている

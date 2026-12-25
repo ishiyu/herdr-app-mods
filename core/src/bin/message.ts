@@ -43,6 +43,7 @@ import { launchThread } from "../lib/launch-thread.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { CURRENT_REPORT_FILE, clearCurrentReport, showReportOrWarn } from "../lib/report-mark.ts";
 import { signedBy } from "../lib/sender-mark.ts";
+import { markStopping } from "../lib/thread-stop-mark.ts";
 
 const BIN = dirname(fileURLToPath(import.meta.url));
 const USAGE = ["<project のフォルダ> <thread の id> [--chrome] (<本文> | --file <本文のファイル>)"];
@@ -309,8 +310,10 @@ function main(args: string[]): void {
         }
       }
       closeQuestion();
-      if (agentRunning && !hostKill(terminal, "ignore").ok) {
-        console.error(`${threadId} の ${agentTerms.name}（terminal ${terminal}）を止められませんでした。止めてください`);
+      if (agentRunning) {
+        // 見張りは supersededBy のある thread も知らせないが、上で thread.json に書けなかったときも止めた終了を知らせないよう、印を残す
+        markStopping(dir, terminal);
+        if (!hostKill(terminal, "ignore").ok) console.error(`${threadId} の ${agentTerms.name}（terminal ${terminal}）を止められませんでした。止めてください`);
       }
     } catch (e) {
       console.error((e as Error).message);
@@ -399,6 +402,8 @@ function main(args: string[]): void {
         throw new Error(`draftBeforeStop の知らない結果です: ${unhandled}`);
       }
     }
+    // 止めた terminal の終了を、親に自分で知らせない host の見張りに知らせさせない。再開した terminal は印と違うので、その終了はまた知らせる
+    markStopping(dir, terminal);
     if (!hostKill(terminal, "ignore").ok) {
       reject(
         `thread ${threadId} の ${agentTerms.name}（terminal ${terminal}）を止められなかったので、Chrome を有効にして再開していません（本文も送っていません）。このことを user に 1 行で伝えてください`,
