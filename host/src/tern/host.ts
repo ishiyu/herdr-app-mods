@@ -73,9 +73,10 @@ type TerminalView = {
   foreground: { argv: unknown } | null;
 };
 
-// tern の出力の JSON から field の配列を取り出す。読めない・形が違う出力は、hc 版の hostStatus と同じく理由を出して
+// tern の出力の JSON から field の配列を取り出す（field が null なら出力そのものが配列。tern agents --json は最上位が配列で、
+// Tern 1.0.4 の実機で確かめた）。読めない・形が違う出力は、hc 版の hostStatus と同じく理由を出して
 // 終了コード 2（jq が読めない入力で返す値）の失敗にする。stderr が ignore なら理由も出さない
-function ternArray(args: string[], field: string, stderr: "inherit" | "ignore"): { ok: true; items: unknown[] } | HostFailure {
+function ternArray(args: string[], field: string | null, stderr: "inherit" | "ignore"): { ok: true; items: unknown[] } | HostFailure {
   const { code, stdout } = tern(args, "pipe", stderr);
   if (code !== 0) return { ok: false, code };
   let parsed: unknown;
@@ -85,9 +86,10 @@ function ternArray(args: string[], field: string, stderr: "inherit" | "ignore"):
     if (stderr === "inherit") console.error(`tern ${args.join(" ")} の出力を JSON として読めません: ${stdout.slice(0, 200)}`);
     return { ok: false, code: 2 };
   }
-  const items = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>)[field] : undefined;
+  const items = field === null ? parsed : typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>)[field] : undefined;
   if (!Array.isArray(items)) {
-    if (stderr === "inherit") console.error(`tern ${args.join(" ")} の出力に ${field} の配列がありません: ${stdout.slice(0, 200)}`);
+    const what = field === null ? "が配列ではありません" : `に ${field} の配列がありません`;
+    if (stderr === "inherit") console.error(`tern ${args.join(" ")} の出力${what}: ${stdout.slice(0, 200)}`);
     return { ok: false, code: 2 };
   }
   return { ok: true, items };
@@ -109,7 +111,7 @@ function viewOf(terminal: string, stderr: "inherit" | "ignore"): { ok: true; vie
   const cwd = typeof block.cwd === "string" ? block.cwd : null;
 
   // 出るのは引数で起動したブロックの agent だけで、シェルの中で起動した Claude Code（pj open の coordinator）は出ない
-  const agents = ternArray(["agents", "--json"], "agents", stderr);
+  const agents = ternArray(["agents", "--json"], null, stderr);
   if (!agents.ok) return agents;
   const agent = (agents.items as TernAgent[]).find((a) => String(a.pane) === terminal);
   let status: TerminalView["status"] = null;

@@ -79,8 +79,9 @@ function putLs(blocks: object[], parked: object[] = []): void {
   );
 }
 
+// tern agents --json は最上位が項目の配列（Tern 1.0.4 の実機で確かめた）
 function putAgents(agents: object[]): void {
-  put("out-agents", `${JSON.stringify({ agents })}\n`);
+  put("out-agents", `${JSON.stringify(agents)}\n`);
 }
 
 const liveBlock = (id: number, cwd = "/work") => ({ id, title: "claude", cwd, program: "env", args: [], exited: null, live: true, keep_open: false });
@@ -228,8 +229,14 @@ test("JSON でない・形の違う tern の出力は、理由を出して終了
   );
   assert.deepEqual(got, { ok: false, code: 2 });
   putLs([liveBlock(7)]);
-  put("out-agents", "[]\n");
-  assert.deepEqual(hostGet("7", "ignore"), { ok: false, code: 2 });
+  put("out-agents", '{"agents":[]}\n');
+  assert.match(
+    errorsOf(() => {
+      got = hostGet("7");
+    }),
+    /^tern agents --json の出力が配列ではありません/,
+  );
+  assert.deepEqual(got, { ok: false, code: 2 });
   putAgents([]);
   put("out-process", "oops\n");
   assert.deepEqual(hostGet("7", "ignore"), { ok: false, code: 2 });
