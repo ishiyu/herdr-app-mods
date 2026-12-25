@@ -10009,6 +10009,28 @@ test_pj_ls_without_threads_does_not_ask_host() {
   not_logged '"hc"'
 }
 
+# host は環境ではなく project.json の host で選ぶ。thread の terminal の番号は project を開いた host のものなので、別の host の
+# terminal（ここでは Tern の pane）の中で読んでも、記録された host に問い合わせる。host を読めなければ理由の 1 行で失敗する。
+# 同じ読み方の pj status も同じく選ぶ
+test_pj_ls_selects_host_of_project() {
+  make_project '.host = "herdr"'
+  pj_thread t001 t901
+  live_terminal t901 working
+  local out
+  out="$(TERN_PANE=7 pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq "t001 working" "$(jq -r '.threads[] | "\(.id) \(.status)"' <<<"$out")" "記録された host から読んだ行"
+  logged '["hc","ls","--json"]'
+  : > "$STUB_LOG"
+  out="$(STUB_LOG_FD9='' TERN_PANE=7 "$BIN/pj" status "$PROJECT" --peek)" || ng "pj status が失敗"
+  [[ "$out" == *"t001 作業中 題 t001"* ]] || ng "pj status が記録された host から読んでいない: $out"
+  logged '["hc","ls","--json"]'
+  jq '.host = ""' "$PROJECT/project.json" > "$T/project.json" && mv "$T/project.json" "$PROJECT/project.json"
+  : > "$STUB_LOG"
+  fails pj_ls "$PROJECT" --json
+  eq "$PROJECT/project.json の host が空でない文字列ではありません: \"\"" "$ERR" "host を読めない理由"
+  not_logged '"hc"'
+}
+
 # host から terminal の様子を読めなければ、全部を止まった thread として出さずに失敗する
 test_pj_ls_fails_when_host_fails() {
   make_project
