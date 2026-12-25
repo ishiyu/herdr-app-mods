@@ -10117,12 +10117,16 @@ test_ts_calls_claude_code_only_through_agent() {
     grep -vE '^[^:]*/(cleanup|next-actions)\.ts:' || true)"
   eq "" "$found" "agent の層の外にある Claude Code の起動と hook の登録の知識"
   # bash の入口と部品。turn-stopped は Claude Code の Stop の hook の入口で、CLAUDE_PROJECT_DIR を読む。動いている claude の
-  # --settings にパスが入っているので、層の下に動かせない
-  local file bash_files=()
-  for file in "$BIN"/* "$BIN"/_*.sh; do
-    [[ -f "$file" && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" && "${file##*/}" != turn-stopped ]] && bash_files+=("$file")
+  # --settings にパスが入っているので、層の下に動かせない。_*.sh はコマンドが source する部品で shebang を持たないので、
+  # shebang を見ずに足す
+  local file name bash_files=()
+  for file in "$BIN"/*; do
+    [[ -f "$file" && "$file" != *.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" && "${file##*/}" != turn-stopped ]] && bash_files+=("$file")
   done
-  ((${#bash_files[@]} >= 2)) || ng "bash のファイルが見つからない: ${bash_files[*]}"
+  bash_files+=("$BIN"/_*.sh)
+  for name in open pj answer _lib.sh _host.sh; do
+    [[ " ${bash_files[*]} " == *" $BIN/$name "* ]] || ng "検査する bash のファイルに $name が無い: ${bash_files[*]}"
+  done
   found="$(grep -nE 'claude|CLAUDE_' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
   eq "" "$found" "agent の層の外にある Claude Code の知識（bash）"
 }
