@@ -439,12 +439,14 @@ test("agents に出ないブロックは、tern events の購読の時点のそ�
     ["agents", "--json"],
     ["events", "--filter", "status_changed"],
   ]);
-  for (const [state, expected] of [
-    ["idle", "idle"],
-    ["working", "working"],
+  // 一覧（hostEvents の statusOfEvent）と同じく、idle の outcome が error なら error
+  for (const [state, outcome, expected] of [
+    ["idle", "done", "idle"],
+    ["working", "done", "working"],
+    ["idle", "error", "error"],
   ]) {
-    put("events", `{"event":"status_changed","pane":7,"state":"${state}","outcome":"done"}\n`);
-    assert.deepEqual(hostStatus("7"), { ok: true, status: expected }, state);
+    put("events", `{"event":"status_changed","pane":7,"state":"${state}","outcome":"${outcome}"}\n`);
+    assert.deepEqual(hostStatus("7"), { ok: true, status: expected }, `${state} ${outcome}`);
   }
 });
 

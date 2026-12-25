@@ -243,7 +243,7 @@ function hostGet(terminal: string, stderr: "inherit" | "ignore" = "inherit"): { 
 // tern events の購読の時点の行の束には終わりの印が無いので、そのブロックの行がこの時間までに来なければ読みやめる
 const EVENTS_STATUS_LIMIT_MS = 2000;
 
-// tern events --filter status_changed を購読し、そのブロックの行が来たらその state（JSON の文字列）を stdout に出して購読を止める。
+// tern events --filter status_changed を購読し、そのブロックの行が来たらその state と outcome（JSON）を stdout に出して購読を止める。
 // 来なければ EVENTS_STATUS_LIMIT_MS で何も出さずに止める。hostStatus は同期の関数なので、spawnSync の timeout で読みやめると
 // 毎回上限まで待つ。行が来た時点で止めるために、この小さな子を spawnSync で起こす。
 // 引数: <tern の実行ファイル> <ブロック> <上限のミリ秒>
@@ -269,7 +269,7 @@ createInterface({ input: child.stdout }).on("line", (line) => {
   } catch {
     return;
   }
-  if (event !== null && typeof event === "object" && String(event.pane) === pane) finish(0, event.state ?? null);
+  if (event !== null && typeof event === "object" && String(event.pane) === pane) finish(0, { state: event.state ?? null, outcome: event.outcome ?? null });
 });
 child.on("close", (code) => finish(code ?? 1));
 `;
@@ -291,7 +291,10 @@ function hostStatus(terminal: string): { ok: true; status: string } | HostFailur
   if (result.error) throw result.error;
   const code = result.status ?? 128 + (constants.signals[result.signal as NodeJS.Signals] ?? 0);
   if (code !== 0) return { ok: false, code };
-  return { ok: true, status: result.stdout === "" ? "" : (STATUS_OF_AGENT.get(JSON.parse(result.stdout)) ?? "") };
+  if (result.stdout === "") return { ok: true, status: "" };
+  // 一覧（hostEvents）と同じ読み替えにする。idle の outcome が error なら error
+  const event = JSON.parse(result.stdout) as { state: unknown; outcome: unknown };
+  return { ok: true, status: statusOfEvent(event.state, event.outcome) ?? "" };
 }
 
 function hostScreen(terminal: string): { ok: true; screen: string } | HostFailure {
