@@ -52,6 +52,15 @@ test("thread を読む 2 か所（一覧の mod・pj ls）は threadIdsOf と th
   }
 });
 
+// 一覧の mod は pj ls を読まずに state.js で判定する。写しを作ると、pj ls を読む terminal の一覧・Tern のプラグインと
+// 「質問を準備中」を出す行がずれる
+test("質問を準備中を判定する 2 か所（一覧の mod・pj ls）は isQuestionPending を使う", () => {
+  for (const rel of ["../../herdr-mod/src/main.js", "../src/bin/pj-ls.ts"]) {
+    const text = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.match(text, /isQuestionPending\(\{ thread, group \}\)/, `${rel} が isQuestionPending を使っていない`);
+  }
+});
+
 test("groupOf: terminal が無ければ停止", () => {
   assert.equal(groupOf(null), "停止");
 });
