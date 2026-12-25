@@ -54,6 +54,9 @@ export type HostDriver = {
   // hostKeys・hostSend が、人の打鍵が途切れるのを host の側で待つか。待たない host では、中核の送る関数
   // （lib/agent/draft-send.ts）が入力欄の変化を見て自分で待つ
   sendWaitsForTyping: boolean;
+  // thread の終了と許可待ちを、thread を起動した terminal（coordinator）に host が自分で知らせるか。知らせない host では、
+  // 見張りの監視の部品（monitor/src/parent-notes/）が知らせる
+  notifiesParent: boolean;
   // キーを押す。sendWaitsForTyping が true の host は、人が打っている途中なら少し途切れるのを待ってから押す
   hostKeys(terminal: string, key: string): HostDone;
   // 本文を入力欄に入れて Enter を押す。sendWaitsForTyping が true の host は、人の書きかけがあれば、最後の打鍵から
@@ -166,6 +169,10 @@ export function hostScreen(terminal: string): { ok: true; screen: string } | Hos
 
 export function hostSendWaitsForTyping(): boolean {
   return driver().sendWaitsForTyping;
+}
+
+export function hostNotifiesParent(): boolean {
+  return driver().notifiesParent;
 }
 
 export function hostKeys(terminal: string, key: string): HostDone {

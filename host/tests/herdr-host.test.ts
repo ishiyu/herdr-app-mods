@@ -340,6 +340,11 @@ test("sendWaitsForTyping は true", () => {
   assert.equal(host.sendWaitsForTyping, true);
 });
 
+// hc が thread の終了と許可待ちを coordinator に知らせるので、見張りの監視の部品は知らせない（二重にしない）
+test("notifiesParent は true", () => {
+  assert.equal(host.notifiesParent, true);
+});
+
 // 偽の herdr-app。呼ばれた引数をタブ区切りの 1 行で herdr-log に足し、ls には herdr-ls の中身を、do pane.split には新しい pane を返す。
 // herdr-exit-<サブコマンドの 2 つ目>（pane.split・tab.new など）があれば、その中身の終了コードで終わる
 const FAKE_HERDR_APP = `#!/bin/bash
