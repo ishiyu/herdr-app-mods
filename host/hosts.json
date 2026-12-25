@@ -1,1 +1,1 @@
-[{ "name": "herdr", "module": "src/herdr/host.ts" }]
+[{ "name": "herdr", "module": "src/herdr/host.ts" }, { "name": "tern", "module": "src/tern/host.ts" }]

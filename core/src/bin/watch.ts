@@ -47,7 +47,7 @@ import { usage } from "../lib/cli.ts";
 import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
 import { visibleNames } from "../lib/fs-glob.ts";
 import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposalLine, markHandoffProposed } from "../lib/handoff-proposal.ts";
-import { hostGet, hostSend, hostStatus } from "../lib/host.ts";
+import { hostGet, hostSend, hostStatus, useHostOf } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import {
   hoursCheckEpoch,
@@ -575,6 +575,7 @@ const CHECKS: [string, () => void][] = [
 try {
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
   useAgentConfigOf(projectDir);
+  useHostOf(projectDir);
   // terminal の題名を出す。名前の無い hc の子は、一覧（my-agents）で題名か program 名で出るので、題名が無いと program 名になり、
   // 何の子か分からない。行頭の `<project>/` は、親の coordinator の行（`project:<project>`）の下では一覧が落とす。
   // 周期の間は外の sleep で止まるので、書きかけを残さないよう stdout に直接書く

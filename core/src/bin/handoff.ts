@@ -23,7 +23,7 @@ import { isAgentWith, lightThreadModel, sendKeepingDraft, useAgentConfigOf } fro
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { isReachableFile, visibleNames } from "../lib/fs-glob.ts";
-import { hostName, hostRunChild, hostSelf, hostStatus, hostWait } from "../lib/host.ts";
+import { hostName, hostRunChild, hostSelf, hostStatus, hostWait, useHostOf } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { countChars, indexEntry, MEMORY_CANDIDATES_FILE, MEMORY_TIDIED_FILE, splitLines, SUMMARY_MAX_CHARS, summaryOf } from "../lib/memory-index.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
@@ -248,6 +248,7 @@ async function exitAfterTurn(project: string, coordinator: string, cleanup: Clea
 async function afterTurn(project: string, coordinator: string, exitMode: boolean): Promise<void> {
   // hc run で起動され、coordinator の環境を受け取らない。片付け（cleanup の要約の claude -p）も project のアカウントで動かす
   useAgentConfigOf(project);
+  useHostOf(project);
   const cleanup = startCleanup(project);
   if (exitMode) await exitAfterTurn(project, coordinator, cleanup);
   const waited = waitTurnEnd(project, coordinator);
@@ -289,6 +290,7 @@ async function main(args: string[]): Promise<void> {
   const project = resolve(rest[0]);
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
   useAgentConfigOf(project);
+  useHostOf(project);
 
   const ownTerminal = hostSelf();
   if (ownTerminal === null) process.exit(1);

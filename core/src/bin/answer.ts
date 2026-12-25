@@ -16,7 +16,7 @@ import { answerLine } from "../answer.js";
 import { isAgentWith, sendNowKeepingDraft } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
-import { hostName } from "../lib/host.ts";
+import { hostName, useHostOf } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 
@@ -27,6 +27,7 @@ function main(args: string[]): void {
   if (args.length !== (byValue ? 4 : 3) || !isFileOrThrow(`${args[0]}/project.json`)) usage(USAGE, { exitCode: 1 });
   // bash の cd "$1" && pwd と同じく symlink を解かない。coordinator の起動引数の prompt のパスと比べるため
   const projectDir = resolve(args[0]);
+  useHostOf(projectDir);
   const threadId = args[1];
   const dir = `${projectDir}/threads/${threadId}`;
   if (!/^t[0-9]+$/.test(threadId) || !isFileOrThrow(`${dir}/thread.json`)) {

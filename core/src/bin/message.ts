@@ -36,7 +36,7 @@ import { contextTokensOf, draftBeforeStop, isAgentWith, lastApiCallEpoch, sendKe
 import { reject, usage } from "../lib/cli.ts";
 import { localDateHourMinute, parseUtcStamp, utcStamp } from "../lib/clock.ts";
 import { formatTokens } from "../lib/handoff-proposal.ts";
-import { hostGet, hostKill, hostName, hostStatus } from "../lib/host.ts";
+import { hostGet, hostKill, hostName, hostStatus, useHostOf } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { launchThread } from "../lib/launch-thread.ts";
@@ -96,6 +96,7 @@ function main(args: string[]): void {
 
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
   useAgentConfigOf(projectDir);
+  useHostOf(projectDir);
   const threadFile = `${dir}/thread.json`;
   const projectFile = `${projectDir}/project.json`;
   const thread = readProjectConfig(threadFile);
