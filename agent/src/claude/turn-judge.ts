@@ -1,9 +1,9 @@
 // Stop の hook（turn-stopped-judge）が、終わったターンが返事だけだったかを会話の記録から見分ける。
 // 返事だけのターンは、最後の人の入力（transcript.ts の humanUserLine）の後に claude がツールを 1 回も使っていないことで見分ける
 import { readFileSync } from "node:fs";
-import { jqField } from "../../jq.ts";
-import { sleepSeconds } from "../../sleep.ts";
+import { jqField, sleepSeconds } from "../../../core/src/lib/agent-api.ts";
 import { humanUserLine } from "./transcript.ts";
+import type { StoppedTurn } from "../../../core/src/lib/agent/agent.ts";
 
 // hook が動いた時点では、そのターンの行（ツールの行から最後の返事まで）がまだ記録に書かれていないことが多い。書かれる前に
 // 読むと、ツールを使ったターンを返事だけと誤るので、最後の返事の文が記録に入るまで、0.05 秒おきにこの回数まで待つ。
@@ -61,13 +61,7 @@ function contentBlocks(line: Record<string, unknown>): unknown[] {
   return [];
 }
 
-// 終わったターン（入力の id が <turn>）の判定。最後の返事の文（<lastMessage>）が <会話の記録> に書かれるまで待ってから見る。
-//   passed     次の入力の行が先に記録に入った。このターンの返事は最後の人の入力より前になり、待っても現れない（失敗ではない）
-//   unwritten  FLUSH_POLLS 回待っても返事が書かれない
-//   judged     最後の人の入力の後にツールを使ったか（used。人の入力が無ければ null）と、その入力の id（human）
-// 記録を読めなければ投げる
-export type StoppedTurn = { kind: "passed" } | { kind: "unwritten" } | { kind: "judged"; used: boolean | null; human: unknown };
-
+// 終わったターンの判定。返す値の意味は StoppedTurn（core/src/lib/agent/agent.ts）に書く。返事が書かれるまで FLUSH_POLLS 回待つ
 export function judgeStoppedTurn(transcript: string, lastMessage: string, turn: string): StoppedTurn {
   let result = judge(transcript, lastMessage, turn);
   for (let polls = 0; !result.written; polls++) {

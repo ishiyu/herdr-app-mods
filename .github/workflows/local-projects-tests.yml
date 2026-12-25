@@ -103,7 +103,8 @@ jobs:
       - name: TUI のテスト
         run: node --test tui/tests/*.test.ts
 
-  # 中核の bin の TypeScript（core/tsconfig.json の対象）と host の実装（host/tsconfig.json の対象）の型の検査。選び方に依らず毎回流す
+  # 中核の bin の TypeScript（core/tsconfig.json の対象）と host・agent の実装（host/tsconfig.json・agent/tsconfig.json の対象）の型の検査。
+  # 選び方に依らず毎回流す
   typecheck:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -131,6 +132,15 @@ jobs:
         run: pnpm exec tsc --listFilesOnly | grep -v /node_modules/
       - name: host の実装の型の検査
         working-directory: host
+        run: pnpm exec tsc --noEmit
+      - name: agent の実装の依存を入れる
+        working-directory: agent
+        run: pnpm install --frozen-lockfile
+      - name: agent の実装の型の検査の対象
+        working-directory: agent
+        run: pnpm exec tsc --listFilesOnly | grep -v /node_modules/
+      - name: agent の実装の型の検査
+        working-directory: agent
         run: pnpm exec tsc --noEmit
 
   # 週 1 回の定期と手での実行の全件。bin/ は手元の Mac（macOS 26・/bin/bash 3.2・BSD のコマンド）で動かすので、手元と同じ環境で確かめる。
@@ -181,6 +191,9 @@ jobs:
       # host の実装の単体テスト。依存（host/package.json）は型の検査だけに使うので入れない
       - name: host の実装のテスト
         run: bun test host/tests
+      # agent の実装の単体テスト。依存（agent/package.json）は型の検査だけに使うので入れない
+      - name: agent の実装のテスト
+        run: bun test agent/tests
 
   # 作業ブランチ（tmp/**）の選んだ分と、main の push の全件（手での実行で linux を選んだときも全件）。
   # macOS の runner の割り当てを待たないよう、Linux で手元と同じ版の bash（3.2.57）を tarball から build して流す。
@@ -239,3 +252,6 @@ jobs:
       # host の実装の単体テスト。依存（host/package.json）は型の検査だけに使うので入れない
       - name: host の実装のテスト
         run: bun test host/tests
+      # agent の実装の単体テスト。依存（agent/package.json）は型の検査だけに使うので入れない
+      - name: agent の実装のテスト
+        run: bun test agent/tests

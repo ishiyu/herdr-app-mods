@@ -1,6 +1,6 @@
 // claude の画面の入力欄の読み方
-import { hostScreen } from "../../host.ts";
-import { isBlank, trimEndSpaces } from "../../text.ts";
+import { hostScreen, isBlank, trimEndSpaces } from "../../../core/src/lib/agent-api.ts";
+import type { InputBoxState } from "../../../core/src/lib/agent/agent.ts";
 
 // 画面から claude の入力欄を取り出す。入力欄は、画面の最後の「❯」で始まる行から、その下の罫線（「─」で始まる行）の手前まで。
 // 見つからなければ null
@@ -61,13 +61,7 @@ export function inputBoxHolds(screen: string, message: string): boolean {
   return shown !== "" && withoutSpaces(message).endsWith(shown);
 }
 
-// 画面を 1 回読んだときの入力欄。上から順に判定する
-//   unreadable  画面が読めない・入力欄が見えない（ダイアログなどが出ている）
-//   stashed     退避の印がある
-//   filled      入力欄が空でない。中身（box）は人の書きかけか、claude が出した次の入力の候補（画面は色を落とすので見分けられない）
-//   empty       入力欄が空
-export type InputBoxState = { kind: "unreadable" } | { kind: "stashed" } | { kind: "filled"; box: string } | { kind: "empty" };
-
+// 画面を 1 回読んだときの入力欄。返す値の意味は InputBoxState（core/src/lib/agent/agent.ts）に書く
 export function inputBoxStateOf(terminal: string): InputBoxState {
   const screen = screenOf(terminal);
   const box = screen === null ? null : inputBoxOf(screen);

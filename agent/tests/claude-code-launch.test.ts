@@ -1,9 +1,9 @@
-// thread と coordinator の claude の起動の引数と --settings（src/lib/agent/claude-code/launch.ts）。start・message・open を通した
-// argv と --settings の中身は tests/run.sh の test_start_*・test_message_*・test_open_*
+// thread と coordinator の claude の起動の引数と --settings（agent/src/claude/launch.ts）。start・message・open を通した
+// argv と --settings の中身は core/tests/run.sh の test_start_*・test_message_*・test_open_*
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { coordinatorLaunchOf, shellWord, threadEffort } from "../src/lib/agent/claude-code/launch.ts";
+import { coordinatorLaunchOf, shellWord, threadEffort } from "../src/claude/launch.ts";
 
 test("shellWord は、シェルが 1 語として読んで元のパスに戻る文字列を返す", () => {
   // ふつうのパス（worktree の = を含む）は printf '%q' と同じくそのまま

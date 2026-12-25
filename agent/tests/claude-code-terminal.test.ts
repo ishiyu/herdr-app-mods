@@ -1,14 +1,14 @@
-// claude が前面で動いている terminal の見分けと、入力欄の読み方（src/lib/agent/claude-code/ の foreground.ts・input-box.ts・draft.ts）。
+// claude が前面で動いている terminal の見分けと、入力欄の読み方（agent/src/claude/ の foreground.ts・input-box.ts・draft.ts）。
 // isClaudeWith・sendNowKeepingDraft は偽の hc を PATH の先頭に置いて確かめる。bin のコマンドを通した送り方（書きかけの退避）は
-// tests/run.sh の test_send_*・test_report_stashes_*・test_answer_*
+// core/tests/run.sh の test_send_*・test_report_stashes_*・test_answer_*
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sendNowKeepingDraft } from "../src/lib/agent/claude-code/draft.ts";
-import { claudeWithIn, isClaudeWith } from "../src/lib/agent/claude-code/foreground.ts";
-import { inputBoxHolds, inputBoxIsEmpty, inputBoxOf, inputBoxStashed, withoutSpaces } from "../src/lib/agent/claude-code/input-box.ts";
+import { sendNowKeepingDraft } from "../src/claude/draft.ts";
+import { claudeWithIn, isClaudeWith } from "../src/claude/foreground.ts";
+import { inputBoxHolds, inputBoxIsEmpty, inputBoxOf, inputBoxStashed, withoutSpaces } from "../src/claude/input-box.ts";
 
 // macOS の tmpdir は symlink（/var → /private/var）なので、実パスから始める
 function tempDir(): string {

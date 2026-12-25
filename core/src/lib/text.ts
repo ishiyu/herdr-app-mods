@@ -1,4 +1,4 @@
-// bash の [[:space:]]（macOS の UTF-8 の locale）に入る字。bash から移したコード（agent/claude-code/input-box.ts など）で、空白の判定を移す前の bash とそろえる。
+// bash の [[:space:]]（macOS の UTF-8 の locale）に入る字。bash から移したコード（agent/src/claude/input-box.ts など）で、空白の判定を移す前の bash とそろえる。
 // JavaScript の \s と違い U+FEFF を含まない
 const SPACE = "\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
 const NOT_SPACE = new RegExp(`[^${SPACE}]`, "u");

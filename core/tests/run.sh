@@ -2892,10 +2892,10 @@ claude_screen() { # <入力欄の本文> [入力欄の上の行]
 count_logged() { # <記録の 1 行に含まれる断片>
   grep -cF -- "$1" "$STUB_LOG"
 }
-# 入力欄が変わらなくなってから退避するまでに読む回数（変わらなくなった回を含む）。値は report が使う agent/claude-code/draft.ts から読む
+# 入力欄が変わらなくなってから退避するまでに読む回数（変わらなくなった回を含む）。値は report が使う agent/src/claude/draft.ts から読む
 reads_until_left_alone() {
   bun -e 'const { DRAFT_WAIT_SEC, DRAFT_POLL_SEC } = await import(process.argv[1]); console.log(DRAFT_WAIT_SEC / DRAFT_POLL_SEC + 1)' \
-    "$BIN/../lib/agent/claude-code/draft.ts"
+    "$BIN/../../../agent/src/claude/draft.ts"
 }
 
 # hc send は入力欄の今の中身の後ろに貼り付けて Enter を押すので、user の書きかけと報告が 1 つの入力で送られていた。
@@ -2981,7 +2981,7 @@ test_send_gives_up_waiting_on_endless_changes() {
   logged '["hc","send","t100","<hc from=\"t900\">[thread t001 done] 直した'"$(detail_note)"'</hc>"]'
   local expected
   expected="$(bun -e 'const { DRAFT_GIVE_UP_SEC, DRAFT_POLL_SEC } = await import(process.argv[1]); console.log(DRAFT_GIVE_UP_SEC / DRAFT_POLL_SEC + 1)' \
-    "$BIN/../lib/agent/claude-code/draft.ts")"
+    "$BIN/../../../agent/src/claude/draft.ts")"
   eq "$expected" "$(count_logged '["hc","read","t100"')" "入力欄を読んだ回数"
 }
 
@@ -10161,8 +10161,8 @@ test_core_does_not_know_hc() {
   local found file ts_files=() bash_files=()
   # bash 3.2 に ** が無いので find で集める
   while IFS= read -r file; do ts_files+=("$file"); done < <(find "$BIN" -maxdepth 1 -name '*.ts' -type f; find "$BIN/../lib" -name '*.ts' -type f)
-  [[ " ${ts_files[*]} " == *" $BIN/../lib/host.ts "* && " ${ts_files[*]} " == *" $BIN/../lib/agent/claude-code/draft.ts "* ]] ||
-    ng "検査する TS のファイルに lib/host.ts・lib/agent/claude-code/draft.ts が無い: ${ts_files[*]}"
+  [[ " ${ts_files[*]} " == *" $BIN/../lib/host.ts "* && " ${ts_files[*]} " == *" $BIN/../lib/agent/agent.ts "* ]] ||
+    ng "検査する TS のファイルに lib/host.ts・lib/agent/agent.ts が無い: ${ts_files[*]}"
   # 引用符の種類（" ' `）に依らず、hc という名前だけの文字列を探す
   found="$(grep -nE "[\"'\`]hc[\"'\`]|HC_TERMINAL_ID" "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "hc を知っている中核の TS"
@@ -10183,30 +10183,37 @@ test_core_does_not_know_hc() {
   eq "" "$found" "hc のコマンドを起動する中核の bash"
 }
 
-# TS のコマンドと lib の直下は、thread と coordinator の中で動く agent（Claude Code）の知識を lib/agent/ の下に任せ、入口の
-# lib/agent/agent.ts だけを import する。omp で動かすときに、入口で選ぶ処理を足せば済むように。コメントの行は数えない
-# （層の外のコメントは agent/claude-code/<ファイル>.ts の形で中の置き場を指す）
-test_ts_calls_claude_code_only_through_agent() {
-  local found
-  found="$(grep -nE 'agent/claude-code/' "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
-  eq "" "$found" "agent の層の中を直接 import する TS"
+# 中核は thread と coordinator の中で動く agent（Claude Code）の実装を持たない。実装は中核の外（agent/src/claude/）に置き、中核は
+# agent/agents.json の登録から読み込む（lib/agent/agent.ts）。omp で動かすときに、中核を変えずに実装を足せば済むように。
+# 実装が中核を実行時に import するのは lib/agent-api.ts だけにする。中核の部品のファイルを動かしたときに、実装が黙って壊れないように。
+# コメントの行は数えない（中核のコメントは agent/src/claude/<ファイル>.ts の形で実装の置き場を指す）
+test_core_has_no_agent_implementation() {
+  local found file ts_files=() agent_files=()
+  # bash 3.2 に ** が無いので find で集める
+  while IFS= read -r file; do ts_files+=("$file"); done < <(find "$BIN" -maxdepth 1 -name '*.ts' -type f; find "$BIN/../lib" -name '*.ts' -type f)
+  for file in lib/agent/agent.ts lib/agent-api.ts lib/host.ts; do
+    [[ " ${ts_files[*]} " == *" $BIN/../$file "* ]] || ng "検査する TS のファイルに $file が無い: ${ts_files[*]}"
+  done
+  found="$(grep -nE 'agent/src/' "${ts_files[@]}" "$BIN"/../cloud-watch/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "agent の実装を参照する中核の TS"
+  [[ ! -e "$BIN/../lib/agent/claude-code" ]] || ng "中核に agent の実装の置き場 lib/agent/claude-code が残っている"
   # 会話の記録・設定フォルダ・hook の入力の知識
-  found="$(grep -nE 'CLAUDE_CONFIG_DIR|CLAUDE_PROJECT_DIR|CLAUDE_CODE_TMPDIR|transcript_path|last_assistant_message|prompt_id|api-request|task-notification|agent-message|skillOverrides' "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
-  eq "" "$found" "agent の層の外にある Claude Code の知識"
+  found="$(grep -nE 'CLAUDE_CONFIG_DIR|CLAUDE_PROJECT_DIR|CLAUDE_CODE_TMPDIR|transcript_path|last_assistant_message|prompt_id|api-request|task-notification|agent-message|skillOverrides' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "中核にある Claude Code の知識"
   # 画面の入力欄の読み方・書きかけの退避のキー・前面のプログラムが claude かの判定
-  found="$(grep -nE '"ctrl\+s"|❯|[!=]== "claude"' "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
-  eq "" "$found" "agent の層の外にある Claude Code の画面とキーの知識"
+  found="$(grep -nE '"ctrl\+s"|❯|[!=]== "claude"' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "中核にある Claude Code の画面とキーの知識"
   # thread と coordinator の起動の引数・--settings・hook の登録
-  found="$(grep -nE "[\"'\`]claude[\"'\`]|\"--settings\"|\"--resume\"|\"--session-id\"|\"--continue\"|--append-system-prompt|UserPromptSubmit|SessionStart|PINNED_OPUS|UNUSED_TOOLS|ANTHROPIC_|\"--effort\"|--plugin-dir|disableClaudeAiConnectors|autoMemoryEnabled|promptSuggestionEnabled" "$BIN"/*.ts "$BIN"/../lib/*.ts |
+  found="$(grep -nE "[\"'\`]claude[\"'\`]|\"--settings\"|\"--resume\"|\"--session-id\"|\"--continue\"|--append-system-prompt|UserPromptSubmit|SessionStart|PINNED_OPUS|UNUSED_TOOLS|ANTHROPIC_|\"--effort\"|--plugin-dir|disableClaudeAiConnectors|autoMemoryEnabled|promptSuggestionEnabled" "${ts_files[@]}" |
     grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' |
     # cleanup.ts（要約）と next-actions.ts は、local projects の道具が Claude Code を 1 回だけ呼ぶ claude -p（と plugin list）。
-    # thread を別の agent で動かしても Claude Code のまま使うので、agent の層に入れない
+    # thread を別の agent で動かしても Claude Code のまま使うので、agent の実装に入れない
     grep -vE '^[^:]*/(cleanup|next-actions)\.ts:' || true)"
-  eq "" "$found" "agent の層の外にある Claude Code の起動と hook の登録の知識"
+  eq "" "$found" "中核にある Claude Code の起動と hook の登録の知識"
   # bash の入口と部品。turn-stopped は Claude Code の Stop の hook の入口で、CLAUDE_PROJECT_DIR を読む。動いている claude の
-  # --settings にパスが入っているので、層の下に動かせない。_*.sh はコマンドが source する部品で shebang を持たないので、
+  # --settings にパスが入っているので、中核の外に動かせない。_*.sh はコマンドが source する部品で shebang を持たないので、
   # shebang を見ずに足す
-  local file name bash_files=()
+  local name bash_files=()
   for file in "$BIN"/*; do
     [[ -f "$file" && "${file##*/}" != _*.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" && "${file##*/}" != turn-stopped ]] && bash_files+=("$file")
   done
@@ -10215,7 +10222,41 @@ test_ts_calls_claude_code_only_through_agent() {
     [[ " ${bash_files[*]} " == *" $BIN/$name "* ]] || ng "検査する bash のファイルに $name が無い: ${bash_files[*]}"
   done
   found="$(grep -nE 'claude|CLAUDE_' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
-  eq "" "$found" "agent の層の外にある Claude Code の知識（bash）"
+  eq "" "$found" "中核にある Claude Code の知識（bash）"
+  # agent の実装が import する中核のファイル。import {…} from が複数行にまたがるので、行ではなくファイル全体から集める。
+  # 許すのは lib/agent-api.ts と、型だけを読む import type {…} from（実行時に読まない）
+  while IFS= read -r file; do agent_files+=("$file"); done < <(find "$BIN/../../../agent/src" -name '*.ts' -type f)
+  [[ " ${agent_files[*]} " == *"/agent/src/claude/agent.ts "* && " ${agent_files[*]} " == *"/agent/src/claude/draft.ts "* ]] ||
+    ng "検査する agent の実装に agent.ts・draft.ts が無い: ${agent_files[*]}"
+  found="$(bun -e '
+    const { readFileSync } = require("node:fs");
+    const { dirname, resolve } = require("node:path");
+    const [core, ...files] = process.argv.slice(1).map((p) => resolve(p));
+    const api = `${core}/src/lib/agent-api.ts`;
+    const forms = [
+      /\b(import|export)\s+(type\s+)?([^;"'\''`]*?)\bfrom\s*["'\'']([^"'\'']+)["'\'']/g,
+      /\bimport\s*["'\'']([^"'\'']+)["'\'']/g,
+      /\b(?:import|require)\s*\(\s*["'\'']([^"'\'']+)["'\'']\s*\)/g,
+    ];
+    let apiImports = 0;
+    for (const file of files) {
+      const code = readFileSync(file, "utf8").split("\n").filter((line) => !/^\s*\/\//.test(line)).join("\n");
+      for (const [i, form] of forms.entries()) {
+        for (const m of code.matchAll(form)) {
+          const spec = i === 0 ? m[4] : m[1];
+          if (!spec.startsWith(".")) continue;
+          const target = resolve(dirname(file), spec);
+          if (target === api) apiImports++;
+          if (!target.startsWith(`${core}/`) || target === api) continue;
+          if (i === 0 && m[1] === "import" && m[2] !== undefined && m[3].trimStart().startsWith("{")) continue;
+          console.log(`${file}: ${m[0].replace(/\s+/g, " ")}`);
+        }
+      }
+    }
+    // 正規表現が何も拾わなくなる壊れ方で、違反が無いように見えないように
+    if (apiImports === 0) console.log("lib/agent-api.ts を import する agent の実装が 1 つも見つからない");
+    ' "$BIN/../.." "${agent_files[@]}")" || ng "agent の実装の import を集められない"
+  eq "" "$found" "lib/agent-api.ts のほかの中核を実行時に import する agent の実装"
 }
 
 # --- TS のコマンドの共通の部品（lib/cli.ts の usage・reject と、lib/project-config.ts の isFileOrThrow）

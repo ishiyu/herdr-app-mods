@@ -1,9 +1,7 @@
 // project の Claude の設定フォルダ（アカウント）。既定のアカウントには CLAUDE_CONFIG_DIR を付けない。~/.claude を明示して付けても、
 // Claude Code は Keychain の認証の項目の名前を変え（変数があるとフォルダのパスから作る）、ログインが見えなくなる
 import { realpathSync } from "node:fs";
-import { isDirectory } from "../../fs-glob.ts";
-import { jqRawOrEmpty } from "../../jq.ts";
-import { readProjectConfig } from "../../project-config.ts";
+import { isDirectory, jqRawOrEmpty, readProjectConfig } from "../../../core/src/lib/agent-api.ts";
 
 // このプロセスの claude の設定フォルダ。会話の記録・skill・auto-memory の索引をここから引く。project が設定フォルダを持つときは、
 // 呼び出すコマンドが先に useClaudeConfigOf（open は setClaudeConfigDir）で環境に入れておく

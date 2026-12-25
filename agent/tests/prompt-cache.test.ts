@@ -1,11 +1,11 @@
-// prompt cache の寿命の前提と、最後の要求の cache の寿命（src/lib/agent/claude-code/prompt-cache.ts）。見張り・補助を通した使われ方は
-// tests/run.sh の test_keepalive_*・test_thread_keepalive_*
+// prompt cache の寿命の前提と、最後の要求の cache の寿命（agent/src/claude/prompt-cache.ts）。見張り・補助を通した使われ方は
+// core/tests/run.sh の test_keepalive_*・test_thread_keepalive_*
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastRequestCacheOf } from "../src/lib/agent/claude-code/prompt-cache.ts";
+import { lastRequestCacheOf } from "../src/claude/prompt-cache.ts";
 
 let dir = "";
 beforeEach(() => {

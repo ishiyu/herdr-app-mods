@@ -1,6 +1,7 @@
 // thread と coordinator の claude の起動の引数と --settings（許可の規則・hook の登録・env）を組み立てる。起動の手順（hostLaunch で
 // terminal を作ってターンの始まりを待つ・open の入口が exec する）は層の外（lib/launch-thread.ts・bin/open.ts）に置く
 import { configDirEnvOf } from "./config-dir.ts";
+import type { AgentLaunch } from "../../../core/src/lib/agent/agent.ts";
 
 // coordinator（open）と thread の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。
 // --model opus は Claude Code が決める最新の Opus を指すので、版を固定するためにこの env で opus の指す先を差し替える。
@@ -112,10 +113,6 @@ export function threadLaunchArgv(o: {
     o.message,
   ];
 }
-
-// プログラムの起動。作業フォルダに移り、環境変数を付けて外してから program を args で起動する。agent によらない形で、
-// bin/open の入口がそのまま当てて exec する
-export type AgentLaunch = { cwd: string; setEnv: [string, string][]; unsetEnv: string[]; program: string; args: string[] };
 
 // coordinator の claude の起動。作業フォルダは project のフォルダ。
 // SessionStart hook は coordinator の会話の id を sessionFile（project の coordinator-session）に書く。見張りと report が coordinator の
