@@ -2,10 +2,11 @@
 // 各関数の約束は HostDriver の説明のとおりで、ここには Tern での実現の仕方だけを書く。いまは読み取りの操作だけを持ち、
 // 起動・停止（#157）・送信（#158）・イベント（#159）などは呼ぶと理由つきで投げる。
 // 失敗の理由は tern が stderr に出したものをそのまま通す（呼び出し側が捨てると決めた所だけ捨てる）。
-// 中核の host.ts は型だけを import する（hc 版と同じく、中核が読み込む途中で循環させないため）
+// 中核の host.ts は型だけを import する（hc 版と同じく、中核が読み込む途中で循環させないため）。
+// 中核の部品を実行時に import するのは core/src/lib/host-api.ts だけにする（hc 版と同じ）
 import { spawnSync } from "node:child_process";
 import { constants } from "node:os";
-import { CHILD_MAX_BUFFER } from "../../../core/src/lib/child-process.ts";
+import { CHILD_MAX_BUFFER } from "../../../core/src/lib/host-api.ts";
 import type { HostDriver, HostFailure } from "../../../core/src/lib/host.ts";
 
 // #157 で、起動した thread のタブ名に thread.session=<会話の id> の印として付ける
