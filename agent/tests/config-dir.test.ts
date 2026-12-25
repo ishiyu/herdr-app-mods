@@ -1,4 +1,4 @@
-// project の Claude の設定フォルダ（src/lib/agent/claude-code/config-dir.ts）。open・start・report を通した効き方は tests/run.sh の
+// project の Claude の設定フォルダ（agent/src/claude/config-dir.ts）。open・start・report を通した効き方は core/tests/run.sh の
 // test_open_*config_dir*・test_start_*config_dir*・test_report_reads_transcript_in_project_config_dir
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ import {
   configEnvOf,
   setClaudeConfigDir,
   useClaudeConfigOf,
-} from "../src/lib/agent/claude-code/config-dir.ts";
+} from "../src/claude/config-dir.ts";
 
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "config-dir-"));

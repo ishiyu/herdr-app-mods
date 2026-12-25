@@ -1,5 +1,5 @@
 // thread の claude を host の terminal で起動し、最初のターンが始まったことを確かめる。start と message の再開が使う。
-// 何を起動するか（argv と --settings）は agent の層（agent/claude-code/launch.ts）が組み立てる
+// 何を起動するか（argv と --settings）は agent の層（agent/src/claude/launch.ts）が組み立てる
 import { readFileSync, rmSync, statSync } from "node:fs";
 import {
   agentLaunchEnvOf,

@@ -1,13 +1,8 @@
 // terminal の前面で claude が動いているかの見分け方。送る前に相手を確かめる理由は isClaudeWith の説明に書く
 import { realpathSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { hostGet } from "../../host.ts";
-
-// terminal の前面で、prompt ファイルを渡された claude が動いているか。
-//   running     動いている
-//   stopped     動いていない（terminal がもう無い not_found を含む）
-//   unreadable  hc から読めなかった。「動いていない」と同じに扱うと、message が動いている claude の横に同じ会話をもう 1 本起こす
-export type ClaudeWith = "running" | "stopped" | "unreadable";
+import { hostGet } from "../../../core/src/lib/agent-api.ts";
+import type { AgentWith as ClaudeWith } from "../../../core/src/lib/agent/agent.ts";
 
 // hostGet の JSON が、前面で <prompt> を渡された claude が動いている terminal か。
 // state が live、foreground.argv[0] の最後の名前が claude、かつ argv の要素のうち最後の名前が prompt の

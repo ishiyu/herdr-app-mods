@@ -2,11 +2,9 @@
 // 記録には 1 行が数 MB の行（api-request-blob・user）があるので、見る種類の行だけを取り出してから JSON として読む。
 // 書きかけの行は JSON として読めないので飛ばす（jq の fromjson? と同じ）
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
-import { isReachableFile, visibleNames } from "../../fs-glob.ts";
-import { parseUtcStamp } from "../../clock.ts";
-import { compareCodePoints, jqField } from "../../jq.ts";
-import { KEEPALIVE_INPUT_HEAD } from "../../keepalive-input.ts";
+import { compareCodePoints, isReachableFile, jqField, KEEPALIVE_INPUT_HEAD, parseUtcStamp, visibleNames } from "../../../core/src/lib/agent-api.ts";
 import { configDirInUse } from "./config-dir.ts";
+import type { TurnProgress } from "../../../core/src/lib/agent/agent.ts";
 
 export type Line = Record<string, unknown>;
 
@@ -283,14 +281,8 @@ export function humanInputAfter(transcript: string, size: number): "found" | "ab
   return "absent";
 }
 
-// 会話の記録の、先頭から <バイト数> より後ろ（tail -c +<バイト数 + 1> と同じくバイトで数える）で、最初のメッセージのターンが
-// どこまで進んだか。記録を読めなければ null。
-//   none      メッセージ（type が user の行）がまだ無い。記録のファイルが無いときも
-//   received  メッセージはあるが、その後に API への送信（api-request・api-request-shape）も応答（assistant）も無い
-//   started   メッセージの後に API への送信か応答がある
-// claude は API に送る前に取り消されたメッセージを会話から外して入力欄に戻すが、記録の user の行は残す（t044）ので、user の行だけでは
-// ターンが始まったと言えない。--resume では既存の記録に追記され、メッセージより前にほかの行も書かれるので、大きさの増加では判定しない
-export type TurnProgress = "none" | "received" | "started";
+// 会話の記録の、先頭から <バイト数> より後ろで、最初のメッセージのターンがどこまで進んだか。返す値の意味は TurnProgress
+// （core/src/lib/agent/agent.ts）に書く
 export function turnProgressAfter(session: string, offset: number): TurnProgress | null {
   const file = transcriptOf(session);
   if (file === null) return "none";

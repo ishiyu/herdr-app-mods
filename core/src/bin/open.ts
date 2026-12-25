@@ -163,7 +163,7 @@ function main(args: string[]): void {
   // coordinator を動かす Claude の設定フォルダ（アカウント）を、project の値（--config-dir で渡せば、その値）にそろえる。
   // coordinator は open を打った terminal の環境を受け継ぐので、terminal の CLAUDE_CONFIG_DIR に任せると、別のアカウントで
   // 開いたり、--continue で別のアカウントの会話を拾ったりする。値の無い project では外す（既定のアカウント）。~/.claude を
-  // 明示して付けると、Claude Code が Keychain の認証の項目の名前を変え、ログインが見えなくなる（agent/claude-code/config-dir.ts）。
+  // 明示して付けると、Claude Code が Keychain の認証の項目の名前を変え、ログインが見えなくなる（agent/src/claude/config-dir.ts）。
   // skill の一覧（withKeptSkills）と prompt の auto-memory の索引も、このフォルダから引くので、先にそろえる。
   // 後で起こす子（open-list・hc run）も、この環境を受け継ぐ
   let claudeDir: string;
@@ -181,7 +181,7 @@ function main(args: string[]): void {
   // coordinator の skill の一覧で説明を残す skill を 1 行に 1 つ書いたファイル（user が手で書く）。載せていない skill は名前だけに
   // する。coordinator は調べる作業を thread に任せ、説明を見て skill を選ぶことがほぼ無いのに、一覧の説明が毎回の入力に載る。
   // user が打つ /<名前> と、名前を指定した Skill ツールの呼び出し（hook が起動させる session-goal など）は名前だけでも動く。
-  // thread 用の一覧（agent/claude-code/skill-overrides.ts の threadSkillsFile）とは分ける。thread 用は repo の skill の説明を残すので、共有すると
+  // thread 用の一覧（agent/src/claude/skill-overrides.ts の threadSkillsFile）とは分ける。thread 用は repo の skill の説明を残すので、共有すると
   // coordinator の一覧がほぼ減らない。project のフォルダを作る前に組み立てる（読めなければ何も作らずに止める）。まだ無いフォルダからも
   // git の最上位までたどって repo の skill を集められる。置き場は全 project 共通の決まりと同じフォルダ
   const coordinatorSkills = `${rulesDir()}/coordinator-skills.txt`;
@@ -275,7 +275,7 @@ function main(args: string[]): void {
   // coordinator.bin は、この coordinator が使う bin/ のフォルダ。一覧（mod の写しで動く）は回答欄の答えをここの answer で送る。
   // coordinator の prompt と同じ bin/ を使わせ、bin/ の直しを main に入れた時点で効かせる（写しの bin/ は置き直すまで古い）
   // claudeConfigDir は --config-dir を渡したときだけ書き換える。thread の起動（core/src/lib/launch-thread.ts の launchThread が
-  // agent/claude-code/config-dir.ts の configEnvOf で読み、起動の argv に付ける）と、hc run で起動される見張りなどが読む。
+  // agent/src/claude/config-dir.ts の configEnvOf で読み、起動の argv に付ける）と、hc run で起動される見張りなどが読む。
   // 既にあるキーは位置を変えず、無いキーは末尾に足す（project.json を読む人と diff に、開くたびの並べ替えを見せない）
   const config: ProjectConfig = readProjectConfig(configFile);
   if (listPane !== null) config.listPane = listPane;

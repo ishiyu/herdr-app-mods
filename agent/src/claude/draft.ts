@@ -1,8 +1,8 @@
 // claude の入力欄にある人の書きかけを、claude の Ctrl+S（chat:stash）で退避してから送る・確かめる。
 // 書きかけを退避する理由は sendKeepingDraft の説明に書く
-import { hostKeys, hostSend, hostStatus } from "../../host.ts";
-import { sleepSeconds } from "../../sleep.ts";
+import { hostKeys, hostSend, hostStatus, sleepSeconds } from "../../../core/src/lib/agent-api.ts";
 import { inputBoxIsEmpty, inputBoxOf, inputBoxStashed, screenOf } from "./input-box.ts";
+import type { DraftBeforeStop } from "../../../core/src/lib/agent/agent.ts";
 
 // hc の draft_wait の既定値（秒）。hc send は、人の書きかけがあると、人がそれを送るか消すまで、最後の打鍵からこの秒数まで待つ。
 // user が ~/.config/herdr-core/config.toml の draft_wait を延ばしたら、ここも合わせる。短いままだと、退避した後も hc send が
@@ -104,18 +104,6 @@ export function pressStash(terminal: string): "failed" | "unread" | "stashed" | 
   if (screen === null) return "unread";
   return inputBoxStashed(screen) ? "stashed" : "suggestion";
 }
-
-// 止める前に、入力欄に止めると消えるもの（人の書きかけ・退避）が無いかを確かめた結果
-//   clear           画面が読めない・入力欄が見えない・入力欄が空。確かめる物が無い
-//   suggestion      入力欄の中身は claude が出した次の入力の候補だった（Ctrl+S で何も起きない）か、待つ間に入力欄が空になった
-//                   （人が送ったか消した。呼び出し側が状態を見直す）
-//   stashed         退避の印がある
-//   unreadable      待つ間に入力欄が見えなくなった（ダイアログなどが出ている）
-//   typing          待つ間に入力欄の中身が変わった（人が打っている）
-//   draft-restored  人の書きかけだった。退避して確かめた後、もう一度押して入力欄に戻した
-//   draft-stashed   人の書きかけだった。退避して確かめた後、入力欄に戻せなかった
-//   failed          待つ間・押した後の画面が hc から読めない、または最初の Ctrl+S を押せない（理由は hc が stderr に出す）
-export type DraftBeforeStop = "clear" | "suggestion" | "stashed" | "unreadable" | "typing" | "draft-restored" | "draft-stashed" | "failed";
 
 // 入力欄の中身（空でない）が、人の書きかけではなく claude が出した次の入力の候補（灰色の文字）かを確かめる。
 // 画面は色を落とすので、中身では見分けられない。claude の Ctrl+S（退避）は、書きかけなら退避して入力欄の上に退避の印を出し、

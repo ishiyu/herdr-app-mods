@@ -1,11 +1,11 @@
-// skill の一覧を名前だけにする settings と、覚える skill の名前（src/lib/agent/claude-code/skill-overrides.ts）。thread の起動を通した効き方
-// （hc run の --settings の skillOverrides）は tests/run.sh の test_start_keeps_listed_skills_and_makes_others_name_only など
+// skill の一覧を名前だけにする settings と、覚える skill の名前（agent/src/claude/skill-overrides.ts）。thread の起動を通した効き方
+// （hc run の --settings の skillOverrides）は core/tests/run.sh の test_start_keeps_listed_skills_and_makes_others_name_only など
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { namesOf, rememberThreadSkillNames, withKeptSkills, withThreadSkills } from "../src/lib/agent/claude-code/skill-overrides.ts";
+import { namesOf, rememberThreadSkillNames, withKeptSkills, withThreadSkills } from "../src/claude/skill-overrides.ts";
 
 const KEYS = ["CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME"];
 const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));

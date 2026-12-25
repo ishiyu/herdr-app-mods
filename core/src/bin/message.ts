@@ -48,7 +48,7 @@ const BIN = dirname(fileURLToPath(import.meta.url));
 const USAGE = ["<project のフォルダ> <thread の id> [--chrome] (<本文> | --file <本文のファイル>)"];
 
 // 引き継ぐ条件。cache の寿命は 1 時間で、最後の API 呼び出しの時刻（会話の記録の応答の時刻）は寿命の起点より数分遅いことがある
-// （agent/claude-code/transcript.ts の lastApiCallEpoch）ので、5 分の余裕を持たせる
+// （agent/src/claude/transcript.ts の lastApiCallEpoch）ので、5 分の余裕を持たせる
 const HANDOFF_IDLE_MIN = 55;
 // これより小さい会話は、作り直しても入力 300k トークン分以下で、新しい thread の起動（80k の書き込みとファイルの読み直し）と
 // 大差ない。情報が落ちない分、そのまま送る

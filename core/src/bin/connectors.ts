@@ -1,6 +1,6 @@
 // project の thread で claude.ai の connector（Datadog・Slack・Claude Docs など）を読み込むかを決める・いまの値を見る。
 // coordinator が user に頼まれて呼ぶ。project.json の threadConnectors に書き、thread の起動（lib/launch-thread.ts の launchThread。
-// start・message の再開・引き継ぎ）が読んで、lib/agent/claude-code/launch.ts の threadLaunchSettings が --settings に組み立てる。
+// start・message の再開・引き継ぎ）が読んで、agent/src/claude/launch.ts の threadLaunchSettings が --settings に組み立てる。
 // off で false を、on で true を書く。bin/open が新しく作る project は false から始まり、欄の無い project（欄ができる前に作ったもの）は
 // 読み込む。on で欄を消さないのは、user が戻した project と、欄ができる前の project を見分けるため。coordinator は project によらず常に切る（bin/open）。
 // 入口は拡張子の無い connectors（open が書く許可の規則 Bash(<bin>/connectors *) がパスを名前で指すため）で、import されたら動く。
