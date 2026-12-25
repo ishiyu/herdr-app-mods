@@ -1,6 +1,6 @@
 // thread の claude の会話の一時フォルダ（scratchpad と、裏で動かしたコマンドの出力の tasks/）の置き場。cleanup が thread と一緒に消す
 import { lstatSync } from "node:fs";
-import { isDirectory } from "../../fs-glob.ts";
+import { isDirectory } from "../../../core/src/lib/agent-api.ts";
 
 // bash の [[ -L ]]
 function isSymlink(path: string): boolean {

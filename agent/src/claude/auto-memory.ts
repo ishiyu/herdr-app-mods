@@ -1,6 +1,6 @@
 // Claude Code の auto-memory の索引の置き場。thread は起動で auto-memory を切るので、prompt にパスを書いて要る場面で読ませる
 // （bin/render-prompt.ts の {auto_memory}）
-import { isFileOrThrow } from "../../project-config.ts";
+import { isFileOrThrow } from "../../../core/src/lib/agent-api.ts";
 import { configDirInUse } from "./config-dir.ts";
 
 // Claude Code が auto-memory の索引を置くフォルダの名前。元の checkout のパスの英数字以外を、1 字（コードポイント）ずつ - にする

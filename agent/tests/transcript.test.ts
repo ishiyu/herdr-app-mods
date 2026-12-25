@@ -1,5 +1,5 @@
-// claude の会話の記録の読み方（src/lib/agent/claude-code/transcript.ts）。一時フォルダを CLAUDE_CONFIG_DIR にして記録を置く。
-// report を通した使われ方は tests/run.sh の test_report_*_context_tokens*・test_report_*_input_*
+// claude の会話の記録の読み方（agent/src/claude/transcript.ts）。一時フォルダを CLAUDE_CONFIG_DIR にして記録を置く。
+// report を通した使われ方は core/tests/run.sh の test_report_*_context_tokens*・test_report_*_input_*
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -14,7 +14,7 @@ import {
   transcriptOf,
   turnEnded,
   turnProgressAfter,
-} from "../src/lib/agent/claude-code/transcript.ts";
+} from "../src/claude/transcript.ts";
 
 let config = "";
 const saved = process.env.CLAUDE_CONFIG_DIR;

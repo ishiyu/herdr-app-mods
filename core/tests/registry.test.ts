@@ -77,3 +77,10 @@ test("中核の host の登録ファイルは、先頭の実装が読める", ()
   const driver = loadRegistered<{ hostSelf: unknown }>("host/hosts.json");
   assert.equal(typeof driver.hostSelf, "function");
 });
+
+test("中核の agent の登録ファイルは、先頭の実装が読める", () => {
+  const entries = registeredEntries("agent/agents.json");
+  assert.ok(entries.length > 0);
+  const driver = loadRegistered<{ isAgentWith: unknown }>("agent/agents.json");
+  assert.equal(typeof driver.isAgentWith, "function");
+});

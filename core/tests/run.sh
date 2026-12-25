@@ -2892,10 +2892,10 @@ claude_screen() { # <入力欄の本文> [入力欄の上の行]
 count_logged() { # <記録の 1 行に含まれる断片>
   grep -cF -- "$1" "$STUB_LOG"
 }
-# 入力欄が変わらなくなってから退避するまでに読む回数（変わらなくなった回を含む）。値は report が使う agent/claude-code/draft.ts から読む
+# 入力欄が変わらなくなってから退避するまでに読む回数（変わらなくなった回を含む）。値は report が使う agent/src/claude/draft.ts から読む
 reads_until_left_alone() {
   bun -e 'const { DRAFT_WAIT_SEC, DRAFT_POLL_SEC } = await import(process.argv[1]); console.log(DRAFT_WAIT_SEC / DRAFT_POLL_SEC + 1)' \
-    "$BIN/../lib/agent/claude-code/draft.ts"
+    "$BIN/../../../agent/src/claude/draft.ts"
 }
 
 # hc send は入力欄の今の中身の後ろに貼り付けて Enter を押すので、user の書きかけと報告が 1 つの入力で送られていた。
@@ -2981,7 +2981,7 @@ test_send_gives_up_waiting_on_endless_changes() {
   logged '["hc","send","t100","[thread t001 done] 直した'"$(detail_note)"'"]'
   local expected
   expected="$(bun -e 'const { DRAFT_GIVE_UP_SEC, DRAFT_POLL_SEC } = await import(process.argv[1]); console.log(DRAFT_GIVE_UP_SEC / DRAFT_POLL_SEC + 1)' \
-    "$BIN/../lib/agent/claude-code/draft.ts")"
+    "$BIN/../../../agent/src/claude/draft.ts")"
   eq "$expected" "$(count_logged '["hc","read","t100"')" "入力欄を読んだ回数"
 }
 
@@ -10136,8 +10136,8 @@ test_core_does_not_know_hc() {
   local found file ts_files=() bash_files=()
   # bash 3.2 に ** が無いので find で集める
   while IFS= read -r file; do ts_files+=("$file"); done < <(find "$BIN" -maxdepth 1 -name '*.ts' -type f; find "$BIN/../lib" -name '*.ts' -type f)
-  [[ " ${ts_files[*]} " == *" $BIN/../lib/host.ts "* && " ${ts_files[*]} " == *" $BIN/../lib/agent/claude-code/draft.ts "* ]] ||
-    ng "検査する TS のファイルに lib/host.ts・lib/agent/claude-code/draft.ts が無い: ${ts_files[*]}"
+  [[ " ${ts_files[*]} " == *" $BIN/../lib/host.ts "* && " ${ts_files[*]} " == *" $BIN/../lib/agent/agent.ts "* ]] ||
+    ng "検査する TS のファイルに lib/host.ts・lib/agent/agent.ts が無い: ${ts_files[*]}"
   # 引用符の種類（" ' `）に依らず、hc という名前だけの文字列を探す
   found="$(grep -nE "[\"'\`]hc[\"'\`]|HC_TERMINAL_ID" "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "hc を知っている中核の TS"
