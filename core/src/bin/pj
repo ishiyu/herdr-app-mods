@@ -17,6 +17,7 @@
 #        pj ls <project のフォルダ> --json --watch       一覧の JSON を 1 行に詰めて、変わるたびに 1 行出し続ける
 #        pj status <project のフォルダ> [--peek]        thread の状況（前回から終わったもの・あなた待ち・取り込み待ちの PR など）を出す
 #        pj attach <project のフォルダ> <id>            thread の terminal の画面を開く
+#        pj hide <project のフォルダ> <id>            thread の画面を隠す（Tern ではタブから外す）
 set -euo pipefail
 
 usage() {
@@ -51,6 +52,10 @@ case "$COMMAND" in
   attach)
     [[ $# -eq 2 && -f "$1/project.json" && "$2" =~ ^t[0-9]+$ ]] || usage
     exec bun "$BIN/attach.ts" "$(cd "$1" && pwd)" "$2"
+    ;;
+  hide)
+    [[ $# -eq 2 && -f "$1/project.json" && "$2" =~ ^t[0-9]+$ ]] || usage
+    exec bun "$BIN/hide.ts" "$(cd "$1" && pwd)" "$2"
     ;;
   *)
     usage

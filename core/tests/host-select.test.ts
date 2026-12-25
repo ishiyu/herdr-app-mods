@@ -11,9 +11,12 @@ import { fileURLToPath } from "node:url";
 
 const LIB = fileURLToPath(new URL("../src/lib/", import.meta.url));
 
-// 偽の host。<NAME>_HERE が空でなければ自分の terminal の中にいる
+// 偽の host。<NAME>_HERE が空でなければ自分の terminal の中にいる。usePlace で渡された場所を globalThis.places に [名前, 場所] で足す
 function fakeHost(name: string): string {
-  return `export default { HOST_SESSION_LABEL: "s", detect: () => (process.env.${name.toUpperCase()}_HERE ?? "") !== "", hostName: () => "${name}" };\n`;
+  return (
+    `export default { HOST_SESSION_LABEL: "s", detect: () => (process.env.${name.toUpperCase()}_HERE ?? "") !== "", hostName: () => "${name}",\n` +
+    `  usePlace: (place) => (globalThis.places ??= []).push(["${name}", place]) };\n`
+  );
 }
 
 // 写しの repo で body を流し、body が返した値（投げたら { error: <理由> }）を返す。project のフォルダは <repo>/project で、
@@ -114,4 +117,38 @@ test("useHost は名前の実装に置き換え、後から呼んだ useHost・u
     ),
     ["a", "b", "a", "b"],
   );
+});
+
+// 場所（open が記録した hostPlace）は、場所を環境から決められない呼び出し元（一覧のプラグインなど）のために project の記録から渡す
+test("useHostOf は project.json の hostPlace を実装の usePlace に渡し、空文字列も渡す。欄が無ければ null（忘れる）だけを渡す", () => {
+  const places = (projectJson: string) => selectInFakeRepo("useHostOf(project); return globalThis.places;", { projectJson });
+  assert.deepEqual(places('{"name":"demo","host":"b","hostPlace":"2"}'), [
+    ["b", null],
+    ["b", "2"],
+  ]);
+  assert.deepEqual(places('{"name":"demo","host":"b","hostPlace":""}'), [
+    ["b", null],
+    ["b", ""],
+  ]);
+  assert.deepEqual(places('{"name":"demo","host":"b"}'), [["b", null]]);
+});
+
+test("useHostOf は hostPlace が文字列でなければ、project.json のパスと値を入れて投げ、実装を選ばない", () => {
+  for (const value of ["1", "null", '["2"]']) {
+    const got = selectInFakeRepo("useHostOf(project); return hostName();", { projectJson: `{"name":"demo","host":"b","hostPlace":${value}}` }) as {
+      error: string;
+    };
+    assert.match(got.error, new RegExp(`/project/project\\.json の hostPlace が文字列ではありません: ${value.replace(/[[\]]/g, "\\$&")}$`));
+  }
+  assert.equal(selectInFakeRepo("try { useHostOf(project); } catch {} return globalThis.places ?? null;", { projectJson: '{"host":"b","hostPlace":1}' }), null);
+});
+
+// 読み込んだ実装は同じ module が使い回されるので、前の project の場所を次の useHost に持ち越させない
+test("useHost は選んだ実装の場所を null に戻す", () => {
+  assert.deepEqual(selectInFakeRepo('useHostOf(project); useHost("b"); useHost("a"); return globalThis.places;', { projectJson: '{"host":"b","hostPlace":"2"}' }), [
+    ["b", null],
+    ["b", "2"],
+    ["b", null],
+    ["a", null],
+  ]);
 });
