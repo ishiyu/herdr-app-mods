@@ -80,3 +80,122 @@
 .sf-region[data-surface='plugin.local-projects.list'] .sf-item-detail {
 	display: none;
 }
+
+/* 一覧の行・見出し・umbrella・一番上の行と、詳細の画面の見出し・本文・選択肢のボタンの字の大きさと太さを、Herdr アプリの
+ * 一覧の mod（herdr-mod/src/main.js）の強弱にそろえる（#194）。px はタブと同じく Herdr の値に 1.25 を掛けたもの。
+ * host.luau が node の role を local-projects.<名前> にして渡す。字の色は host.luau が span の tone で決める */
+
+/* 行の 1 行目: 題名を伸ばして右端の「model · 文脈の量 · 経過時間」（Herdr 11）を右に寄せ、狭いときは題名を切る */
+.sf-region[data-surface='plugin.local-projects.list'] [data-role='local-projects.row-head'] {
+	width: 100%;
+}
+
+.sf-region[data-surface='plugin.local-projects.list'] [data-role='local-projects.row-title'] {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.sf-region[data-surface='plugin.local-projects.list'] [data-role='local-projects.row-meta'] {
+	flex: none;
+	font-size: 13.75px;
+}
+
+/* 「質問」（Herdr 11 の semibold）。日本語を太くするため Hiragino Sans を名指しする（タブと同じ） */
+.sf-region[data-surface='plugin.local-projects.list'] [data-role='local-projects.row-title'] .sf-t-error.sf-t-strong {
+	font-size: 13.75px;
+	font-weight: 700;
+	font-family: var(--sans), "Hiragino Sans";
+}
+
+/* 行の 2 行目（Herdr 12） */
+.sf-region[data-surface='plugin.local-projects.list'] [data-role='local-projects.row-note'] {
+	font-size: 15px;
+}
+
+/* 見出し「● <見出し> <件数>」（Herdr 11、上の余白 10・下 2） */
+.sf-region[data-surface='plugin.local-projects.list'] [data-role='local-projects.group'] {
+	font-size: 13.75px;
+	padding-top: 12.5px;
+	padding-bottom: 2.5px;
+}
+
+/* umbrella（Herdr 11.5） */
+.sf-region[data-surface='plugin.local-projects.list'] [data-role='local-projects.umbrella'] {
+	font-size: 14.375px;
+}
+
+/* 一番上の行「Threads · <project> 質問 N <行の数>」（Herdr 11.5）。project の名前を伸ばして、残りを右に寄せる */
+.sf-region[data-surface='plugin.local-projects.list'] [data-role='local-projects.head'] {
+	font-size: 14.375px;
+	width: 100%;
+}
+
+.sf-region[data-surface='plugin.local-projects.list'] [data-role='local-projects.head-name'] {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.sf-region[data-surface='plugin.local-projects.list'] [data-role='local-projects.head-questions'] {
+	cursor: pointer;
+	font-family: var(--sans), "Hiragino Sans";
+}
+
+/* 詳細の画面の「← 一覧」（Herdr 11・高さ 20・左右の余白 6・角の丸み 4） */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-button[data-role='local-projects.back'] {
+	font-size: 13.75px !important;
+	height: 25px;
+	padding: 0 7.5px;
+	border-radius: 5px;
+}
+
+/* 詳細の画面の質問の本文（Herdr 14、行の高さは字の約 1.55 倍） */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-md {
+	font-size: 17.5px;
+	line-height: 1.55;
+}
+
+/* 見出しは本文と同じ色の太字にし、Herdr の実機で測った倍率（# 1.75・## 1.3・### 1.12）にする。Tern の md の規則に勝つよう
+ * !important を付ける */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-md h1,
+.sf-region[data-surface='plugin.local-projects.list'] .sf-md h2,
+.sf-region[data-surface='plugin.local-projects.list'] .sf-md h3 {
+	color: inherit !important;
+	font-weight: 700 !important;
+	font-family: var(--sans), "Hiragino Sans" !important;
+	line-height: 1.3 !important;
+}
+
+.sf-region[data-surface='plugin.local-projects.list'] .sf-md h1 {
+	font-size: 1.75em !important;
+}
+
+.sf-region[data-surface='plugin.local-projects.list'] .sf-md h2 {
+	font-size: 1.3em !important;
+}
+
+.sf-region[data-surface='plugin.local-projects.list'] .sf-md h3 {
+	font-size: 1.125em !important;
+}
+
+/* # と ## は節の区切りとして下に線を引く（Herdr の線・上の余白 22・下 10・線の上 5）。最初の見出しは上に余白を取らない。
+ * 余白も Tern の md の規則に負けるので !important を付ける */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-md h1,
+.sf-region[data-surface='plugin.local-projects.list'] .sf-md h2 {
+	border-bottom: 1px solid var(--l2);
+	padding-bottom: 6.25px;
+	margin: 27.5px 0 12.5px !important;
+}
+
+.sf-region[data-surface='plugin.local-projects.list'] .sf-md .md:first-child > h1:first-child,
+.sf-region[data-surface='plugin.local-projects.list'] .sf-md .md:first-child > h2:first-child {
+	margin-top: 0 !important;
+}
+
+/* 選択肢のボタン（Herdr 12・高さ 22・左右の余白 6・角の丸み 4・幅の上限 280）。上の .sf-button の規則より詳しいので勝つ */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-button[data-role='local-projects.choice'] {
+	font-size: 15px !important;
+	height: 27.5px;
+	padding: 0 7.5px;
+	border-radius: 5px;
+	max-width: 350px;
+}
