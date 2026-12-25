@@ -36,6 +36,16 @@ export function loadRegistered<T>(registry: string, name?: string): T {
   const entries = registeredEntries(registry);
   const entry = name === undefined ? entries[0] : entries.find((e) => e.name === name);
   if (entry === undefined) throw new Error(`登録ファイル ${join(REPO_ROOT, registry)} に ${name} がありません`);
+  return defaultOf<T>(registry, entry);
+}
+
+// 登録ファイルの全部の実装の default の export を、登録の順に名前と組にして返す（monitor/monitors.json のように、先頭の 1 つでなく
+// 登録した全部を使う登録ファイルのため）。default の無い実装があれば loadRegistered と同じ文で投げる
+export function loadAllRegistered<T>(registry: string): { name: string; impl: T }[] {
+  return registeredEntries(registry).map((entry) => ({ name: entry.name, impl: defaultOf<T>(registry, entry) }));
+}
+
+function defaultOf<T>(registry: string, entry: RegisteredEntry): T {
   const loaded = require(entry.module) as { default?: unknown };
   if (loaded.default === undefined) {
     throw new Error(`登録ファイル ${join(REPO_ROOT, registry)} の ${entry.name}（${entry.module}）に default の export がありません`);

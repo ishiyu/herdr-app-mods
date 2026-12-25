@@ -1,10 +1,10 @@
-// クラウドのセッションの知らせの常駐（bin/cloud-watch.ts）の、読む先（GitHub・Workers）に依らない部品。
-// 読む先（SOURCE=）と Workers の URL の読み方は lib/cloud-watch-config.ts（open と pr-watch も同じ関数で読む）。ここは常駐だけが
+// クラウドのセッションの知らせの常駐（cloud-watch.ts）の、読む先（GitHub・Workers）に依らない部品。
+// 読む先（SOURCE=）と Workers の URL の読み方は cloud-watch-config.ts（常駐を起動するかと、Workers に書くかも同じ関数で決める）。ここは常駐だけが
 // 使う判定の時間（POLL_SEC など）を同じ cloud-watch.conf から読む。
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CloudWatchSource, cloudWatchConfigFile, cloudWatchSource } from "../lib/cloud-watch-config.ts";
+import { type CloudWatchSource, cloudWatchConfigFile, cloudWatchSource } from "./cloud-watch-config.ts";
 
 // 判定の時間の既定値。NO_START は Workers のタイマー（NO_START_SEC 900）と同じ。NO_END は、implflow の打ち切り（2 時間）と
 // PR を作るまでの時間に余裕を足した。GitHub には途中経過が残らないので、セッションごと死んだときはこれで気付く
@@ -82,7 +82,7 @@ export function capNotes(notes: string[]): string[] {
   return [`知らせが ${notes.length} 件たまっていたので最後の ${NOTE_MAX} 件を伝える`, ...notes.slice(-NOTE_MAX)];
 }
 
-// bin/cloud-notice に知らせを渡し、終了コードで解決する（0 送った、1 送れずに残した、それ以外は残すこともできなかった。
+// 同じフォルダの cloud-notice に知らせを渡し、終了コードで解決する（0 送った、1 送れずに残した、それ以外は残すこともできなかった。
 // 起動できなければ -1）。知らせを渡さなければ、残っている知らせだけを送り直させる
 export function runCloudNotice(bin: string, projectDir: string, notes: string[]): Promise<number> {
   return new Promise((resolve) => {

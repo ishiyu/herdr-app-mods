@@ -32,11 +32,11 @@ import {
 } from "../lib/agent/agent.ts";
 import { spawnFailure } from "../lib/child-process.ts";
 import { usage, reject } from "../lib/cli.ts";
-import { cloudHubConfigFile, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
 import { isDirectory } from "../lib/fs-glob.ts";
 import { detectedHostName, hostName, hostOpenList, hostRunChild, hostSelf, useHost, useHostOf } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
+import { startMonitorDaemons } from "../lib/monitor.ts";
 import { otelResourceAttributes } from "../lib/otel.ts";
 import { isFileOrThrow, readProjectConfig, type ProjectConfig } from "../lib/project-config.ts";
 import { reopenCommand } from "../lib/reopen-command.ts";
@@ -270,20 +270,10 @@ function main(args: string[]): void {
   if (!runChild(projectDir, [`${bin}/watch`, projectDir, pid])) {
     console.error("報告の遅れの見張りを起動できないので、waiting の見込みを過ぎても coordinator に知らせません");
   }
-  // クラウドのセッション（claude.ai の自動実装など）の知らせの常駐も、見張りと同じ理由でこの terminal の子として起動し、入口の
-  // PID を渡す。前に開いたときの常駐が残っていれば、新しい常駐が止める。読む先は手元の設定で選ぶ（cloud-watch-config.ts の
-  // cloudWatchSource。既定の github は設定が要らない）。読む先が workers で Workers の URL が無ければ起動しない。
-  // 起動できなくても coordinator は開く（クラウドのセッションの着手・終わりを知らせないだけ）ので、理由を出して進む
-  const source = cloudWatchSource();
-  if (source === null) {
-    console.error("クラウドのセッションの知らせの常駐の設定が読めないので、着手・終わりを coordinator に知らせません");
-  } else if (source === "workers" && cloudHubUrl() === null) {
-    console.error(
-      `読む先が workers だが Workers の URL（${cloudHubConfigFile()} の URL=）が無いので、クラウドのセッションの着手・終わりを coordinator に知らせません`,
-    );
-  } else if (!runChild(projectDir, [`${bin}/cloud-watch.mjs`, projectDir, pid])) {
-    console.error("クラウドのセッションの知らせの常駐を起動できないので、着手・終わりを coordinator に知らせません");
-  }
+  // 監視の部品（monitor/monitors.json の登録）の常駐も、見張りと同じ理由でこの terminal の子として起動し、入口の PID を渡す。
+  // 前に開いたときの常駐が残っていれば、新しい常駐が止める。起動するかは部品が決める。登録を読めない・部品が投げた・起動しない・
+  // 起動できないときも coordinator は開く（その部品の知らせが届かないだけ）ので、理由を出して進む
+  startMonitorDaemons(projectDir, pid, (argv) => runChild(projectDir, argv));
 
   // claude は全画面で描くので、終わると会話の表示ごと消え、claude が出す「claude --resume <id>」だけが残る（再開すると
   // 元の prompt のまま続く）。起動の前に出した行は終わった後の画面に残るので、/pj:exit で終えた後の開き直し方をここで出す

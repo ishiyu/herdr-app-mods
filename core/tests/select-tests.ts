@@ -12,7 +12,7 @@
 // ものまで拾うことはあっても（その分は余計に流れるだけ）、名前を書かずに使うもの（`$BIN/$name` のような組み立て）は
 // 拾えない。次のときは全件にする:
 // - テストの偽物（tests/stubs/）・この選び方・workflow・Herdr の画面の側（herdr-mod/）・host の実装（host/）・
-//   agent の実装（agent/）・node・bun・pnpm の版を書いた repo の直下の package.json が変わった
+//   agent の実装（agent/）・監視の部品（monitor/）・node・bun・pnpm の版を書いた repo の直下の package.json が変わった
 // - 2 つのファイルの関数の外の、変数の代入でない行（source や run.sh の実行の部分）が変わった、またはそこにたどり着いた
 // - 変わったファイルを参照するものが見つからない（.js・.mjs は node のテストで確かめるものとして除く）
 // 偽物は、受けた引数を記録して決めた値を返すだけで bin/ のスクリプトを動かさないので、参照元に数えない。
@@ -49,6 +49,8 @@ const ALWAYS_ALL = [
   /^host\//,
   // 中核は agent/agents.json の登録から agent の実装を読み込み、bin/ のテストの全部がその実装を通る。名前の参照では拾えない
   /^agent\//,
+  // 中核は monitor/monitors.json の登録から監視の部品を読み込み、open と pr-watch の bin/ のテストがその部品を通る。名前の参照では拾えない
+  /^monitor\//,
   // node・bun・pnpm の版（devEngines）。どのテストもこの版で動く
   /^package\.json$/,
 ];

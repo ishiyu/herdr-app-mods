@@ -11,5 +11,5 @@
     // ただし先頭に // @ts-check を置いた JS（umbrella-model.js・state.js・answer.js・question-view.js）は中身も検査する。import が無くなっても検査が止まらないよう include に入れる
     "allowJs": true
   },
-  "include": ["src/bin/*.ts", "src/lib/**/*.ts", "src/cloud-watch/*.ts", "src/umbrella-model.js", "src/state.js", "src/answer.js", "src/question-view.js", "tests/*.test.ts", "tests/select-tests.ts"]
+  "include": ["src/bin/*.ts", "src/lib/**/*.ts", "src/umbrella-model.js", "src/state.js", "src/answer.js", "src/question-view.js", "tests/*.test.ts", "tests/select-tests.ts"]
 }

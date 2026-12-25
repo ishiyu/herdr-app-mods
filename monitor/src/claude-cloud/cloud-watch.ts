@@ -1,13 +1,14 @@
 // クラウドのセッション（claude.ai の自動実装など）の着手・終わりを、この project が呼んだ分だけ coordinator に 1 行で知らせる常駐。
-// coordinator が gh を繰り返し見るループの代わり。知らせは bin/cloud-notice が送る（送れなければ残して送り直す）。
+// coordinator が gh を繰り返し見るループの代わり。知らせは同じフォルダの cloud-notice が送る（送れなければ残して送り直す）。
 //
 // 読む先は手元の設定 ~/.config/local-projects/cloud-watch.conf の SOURCE= で選ぶ（plugin にも対象の repo にも書かない）:
-//   github（既定）: クラウドの自動実装が GitHub に残すラベルと PR を REST で読む（../cloud-watch/github.ts）。Workers は使わない
-//   workers       : Cloudflare Workers（cloud-session-hub）から WebSocket で出来事を受ける（../cloud-watch/workers.ts）
+//   github（既定）: クラウドの自動実装が GitHub に残すラベルと PR を REST で読む（github.ts）。Workers は使わない
+//   workers       : Cloudflare Workers（cloud-session-hub）から WebSocket で出来事を受ける（workers.ts）
 // 同じファイルの POLL_SEC・NO_START_MIN・NO_END_MIN・GIVE_UP_MIN で GitHub の見回りの間隔と判定の時間を変えられる（既定は
-// ../cloud-watch/common.ts の DEFAULTS）。設定の値が決めた形でなければ起動しない。
+// common.ts の DEFAULTS）。設定の値が決めた形でなければ起動しない。
 //
-// open が coordinator の terminal の子として起動し、coordinator の claude の PID を渡す（bin/watch と同じ。理由はそちらの先頭）。
+// 中核の open が、monitor/monitors.json に登録したこの部品（monitor.ts の daemon）の argv を coordinator の terminal の子として起動し、
+// coordinator の claude の PID を渡す（中核の bin/watch と同じ。理由はそちらの先頭）。
 // その PID のプロセスが終わったら終わる。coordinator が止まっていた間の変化は、次に開いたときに読み直して知らせる。
 // 同じ project の常駐は 1 本にする（読む先に依らない）。起動したら、前の常駐が動いていれば止めて、PID を project の
 // cloud-watch.pid に書く。cloud-watch.pid が自分の PID でなくなった常駐は終わる。
@@ -20,10 +21,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { log, readWatchConfig, type WatchConfig } from "../cloud-watch/common.ts";
-import { prepareGithub } from "../cloud-watch/github.ts";
-import { prepareWorkers } from "../cloud-watch/workers.ts";
-import { CHILD_MAX_BUFFER } from "../lib/child-process.ts";
+import { CHILD_MAX_BUFFER } from "../../../core/src/lib/monitor-api.ts";
+import { log, readWatchConfig, type WatchConfig } from "./common.ts";
+import { prepareGithub } from "./github.ts";
+import { prepareWorkers } from "./workers.ts";
 
 const USAGE = "usage: cloud-watch.mjs <project のフォルダ> <coordinator の PID>\n       cloud-watch.mjs --once <project のフォルダ>";
 const argv = process.argv.slice(2);
@@ -121,7 +122,7 @@ function replacePrevious(): void {
 // --- 起動
 
 const COORDINATOR_PID = Number(PID_ARG);
-// terminal の題名を出す（bin/watch と同じ。名前の無い hc の子は、一覧で題名か program 名で出る）
+// terminal の題名を出す（中核の bin/watch と同じ。名前の無い hc の子は、一覧で題名か program 名で出る）
 process.stdout.write(`\x1b]0;${basename(PROJECT_DIR)}/見張り クラウドのセッションを知らせる\x07`);
 
 replacePrevious();

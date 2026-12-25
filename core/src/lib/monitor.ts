@@ -1,0 +1,76 @@
+// 監視の部品（monitor/src/<名前>/）の約束と、monitor/monitors.json の登録からの読み込み。中核は部品の名前もクラウドのセッションの
+// 知識も持たず、登録した部品の全部を登録の順に回す（host・agent と違い、先頭の 1 つではない）
+import { loadAllRegistered } from "./registry.ts";
+
+// 常駐のコマンド。起動するなら argv と、起動できなかったときに出す文。起動しないなら理由
+export type MonitorDaemon = { argv: string[]; failed: string } | { skip: string };
+// thread の外の PR がマージ・close された。pr は prs.json の number をそのまま渡す
+export type OutsidePrClosed = { repo: string; issue: number; pr: unknown; merged: boolean };
+export type Monitor = {
+  // open が coordinator の terminal の子として起動する常駐。open の中で同期で呼ばれる
+  daemon?: (projectDir: string, coordinatorPid: string) => MonitorDaemon;
+  // pr-watch が呼び出しのたびに呼ぶ（thread の外の PR が閉じなかった呼び出しでも空の並びで呼ぶ。部品が前に書けなかった分を
+  // 書き直す機会にするため）
+  onOutsidePrsClosed?: (projectDir: string, closed: OutsidePrClosed[]) => void;
+};
+
+let loaded: { name: string; monitor: Monitor }[] | null = null;
+
+// 登録した部品。import した時点では読まず、呼ばれたときに読む（open・pr-watch のほかの経路が、登録の誤りで止まらないように）。
+// 1 プロセスで 1 回だけ読む。読めなければ登録ファイルのパスと理由を入れて投げる
+export function monitors(): { name: string; monitor: Monitor }[] {
+  loaded ??= loadAllRegistered<Monitor>("monitor/monitors.json").map(({ name, impl }) => ({ name, monitor: impl }));
+  return loaded;
+}
+
+// open が、登録の順に部品の常駐を起動する。登録を読めない・部品が投げた・起動しない・起動できないときも coordinator は開く
+// （その部品の知らせが届かないだけ）ので、理由を stderr に出して進む。load は単体テストが登録の誤りと投げる部品を渡すため
+export function startMonitorDaemons(
+  projectDir: string,
+  coordinatorPid: string,
+  runChild: (argv: string[]) => boolean,
+  load: () => { name: string; monitor: Monitor }[] = monitors,
+): void {
+  let registered: { name: string; monitor: Monitor }[];
+  try {
+    registered = load();
+  } catch (e) {
+    console.error(`監視の部品の登録を読めないので、監視の常駐を起動しません: ${(e as Error).message}`);
+    return;
+  }
+  for (const { name, monitor } of registered) {
+    if (monitor.daemon === undefined) continue;
+    let daemon: MonitorDaemon;
+    try {
+      daemon = monitor.daemon(projectDir, coordinatorPid);
+    } catch (e) {
+      console.error(`監視の部品 ${name} の常駐を決められないので、起動しません: ${(e as Error).message}`);
+      continue;
+    }
+    if ("skip" in daemon) console.error(daemon.skip);
+    else if (!runChild(daemon.argv)) console.error(daemon.failed);
+  }
+}
+
+// pr-watch が、thread の外の PR のマージ・close を登録の順に部品に渡す。登録を読めない・部品が投げたときは理由を stderr に出して
+// 進む（pr-watch は prs.json を書いた後なので、ここで止まるとその呼び出しの PR の知らせを失う）。load は startMonitorDaemons と同じ
+export function tellOutsidePrsClosed(
+  projectDir: string,
+  closed: OutsidePrClosed[],
+  load: () => { name: string; monitor: Monitor }[] = monitors,
+): void {
+  let registered: { name: string; monitor: Monitor }[];
+  try {
+    registered = load();
+  } catch (e) {
+    console.error(`監視の部品の登録を読めないので、thread の外の PR のマージ・close を渡せませんでした: ${(e as Error).message}`);
+    return;
+  }
+  for (const { name, monitor } of registered) {
+    try {
+      monitor.onOutsidePrsClosed?.(projectDir, closed);
+    } catch (e) {
+      console.error(`監視の部品 ${name} が thread の外の PR のマージ・close を扱えませんでした: ${(e as Error).message}`);
+    }
+  }
+}
