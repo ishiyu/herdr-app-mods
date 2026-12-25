@@ -1,10 +1,10 @@
 // 一覧（main.js）の質問の画面の回答欄から、user の答えを coordinator に送る。一覧が mod の exec で入口の answer を呼ぶ。
 // 送るのは「<id> は <答え>（一覧の回答欄から）」の 1 行（一覧が組み立てる）で、user が coordinator のチャットに打ったのと同じ
 // 素の入力として届ける。coordinator は prompt の「user に判断を仰ぐ」の決まりで受け、message で thread に送る（question.md は
-// message が回答済みにする）。複数行は Claude Code が貼り付けた文として包むので、1 行でなければ送らない。
+// message が回答済みにする）。複数行は Claude Code が貼り付けた文として包むので、組んだ 1 行を受ける形は 1 行でなければ送らない。
 // 入口は拡張子の無い answer（薄い bash。mod の exec の PATH に bun が無いため）で、この本体を bun で起こす。
 //
-// --value の形は回答欄の文をそのまま受け、一覧と同じ answerLine（answer.js）で 1 行に組む。answer.js を使えない Tern のプラグイン
+// --value の形は回答欄の文をそのまま受け、一覧と同じ answerLine（answer.js）で 1 行に組む（複数行は「 / 」でつなぐ）。answer.js を使えない Tern のプラグイン
 // （Luau）のための形で、一覧（mod・TUI）は組んだ 1 行を渡すいまの形を使う。
 //
 // usage: answer <project のフォルダ> <thread の id> <送る 1 行>
