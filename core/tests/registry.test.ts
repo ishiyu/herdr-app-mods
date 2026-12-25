@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadRegistered, registeredEntries } from "../src/lib/registry.ts";
+import { loadAllRegistered, loadRegistered, registeredEntries } from "../src/lib/registry.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -47,6 +47,21 @@ test("登録の並びは、登録ファイルのフォルダからの module を
 test("見つからない名前は、ほかの実装に倒さずに登録ファイルのパスと名前を入れて投げる", () => {
   const { registry: path, dir } = registry(TWO);
   assert.throws(() => loadRegistered(path, "c"), { message: `登録ファイル ${join(dir, "things.json")} に c がありません` });
+});
+
+test("全部を読むときは、登録の順に名前と default の export を組にして返す", () => {
+  const { registry: path } = registry([...TWO].reverse());
+  assert.deepEqual(loadAllRegistered(path), [
+    { name: "b", impl: { name: "b" } },
+    { name: "a", impl: { name: "a" } },
+  ]);
+});
+
+test("全部を読むときも、default の export の無い実装があれば loadRegistered と同じ文で投げる", () => {
+  const { registry: path, dir } = registry([...TWO, { name: "n", module: "src/no-default.ts" }]);
+  assert.throws(() => loadAllRegistered(path), {
+    message: `登録ファイル ${join(dir, "things.json")} の n（${join(dir, "src/no-default.ts")}）に default の export がありません`,
+  });
 });
 
 test("登録ファイルが読めない・配列でない・空・module が文字列でない・default の export が無いときは、登録ファイルのパスと理由を入れて投げる", () => {
