@@ -1,5 +1,5 @@
-// 子を起動して打ち切りの秒数まで待つ処理（src/lib/spawn-with-timeout.ts）。bin/next-actions が claude -p に使う。偽の claude を
-// 通した使われ方は tests/run.sh の test_next_actions_*
+// 子を起動して打ち切りの秒数まで待つ処理（src/claude/spawn-with-timeout.ts）。次の一手の claude -p（src/claude/headless.ts）が使う。
+// 偽の claude を通した使われ方は core/tests/run.sh の test_next_actions_*
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -7,9 +7,9 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnWithTimeout } from "../src/lib/spawn-with-timeout.ts";
+import { spawnWithTimeout } from "../src/claude/spawn-with-timeout.ts";
 
-const MODULE = fileURLToPath(new URL("../src/lib/spawn-with-timeout.ts", import.meta.url));
+const MODULE = fileURLToPath(new URL("../src/claude/spawn-with-timeout.ts", import.meta.url));
 
 async function waitForFile(path: string, ms: number): Promise<boolean> {
   const until = Date.now() + ms;

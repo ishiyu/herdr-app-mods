@@ -1,6 +1,6 @@
 // 中核の host.ts の、任意の操作（hostOpenList・hostOpenOverview）を持たない host のときの振る舞い。host.ts は repo の直下の
-// host/hosts.json の先頭を読み込む（いまは両方を持つ hc 版）ので、使い捨てのフォルダに host.ts・registry.ts の写しと、
-// 操作を持たない偽の host を登録した host/hosts.json を置き、子のプロセスで写しの host.ts を呼ぶ
+// host/hosts.json から実装を読み込む（いまの先頭は両方を持つ hc 版）ので、使い捨てのフォルダに host.ts・registry.ts・
+// project-config.ts の写しと、操作を持たない偽の host を登録した host/hosts.json を置き、子のプロセスで写しの host.ts を呼ぶ
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -15,8 +15,8 @@ function callInFakeRepo(call: string): { result: unknown; stderr: string } {
   const repo = mkdtempSync(join(tmpdir(), "host-optional-"));
   mkdirSync(join(repo, "core/src/lib"), { recursive: true });
   mkdirSync(join(repo, "host/src/fake"), { recursive: true });
-  for (const name of ["host.ts", "registry.ts"]) copyFileSync(join(LIB, name), join(repo, "core/src/lib", name));
-  writeFileSync(join(repo, "host/src/fake/host.ts"), 'export default { HOST_SESSION_LABEL: "s", hostName: () => "fake" };\n');
+  for (const name of ["host.ts", "registry.ts", "project-config.ts"]) copyFileSync(join(LIB, name), join(repo, "core/src/lib", name));
+  writeFileSync(join(repo, "host/src/fake/host.ts"), 'export default { HOST_SESSION_LABEL: "s", detect: () => false, hostName: () => "fake" };\n');
   writeFileSync(join(repo, "host/hosts.json"), JSON.stringify([{ name: "fake", module: "src/fake/host.ts" }]));
   const out = join(repo, "result");
   writeFileSync(

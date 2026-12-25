@@ -43,7 +43,7 @@ import {
 } from "../lib/agent/agent.ts";
 import { usage } from "../lib/cli.ts";
 import { parseUtcStamp } from "../lib/clock.ts";
-import { hostGet, hostName, hostSend } from "../lib/host.ts";
+import { hostGet, hostName, hostSend, useHostOf } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import {
   hoursCheckEpoch,
@@ -181,6 +181,7 @@ function main(args: string[]): number {
   }
   const projectDir = resolve(args[0]);
   useAgentConfigOf(projectDir);
+  useHostOf(projectDir);
   const now = Math.floor(Date.now() / 1000);
   const hours = keepaliveHours();
   let failed = false;

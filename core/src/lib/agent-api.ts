@@ -7,6 +7,7 @@ export { sleepSeconds } from "./sleep.ts";
 export { isFileOrThrow, readProjectConfig } from "./project-config.ts";
 export { isDirectory, isReachableFile, visibleNames } from "./fs-glob.ts";
 export { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "./jq.ts";
+export { CHILD_MAX_BUFFER, spawnFailure } from "./child-process.ts";
 export { isBlank, trimEndSpaces } from "./text.ts";
 export { parseUtcStamp } from "./clock.ts";
 export { KEEPALIVE_INPUT_HEAD } from "./keepalive-input.ts";
