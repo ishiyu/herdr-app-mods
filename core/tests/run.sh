@@ -423,14 +423,30 @@ test_open_in_hc_terminal_records_hc_host() {
   eq "herdr" "$(jq -r .host "$PROJECT/project.json")" "hc の terminal で開いた project の host"
 }
 
-# Tern の pane の中（TERN_PANE）で開くと Tern 版を書く。Tern 版はまだ見張りを起こせず（#157）、一覧も開かないので、その理由が出て、
-# coordinator は起動する
+# Tern の pane の中（TERN_PANE）で開くと Tern 版を書く。Tern 版は見張りをブロックを作らずに裏のプロセスとして起こし、一覧は開かない
+# ので、その理由が出て、coordinator は起動する
 test_open_in_tern_pane_records_tern_host() {
-  local err
+  local err watcher i
   err="$(cd "$REPO" && TERN_PANE=7 HOME="$T/home" "$BIN/open" demo 2>&1 >/dev/null)" || ng "open が失敗: $err"
   eq "tern" "$(jq -r .host "$PROJECT/project.json")" "Tern の pane で開いた project の host"
   eq "7" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "coordinator の terminal"
-  [[ "$err" == *"Tern の host では hostRunChild をまだ作っていません"* ]] || ng "見張りを起こせない理由が出ていない: $err"
+  [[ "$err" != *"報告の遅れの見張りを起動できない"* ]] || ng "見張りを起動できなかった: $err"
+  # 見張りは watch.pid を書き、coordinator（入口の PID。スタブの claude はもう終わっている）が居ないので自分で終わる。
+  # 後の片付けと競らないよう、終わるまで待つ（sleep はスタブで待たないので /bin/sleep）
+  for ((i = 0; i < 100; i++)); do
+    [[ -s "$PROJECT/watch.pid" ]] && break
+    /bin/sleep 0.1
+  done
+  watcher="$(head -n 1 "$PROJECT/watch.pid" 2>/dev/null)"
+  [[ -n "$watcher" ]] || ng "見張りが watch.pid を書いていない"
+  for ((i = 0; i < 100; i++)); do
+    kill -0 "$watcher" 2>/dev/null || break
+    /bin/sleep 0.1
+  done
+  if kill -0 "$watcher" 2>/dev/null; then
+    kill "$watcher"
+    ng "見張りが coordinator の居ない後も自分で終わらない"
+  fi
   [[ "$err" == *"この host（tern）では thread の一覧を開きません"* ]] || ng "一覧を開かない理由が出ていない: $err"
   [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
   not_logged '["hc",'
@@ -749,8 +765,12 @@ test_start_uses_tern_host_recorded_in_project() {
   open_project 2>/dev/null || ng "open が失敗"
   set_project_host tern
   : > "$STUB_LOG"
-  fails start_thread
-  [[ "$ERR" == *"Tern の host では hostLaunch をまだ作っていません"* ]] || ng "Tern 版で起動しようとした理由が出ていない: $ERR"
+  # TERN_PANE の無い所から呼ぶと、Tern 版は thread を置くセッションを決められずに断る。その後に中核が作られた terminal を探す
+  # tern ls は、手元の本物の Tern に届かないよう、失敗する偽の tern で受ける
+  printf '#!/bin/bash\necho "tern: no window" >&2\nexit 1\n' > "$T/tern-fails"
+  chmod +x "$T/tern-fails"
+  TERN_EXE="$T/tern-fails" fails start_thread
+  [[ "$ERR" == *"Tern の pane の中で実行してください（TERN_PANE がありません）"* ]] || ng "Tern 版で起動しようとした理由が出ていない: $ERR"
   not_logged '["hc",'
 }
 
