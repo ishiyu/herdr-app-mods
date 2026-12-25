@@ -1,6 +1,6 @@
 // 監視の部品（monitor/src/<名前>/）の約束と、monitor/monitors.json の登録からの読み込み。中核は部品の名前もクラウドのセッションの
 // 知識も持たず、登録した部品の全部を登録の順に回す（host・agent と違い、先頭の 1 つではない）
-import { loadAllRegistered } from "./registry.ts";
+import { type EachRegistered, loadEachRegistered } from "./registry.ts";
 
 // 常駐のコマンド。起動するなら argv と、起動できなかったときに出す文。起動しないなら理由
 export type MonitorDaemon = { argv: string[]; failed: string } | { skip: string };
@@ -24,13 +24,28 @@ export type MonitorTick = { projectDir: string; now: number; inCharge: () => boo
 // name は確かめが投げたときに見張りが出す文（watch: <name> が失敗しました…）に入る
 export type MonitorCheck = { name: string; run: (tick: MonitorTick) => void };
 
-let loaded: { name: string; monitor: Monitor }[] | null = null;
+export type RegisteredMonitor = { name: string; monitor: Monitor };
 
-// 登録した部品。import した時点では読まず、呼ばれたときに読む（open・pr-watch のほかの経路が、登録の誤りで止まらないように）。
-// 1 プロセスで 1 回だけ読む。読めなければ登録ファイルのパスと理由を入れて投げる
-export function monitors(): { name: string; monitor: Monitor }[] {
-  loaded ??= loadAllRegistered<Monitor>("monitor/monitors.json").map(({ name, impl }) => ({ name, monitor: impl }));
+let loaded: RegisteredMonitor[] | null = null;
+
+// 登録した部品のうち読めた部品。import した時点では読まず、呼ばれたときに読む（open・pr-watch のほかの経路が、登録の誤りで止まらない
+// ように）。1 プロセスで 1 回だけ読む（読めなかった部品の文も 1 回だけ出す。open は 1 プロセスで常駐の起動と prompt の描画を何度も呼ぶ）。
+// 登録ファイルそのものが読めなければ、登録ファイルのパスと理由を入れて投げ、次に呼ばれたときに読み直す
+export function monitors(): RegisteredMonitor[] {
+  loaded ??= usableMonitors(() => loadEachRegistered<Monitor>("monitor/monitors.json"));
   return loaded;
+}
+
+// 部品ごとの読み込みの結果から、読めなかった部品は名前と理由を stderr に出して飛ばし、読めた部品を登録の順に返す（1 つの部品の
+// 読み込みの誤りで、ほかの部品の常駐・確かめ・受け渡し・prompt の行まで止まらないように）。loadEach が投げればそのまま投げる。
+// loadEach は単体テストが読めない部品を混ぜた登録を渡すため
+export function usableMonitors(loadEach: () => EachRegistered<Monitor>[]): RegisteredMonitor[] {
+  const usable: RegisteredMonitor[] = [];
+  for (const each of loadEach()) {
+    if ("error" in each) console.error(`監視の部品 ${each.name} を読み込めないので使いません: ${each.error}`);
+    else usable.push({ name: each.name, monitor: each.impl });
+  }
+  return usable;
 }
 
 // open が、登録の順に部品の常駐を起動する。登録を読めない・部品が投げた・起動しない・起動できないときも coordinator は開く
@@ -39,9 +54,9 @@ export function startMonitorDaemons(
   projectDir: string,
   coordinatorPid: string,
   runChild: (argv: string[]) => boolean,
-  load: () => { name: string; monitor: Monitor }[] = monitors,
+  load: () => RegisteredMonitor[] = monitors,
 ): void {
-  let registered: { name: string; monitor: Monitor }[];
+  let registered: RegisteredMonitor[];
   try {
     registered = load();
   } catch (e) {
@@ -65,8 +80,8 @@ export function startMonitorDaemons(
 // 見張りが起動時に 1 回呼び、周期ごとに回す確かめを集める。登録の順、部品の中では checks の並びの順に平らにし、checks の無い部品は
 // 飛ばす。登録を読めなければ見張りは止めず（止まると coordinator を開き直すまで中核の確かめも無くなる）、理由を stderr に出して空を返す。
 // load は startMonitorDaemons と同じ
-export function monitorChecks(load: () => { name: string; monitor: Monitor }[] = monitors): MonitorCheck[] {
-  let registered: { name: string; monitor: Monitor }[];
+export function monitorChecks(load: () => RegisteredMonitor[] = monitors): MonitorCheck[] {
+  let registered: RegisteredMonitor[];
   try {
     registered = load();
   } catch (e) {
@@ -81,9 +96,9 @@ export function monitorChecks(load: () => { name: string; monitor: Monitor }[] =
 export function tellOutsidePrsClosed(
   projectDir: string,
   closed: OutsidePrClosed[],
-  load: () => { name: string; monitor: Monitor }[] = monitors,
+  load: () => RegisteredMonitor[] = monitors,
 ): void {
-  let registered: { name: string; monitor: Monitor }[];
+  let registered: RegisteredMonitor[];
   try {
     registered = load();
   } catch (e) {

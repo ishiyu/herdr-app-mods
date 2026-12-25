@@ -6,7 +6,16 @@
 // test_watch_*（遅れ・止まりの知らせ）で確かめる
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { monitorChecks, startMonitorDaemons, tellOutsidePrsClosed, type Monitor, type MonitorTick, type OutsidePrClosed } from "../src/lib/monitor.ts";
+import {
+  monitorChecks,
+  startMonitorDaemons,
+  tellOutsidePrsClosed,
+  usableMonitors,
+  type Monitor,
+  type MonitorTick,
+  type OutsidePrClosed,
+  type RegisteredMonitor,
+} from "../src/lib/monitor.ts";
 
 let errors: string[] = [];
 const originalError = console.error;
@@ -111,4 +120,50 @@ test("見張り: 確かめを登録の順、部品の中では並びの順に平
   for (const c of checks) c.run({ projectDir: "/p", now: 0, inCharge: () => true });
   assert.deepEqual(ran, ["a1 /p", "a2 /p", "b1 /p"]);
   assert.deepEqual(errors, []);
+});
+
+// 登録の 2 つの部品のうち broken が読み込みで投げた。monitors() と同じく、読めた部品だけの並びを 1 回作って持ち回る
+function partlyBrokenLoader(ok: Monitor): () => RegisteredMonitor[] {
+  let loaded: RegisteredMonitor[] | null = null;
+  return () => (loaded ??= usableMonitors(() => [
+    { name: "broken", error: "壊れた部品" },
+    { name: "ok", impl: ok },
+  ]));
+}
+const BROKEN_LINE = "監視の部品 broken を読み込めないので使いません: 壊れた部品";
+
+test("読めない部品があっても、open は読めた部品の常駐を起動し、読めない部品の名前と理由を 1 回だけ出す", () => {
+  const started: string[][] = [];
+  const load = partlyBrokenLoader({ daemon: (projectDir, pid) => ({ argv: ["/m/ok", projectDir, pid], failed: "ok を起動できません" }) });
+  startMonitorDaemons("/p", "42", (argv) => (started.push(argv), true), load);
+  startMonitorDaemons("/p", "43", (argv) => (started.push(argv), true), load);
+  assert.deepEqual(started, [
+    ["/m/ok", "/p", "42"],
+    ["/m/ok", "/p", "43"],
+  ]);
+  assert.deepEqual(errors, [BROKEN_LINE]);
+});
+
+test("読めない部品があっても、pr-watch は読めた部品に渡し、読めない部品の名前と理由を出す", () => {
+  const received: [string, OutsidePrClosed[]][] = [];
+  tellOutsidePrsClosed("/p", CLOSED, partlyBrokenLoader({ onOutsidePrsClosed: (projectDir, closed) => void received.push([projectDir, closed]) }));
+  assert.deepEqual(received, [["/p", CLOSED]]);
+  assert.deepEqual(errors, [BROKEN_LINE]);
+});
+
+test("読めない部品があっても、見張りは読めた部品の確かめを返し、読めない部品の名前と理由を出す", () => {
+  const checks = monitorChecks(partlyBrokenLoader({ checks: [{ name: "ok-check", run: () => {} }] }));
+  assert.deepEqual(
+    checks.map((c) => c.name),
+    ["ok-check"],
+  );
+  assert.deepEqual(errors, [BROKEN_LINE]);
+});
+
+test("部品ごとの読み込みの結果そのものが投げれば、usableMonitors もそのまま投げ、各経路は登録を読めないときの文を出す", () => {
+  assert.throws(() => usableMonitors(unreadable), { message: "登録ファイル monitor/monitors.json を読めません" });
+  assert.deepEqual(monitorChecks(() => usableMonitors(unreadable)), []);
+  assert.deepEqual(errors, [
+    "監視の部品の登録を読めないので、監視の部品の周期ごとの確かめを回しません: 登録ファイル monitor/monitors.json を読めません",
+  ]);
 });
