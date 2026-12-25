@@ -1,11 +1,9 @@
-// 引き継ぎの提案の決まり（src/lib/handoff-proposal.ts）と Claude の設定フォルダ（src/lib/claude-config.ts）。
-// report を通した添え書きは tests/run.sh の test_report_*handoff*・test_report_reads_transcript_in_project_config_dir
-import { afterEach, test } from "node:test";
+// 引き継ぎの提案の決まり（src/lib/handoff-proposal.ts）。report を通した添え書きは tests/run.sh の test_report_*handoff*
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeConfigDirOf, useClaudeConfigOf } from "../src/lib/claude-config.ts";
 import {
   coordinatorSessionOf,
   formatTokens,
@@ -65,24 +63,4 @@ test("coordinatorSessionOf は coordinator-session の 1 行目で、無い・�
   assert.equal(coordinatorSessionOf(project), null);
   writeFileSync(join(project, "coordinator-session"), "aaaa-bbbb\n");
   assert.equal(coordinatorSessionOf(project), "aaaa-bbbb");
-});
-
-const savedConfig = process.env.CLAUDE_CONFIG_DIR;
-afterEach(() => {
-  if (savedConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-  else process.env.CLAUDE_CONFIG_DIR = savedConfig;
-});
-
-test("useClaudeConfigOf は project の設定フォルダを CLAUDE_CONFIG_DIR にし、持たない project では環境に触れない", () => {
-  const project = tempDir();
-  writeFileSync(join(project, "project.json"), JSON.stringify({ name: "demo" }));
-  process.env.CLAUDE_CONFIG_DIR = "/before";
-  assert.equal(claudeConfigDirOf(project), "");
-  useClaudeConfigOf(project);
-  assert.equal(process.env.CLAUDE_CONFIG_DIR, "/before");
-  writeFileSync(join(project, "project.json"), JSON.stringify({ name: "demo", claudeConfigDir: "/sub" }));
-  useClaudeConfigOf(project);
-  assert.equal(process.env.CLAUDE_CONFIG_DIR, "/sub");
-  writeFileSync(join(project, "project.json"), "{");
-  assert.throws(() => claudeConfigDirOf(project));
 });

@@ -29,8 +29,17 @@ import { spawnSync } from "node:child_process";
 import { existsSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  contextTokensOf,
+  IDLE_MIN,
+  lastApiCallEpoch,
+  lastLineEpoch,
+  lastRequestCacheOf,
+  LATEST_MIN,
+  transcriptOf,
+  useAgentConfigOf,
+} from "../lib/agent/agent.ts";
 import { inputBoxIsEmpty, inputBoxOf, inputBoxStashed, isClaudeWith, screenOf, sendKeepingDraft } from "../lib/claude-terminal.ts";
-import { useClaudeConfigOf } from "../lib/claude-config.ts";
 import { usage } from "../lib/cli.ts";
 import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
 import { visibleNames } from "../lib/fs-glob.ts";
@@ -38,15 +47,12 @@ import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposal
 import { hostGet, hostKeys, hostSend, hostSendUnsigned, hostStatus } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import {
-  IDLE_MIN,
-  LATEST_MIN,
   hoursCheckEpoch,
   hoursCover,
   keepaliveHours,
   keepaliveHoursFile,
   keepaliveLog,
   keepaliveStateOf,
-  lastRequestCacheOf,
   missedReason,
   weekdayHhmmAt,
   writeKeepaliveState,
@@ -54,7 +60,6 @@ import {
 } from "../lib/keepalive.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { firstLineOf } from "../lib/report-mark.ts";
-import { contextTokensOf, lastApiCallEpoch, lastLineEpoch, transcriptOf } from "../lib/transcript.ts";
 
 // 呼ぶコマンド（resend-reports・thread-keepalive・pr-watch）の置き場。本体の .ts の場所から決める
 const MOD_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -569,7 +574,7 @@ try {
   // 見張りの環境に HC_TERMINAL_ID は無いが、ほかから起動されても知らせを <hc from> で囲ませず、目印で始まる入力にする
   hostSendUnsigned();
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
-  useClaudeConfigOf(projectDir);
+  useAgentConfigOf(projectDir);
   // terminal の題名を出す。名前の無い hc の子は、一覧（my-agents）で題名か program 名で出るので、題名が無いと program 名になり、
   // 何の子か分からない。行頭の `<project>/` は、親の coordinator の行（`project:<project>`）の下では一覧が落とす。
   // 周期の間は外の sleep で止まるので、書きかけを残さないよう stdout に直接書く

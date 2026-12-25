@@ -21,25 +21,19 @@
 // 報告しているか（作業中に送られた入力が順番待ちのまま、前の依頼の報告をしているか）を見分け、印を置かない。消した後に書くと、
 // 間に動いた report が古い大きさで見て印を置き、続きの入力に気づかないまま残す。
 //
-// 入力は claude が stdin に渡す JSON（prompt に入力の本文、prompt_id に入力の id。会話の記録の promptId と同じ。transcript_path に
-// 会話の記録のパス）。hook はその入力を記録に書く前に動く（2.1.355 で実測）。stdout は claude への入力に足されるので、何も出さない。
+// 入力（本文・入力の id・会話の記録のパス）の読み方は agent/claude-code/hook-input.ts の readPromptSubmittedInput。hook はその入力を
+// 記録に書く前に動く（2.1.355 で実測）。stdout は claude への入力に足されるので、何も出さない。
 // 入口は拡張子の無い prompt-submitted（launchThread が hook の command にパスを名前で書く）で、import されたら動く。中身はこの
 // ファイルにあるので、直すと動いている thread にも次の入力から効く
 import { existsSync, rmSync, statSync } from "node:fs";
+import { fromHuman, MISSING_TRANSCRIPT, readPromptSubmittedInput } from "../lib/agent/agent.ts";
 import { hostSelf, hostShowReport } from "../lib/host.ts";
-import { claudeProjectDir, hookField, readHookInput } from "../lib/hook-input.ts";
 import { clearCurrentReport, INPUT_ID_FILE, INPUT_SIZE_FILE, writeLine } from "../lib/report-mark.ts";
 
-// 印を消さない入力の先頭。lib/transcript.ts の fromHuman（人の入力に数えない入力）とそろえる
-const NOT_FROM_HUMAN = ["<task-notification>", "<agent-message", "[local-projects keepalive]"];
-
 function main(): number {
-  const dir = claudeProjectDir();
-  const input = readHookInput();
-  const prompt = hookField(input, "prompt");
-  if (NOT_FROM_HUMAN.some((head) => prompt.startsWith(head))) return 0;
-  const promptId = hookField(input, "prompt_id");
-  const transcript = hookField(input, "transcript_path");
+  const { dir, prompt, promptId, transcript } = readPromptSubmittedInput();
+  // 人の入力に数えない入力（agent/claude-code/transcript.ts の fromHuman）では印を消さない
+  if (!fromHuman(prompt)) return 0;
   // id と大きさを書けなくても（ディスクの空きが無いなど）印とラベルは消し、最後に失敗で終わる。ここで止めると、続きの作業を終えた
   // thread が報告済みに見え、cleanup の消せる側に入る
   let written = true;
@@ -53,7 +47,7 @@ function main(): number {
   // 新しい会話の最初の入力では記録がまだ無く、この入力より前に書かれたものは無い
   const sizeFile = `${dir}/${INPUT_SIZE_FILE}`;
   if (transcript === "") {
-    console.error("hook の入力に transcript_path が無いので、入力を受けた時点の会話の記録の大きさを残していません");
+    console.error(`${MISSING_TRANSCRIPT}ので、入力を受けた時点の会話の記録の大きさを残していません`);
     rmSync(sizeFile, { force: true });
     written = false;
   } else if (!existsSync(transcript)) {

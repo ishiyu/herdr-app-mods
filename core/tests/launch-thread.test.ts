@@ -15,7 +15,6 @@ import {
   shellWord,
   terminalsOfSession,
   threadEffort,
-  turnProgressAfter,
   withoutSpaces,
 } from "../src/lib/launch-thread.ts";
 
@@ -212,23 +211,6 @@ test("terminalsOfSession は、印の付いた terminal のうち前面で会話
   assert.deepEqual(terminalsOfSession(SESSION), ["t1"]);
   writeFileSync(join(state, "ls-fails"), "");
   assert.equal(terminalsOfSession(SESSION), null);
-});
-
-test("turnProgressAfter は、バイトで数えた位置より後ろの行だけで、メッセージと API への送信を見る", () => {
-  const file = join(t, "claude-config", "projects", "stub", `${SESSION}.jsonl`);
-  assert.equal(turnProgressAfter(SESSION, 0), "none");
-  mkdirSync(dirname(file), { recursive: true });
-  // 前の会話の行（多バイトの字を含む）。--resume ではここより後ろだけを見る
-  const before = '{"type":"user","message":{"content":"前の入力"}}\n{"type":"assistant"}\n';
-  writeFileSync(file, before);
-  const offset = Buffer.byteLength(before);
-  assert.equal(turnProgressAfter(SESSION, 0), "started");
-  assert.equal(turnProgressAfter(SESSION, offset), "none");
-  // 書きかけの行・api-request-blob は数えない
-  writeFileSync(file, `${before}{"type":"user","message":{"content":"新しい"}}\n{"type":"api-request-blob"}\n{"type":"api-requ`);
-  assert.equal(turnProgressAfter(SESSION, offset), "received");
-  writeFileSync(file, `${before}{"type":"user"}\n{"type":"api-request-shape"}\n`);
-  assert.equal(turnProgressAfter(SESSION, offset), "started");
 });
 
 test("withoutSpaces は IFS の 4 字と NBSP だけを除く", () => {

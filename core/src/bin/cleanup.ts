@@ -81,7 +81,6 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -96,8 +95,8 @@ import {
 import { constants, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { scratchpadOf, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
-import { useClaudeConfigOf } from "../lib/claude-config.ts";
 import { usage } from "../lib/cli.ts";
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
 import { hostGet, hostKillCaptured, hostRemoveCaptured } from "../lib/host.ts";
@@ -106,7 +105,6 @@ import { writeJsonFile } from "../lib/json-file.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { currentReportOf, firstLineOf, INPUT_ID_FILE } from "../lib/report-mark.ts";
 import { isBlank } from "../lib/text.ts";
-import { turnEnded } from "../lib/transcript.ts";
 
 const USAGE = [
   "<project のフォルダ> [<thread の id>...]",
@@ -197,17 +195,6 @@ function readText(path: string): string {
 function nonEmptyFile(path: string): boolean {
   try {
     return statSync(path).size > 0;
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return false;
-    throw e;
-  }
-}
-
-// bash の [[ -L ]]
-function isSymlink(path: string): boolean {
-  try {
-    return lstatSync(path).isSymbolicLink();
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return false;
@@ -529,9 +516,6 @@ class Cleanup {
   }
 
   // thread の claude の会話の一時フォルダ（scratchpad と、裏で動かしたコマンドの出力の tasks/）を探す。
-  // Claude Code は <CLAUDE_CODE_TMPDIR か /tmp>/claude-<uid>/<作業フォルダの絶対パスの英数字以外を - にした名前>/<会話の id>/ に作り、
-  // セッションが終わっても消さない（消えるのは macOS の tmp_cleaner の 3 日・Claude Code の保持期間の掃除・再起動だけ）。
-  // --resume で再開しても会話の id は変わらないので、thread 1 本につき 1 つ。起動のたびに別の id の空のフォルダもできるが、それは消さない。
   // 会話の id だけで探さず、thread のフォルダの名前の下だけを見る。thread.json の id が誤っていても、ほかの作業フォルダのものを消さないため
   judgeScratchpad(id: string, j: Judgment): void {
     const dir = this.threadDir(id);
@@ -541,31 +525,11 @@ class Cleanup {
       j.scratchNote = `thread.json の会話の id（${session || "なし"}）が UUID の形でない`;
       return;
     }
-    const base = process.env.CLAUDE_CODE_TMPDIR || "/tmp";
-    if (!base.startsWith("/")) {
-      j.scratchNote = `CLAUDE_CODE_TMPDIR（${base}）が絶対パスでない`;
-      return;
-    }
-    const root = `${base.replace(/\/$/, "")}/claude-${process.getuid?.()}`;
     // 作業フォルダはシンボリックリンクを解いた形で記録されうるので、両方を見る
-    for (const path of [dir, realpathSync(dir)]) {
-      // Claude Code は 200 文字を超える名前を先頭 200 文字と - とハッシュにし、英数字以外を UTF-16 の単位で - にする。どちらも実物で確かめていない
-      if (Buffer.byteLength(path) > 200 || /[^\x20-\x7e]/.test(path)) {
-        j.scratchNote = "thread のフォルダのパスが 200 文字を超えるか ASCII 以外の文字を含み、名前を確かめられない";
-        return;
-      }
-      const folder = `${root}/${path.replace(/[^a-zA-Z0-9]/g, "-")}`;
-      for (const link of [folder, `${folder}/${session}`]) {
-        if (isSymlink(link)) {
-          j.scratchNote = `${link} がシンボリックリンク`;
-          return;
-        }
-      }
-      if (isDirectory(`${folder}/${session}`)) {
-        j.scratch = `${folder}/${session}`;
-        return;
-      }
-    }
+    const found = scratchpadOf([dir, realpathSync(dir)], session);
+    if (found === null) return;
+    if ("note" in found) j.scratchNote = found.note;
+    else j.scratch = found.path;
   }
 
   judgeWorktree(path: string, j: Judgment): void {
@@ -1590,9 +1554,9 @@ async function main(args: string[]): Promise<number> {
   }
   if (mode !== "ids") rest = rest.slice(1);
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
-  useClaudeConfigOf(projectDir);
+  useAgentConfigOf(projectDir);
   // 起動の直後に 1 回だけ読む。止める直前に読み直すと、起動の後に project.json が書き換えられたとき、worktree を消した後に
-  // 投げて終わる経路ができるため。project.json は上の useClaudeConfigOf が先に読み、読めなければそこで終わっている
+  // 投げて終わる経路ができるため。project.json は上の useAgentConfigOf が先に読み、読めなければそこで終わっている
   const coordinatorTerminal = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
   // 終わるとき（成功・失敗・シグナル）に、要約の一時フォルダと、取った lock を消す。process.exit も exit を通る
   process.on("exit", () => {

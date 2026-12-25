@@ -1,8 +1,8 @@
-// claude が hook に渡す JSON の読み方（src/lib/hook-input.ts）。stdin を読む readHookInput は tests/run.sh の test_prompt_hook_*・
+// claude が hook に渡す JSON の読み方（src/lib/agent/claude-code/hook-input.ts）。stdin を読む readHookInput は tests/run.sh の test_prompt_hook_*・
 // test_stop_hook_* が hook を通して確かめる
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { claudeProjectDir, hookField } from "../src/lib/hook-input.ts";
+import { claudeProjectDir, hookField } from "../src/lib/agent/claude-code/hook-input.ts";
 
 const saved = process.env.CLAUDE_PROJECT_DIR;
 afterEach(() => {

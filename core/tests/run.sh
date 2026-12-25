@@ -8822,7 +8822,7 @@ test_thread_keepalive_records_why_it_could_not_send() {
   local session last
   session="$(jq -r .sessionId "$PROJECT/threads/t001/thread.json")"
   last="$(bun -e 'const { lastApiCallEpoch } = await import(process.argv[1]); console.log(lastApiCallEpoch(process.argv[2]) ?? "")' \
-    "$BIN/../lib/transcript.ts" "$session")"
+    "$BIN/../lib/agent/agent.ts" "$session")"
   echo "$session $last waiting-draft" > "$PROJECT/threads/t001/keepalive-state"
   : > "$STUB_LOG"
   watch_once >/dev/null || ng "watch が失敗"
@@ -10042,6 +10042,18 @@ test_ts_calls_hc_only_through_host() {
   # 引用符の種類（" ' `）に依らず、hc という名前だけの文字列を探す
   found="$(grep -lE "[\"'\`]hc[\"'\`]" "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -v '/lib/host\.ts$' || true)"
   eq "" "$found" "hc を直接起動する TS"
+}
+
+# TS のコマンドと lib の直下は、thread と coordinator の中で動く agent（Claude Code）の知識を lib/agent/ の下に任せ、入口の
+# lib/agent/agent.ts だけを import する。omp で動かすときに、入口で選ぶ処理を足せば済むように。コメントの行は数えない
+# （層の外のコメントは agent/claude-code/<ファイル>.ts の形で中の置き場を指す）
+test_ts_calls_claude_code_only_through_agent() {
+  local found
+  found="$(grep -nE 'agent/claude-code/' "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "agent の層の中を直接 import する TS"
+  # 会話の記録・設定フォルダ・hook の入力の知識
+  found="$(grep -nE 'CLAUDE_CONFIG_DIR|CLAUDE_PROJECT_DIR|CLAUDE_CODE_TMPDIR|transcript_path|last_assistant_message|prompt_id|api-request|task-notification|agent-message|skillOverrides' "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "agent の層の外にある Claude Code の知識"
 }
 
 # --- TS のコマンドの共通の部品（lib/cli.ts の usage・reject と、lib/project-config.ts の isFileOrThrow）

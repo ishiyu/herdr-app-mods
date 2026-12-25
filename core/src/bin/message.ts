@@ -33,6 +33,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSy
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { contextTokensOf, lastApiCallEpoch, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts";
 import {
   DRAFT_POLL_SEC,
   DRAFT_WAIT_SEC,
@@ -44,7 +45,6 @@ import {
   sendKeepingDraft,
   sleepSeconds,
 } from "../lib/claude-terminal.ts";
-import { useClaudeConfigOf } from "../lib/claude-config.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { localDateHourMinute, parseUtcStamp, utcStamp } from "../lib/clock.ts";
 import { formatTokens } from "../lib/handoff-proposal.ts";
@@ -54,13 +54,12 @@ import { writeJsonFile } from "../lib/json-file.ts";
 import { launchThread, threadEffort } from "../lib/launch-thread.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { CURRENT_REPORT_FILE, clearCurrentReport, showReportOrWarn } from "../lib/report-mark.ts";
-import { contextTokensOf, lastApiCallEpoch, turnEnded } from "../lib/transcript.ts";
 
 const BIN = dirname(fileURLToPath(import.meta.url));
 const USAGE = ["<project のフォルダ> <thread の id> [--chrome] (<本文> | --file <本文のファイル>)"];
 
 // 引き継ぐ条件。cache の寿命は 1 時間で、最後の API 呼び出しの時刻（会話の記録の応答の時刻）は寿命の起点より数分遅いことがある
-// （transcript.ts の lastApiCallEpoch）ので、5 分の余裕を持たせる
+// （agent/claude-code/transcript.ts の lastApiCallEpoch）ので、5 分の余裕を持たせる
 const HANDOFF_IDLE_MIN = 55;
 // これより小さい会話は、作り直しても入力 300k トークン分以下で、新しい thread の起動（80k の書き込みとファイルの読み直し）と
 // 大差ない。情報が落ちない分、そのまま送る
@@ -107,7 +106,7 @@ function main(args: string[]): void {
   if (text === "") reject("本文が空です");
 
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
-  useClaudeConfigOf(projectDir);
+  useAgentConfigOf(projectDir);
   const threadFile = `${dir}/thread.json`;
   const projectFile = `${projectDir}/project.json`;
   const thread = readProjectConfig(threadFile);
