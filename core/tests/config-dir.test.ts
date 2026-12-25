@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   checkConfigDirOption,
   claudeConfigDirOf,
+  configDirEnvOf,
   configDirInUse,
   configEnvOf,
   setClaudeConfigDir,
@@ -59,6 +60,11 @@ test("configEnvOf は project が設定フォルダを持つときだけ env で
   assert.deepEqual(configEnvOf(project), ["env", "CLAUDE_CONFIG_DIR=/sub"]);
   writeFileSync(join(project, "project.json"), "{");
   assert.throws(() => configEnvOf(project));
+});
+
+test("configDirEnvOf は空なら CLAUDE_CONFIG_DIR を外し、空でなければ付ける", () => {
+  assert.deepEqual(configDirEnvOf(""), { setEnv: [], unsetEnv: ["CLAUDE_CONFIG_DIR"] });
+  assert.deepEqual(configDirEnvOf("/sub"), { setEnv: [["CLAUDE_CONFIG_DIR", "/sub"]], unsetEnv: [] });
 });
 
 test("checkConfigDirOption は default を空に、ある設定フォルダの絶対パスをそのまま返し、相対パス・無いフォルダ・~/.claude を拒む", () => {

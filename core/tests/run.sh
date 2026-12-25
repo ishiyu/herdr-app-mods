@@ -403,6 +403,58 @@ test_open_rejects_bad_name() {
   fails open_project --config-dir
 }
 
+# 入口の open を、起動の記録（引数の値を NUL で終えて並べたもの）を書いて終わる偽物の open.ts の後ろで動かす。記録の形は
+# open.ts の writeLaunchRecord
+open_with_record() { # <記録の値...>
+  mkdir -p "$T/fake-bun"
+  printf '%s\0' "$@" > "$T/launch-record"
+  # bun <open.ts> <MOD_DIR> <PID> <起動の記録のファイル> ...
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\ncat %q > "$4"\n' "$T/launch-record" > "$T/fake-bun/bun"
+  chmod +x "$T/fake-bun/bun"
+  (cd "$REPO" && PATH="$T/fake-bun:$PATH" "$BIN/open" demo)
+}
+
+# 入口は記録の作業フォルダに移り、環境変数を付けて外してから、記録のプログラムを引数のまま exec する（何を起動するかを知らない）
+test_open_applies_launch_record() {
+  mkdir -p "$T/work"
+  # shellcheck disable=SC2016
+  LAUNCH_UNSET=kept open_with_record "$T/work" 2 "LAUNCH_SET=a=b c" "LAUNCH_EMPTY=" 1 LAUNCH_UNSET \
+    bash -c 'printf "%s|%s|%s|%s|%s\n" "$PWD" "$LAUNCH_SET" "$LAUNCH_EMPTY" "${LAUNCH_UNSET-unset}" "$1" > "$0"' "$T/launched" "" ||
+    ng "open が失敗"
+  local cwd set empty unset arg
+  IFS="|" read -r cwd set empty unset arg < "$T/launched"
+  eq "$(cd "$T/work" && pwd)" "$cwd" "作業フォルダ"
+  eq "a=b c" "$set" "付けた環境変数（値に = と空白を含む）"
+  eq "" "$empty" "空の値で付けた環境変数"
+  eq "unset" "$unset" "外した環境変数"
+  eq "" "$arg" "空の引数"
+}
+
+# 記録の形が違えば（値の数が足りない・数の欄が 0 以上の整数でない）、何も起動せずに終了コード 1
+test_open_rejects_malformed_launch_record() {
+  local record rc
+  mkdir -p "$T/work"
+  while IFS= read -r record; do
+    rc=0
+    # shellcheck disable=SC2086
+    ERR="$(open_with_record $record touch "$T/launched" 2>&1 >/dev/null)" || rc=$?
+    eq 1 "$rc" "記録（${record}）の終了コード"
+    [[ "$ERR" == "open.ts が書いた起動の記録（"*" 個）の形が違うので、coordinator を起動していません" ]] || ng "記録（${record}）の理由: $ERR"
+    [[ ! -e "$T/launched" ]] || ng "記録（${record}）でプログラムを起動した"
+  done <<EOF
+$T/work
+$T/work x 0
+$T/work -1 0
+$T/work 0 x
+$T/work 2 A=1 0
+$T/work 0 5 A
+EOF
+  # プログラムが無い
+  ERR="$(open_with_record "$T/work" 0 0 2>&1 >/dev/null)" && ng "プログラムの無い記録で成功した"
+  [[ "$ERR" == "open.ts が書いた起動の記録（3 個）の形が違うので、coordinator を起動していません" ]] || ng "プログラムの無い記録の理由: $ERR"
+}
+
 # 別の terminal（t101）から open を打つ
 open_from_other_terminal() {
   (cd "$REPO" && HC_TERMINAL_ID=t101 HERDR_SESSION=s1 HOME="$T/home" "$BIN/open" demo "$@")

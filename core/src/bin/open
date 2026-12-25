@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# project を開く: 無ければ repo の置き場の <name>/ を作り、この terminal で coordinator の claude を起動する。
-# hc の terminal の中で実行する。本体は open.ts で、claude の起動のほかの全部（project の作成・prompt と command の書き出し・
-# 一覧の pane・project.json・見張りと常駐の起動）を行い、claude の起動の記録を一時ファイルに書いて返す。
-# 入口を bash に残すのは、最後に exec で claude に置き換わるため（Node・Bun にはプロセスを置き換える exec が無い）。この
-# プロセスの PID が coordinator の claude の PID になり（open.ts が見張りと常駐に渡す）、pj open の exec の連鎖で terminal の
-# 前面のプロセスが claude になる。記録を一時ファイルで受けるのは、claude の引数（--settings の JSON）をそのまま渡すためと
+# project を開く: 無ければ repo の置き場の <name>/ を作り、この terminal で coordinator を起動する。
+# hc の terminal の中で実行する。本体は open.ts で、coordinator の起動のほかの全部（project の作成・prompt と command の書き出し・
+# 一覧の pane・project.json・見張りと常駐の起動）を行い、起動の記録を一時ファイルに書いて返す。この入口は記録をそのまま当てて
+# agent のプログラムを exec し、何を起動するかを知らない。
+# 入口を bash に残すのは、最後に exec で agent のプログラムに置き換わるため（Node・Bun にはプロセスを置き換える exec が無い）。この
+# プロセスの PID が coordinator の PID になり（open.ts が見張りと常駐に渡す）、pj open の exec の連鎖で terminal の
+# 前面のプロセスが coordinator になる。記録を一時ファイルで受けるのは、引数（JSON など）をそのまま渡すためと
 # （$(…) は NUL を持てない）、open.ts の stdout を子のプロセスと共有しないため
 #
 # usage: open <name> [--new] [--config-dir <絶対パス> | --config-dir default]
@@ -25,20 +26,36 @@ if ((rc != 0)); then
   exit "$rc"
 fi
 
-# 記録は順に、coordinator の CLAUDE_CONFIG_DIR（空なら外す）・作業フォルダ（project のフォルダ）・claude の引数
+# 記録は NUL で終える値を順に、作業フォルダ・付ける環境変数の数 N・N 個の「名前=値」・外す環境変数の数 M・M 個の名前・
+# 起動するプログラム・その引数（open.ts の writeLaunchRecord）
 RECORDED=()
 while IFS= read -r -d '' value; do
   RECORDED+=("$value")
 done < "$RECORD"
 rm -f "$RECORD"
-if ((${#RECORDED[@]} < 3)); then
-  echo "open.ts が書いた claude の起動の記録が ${#RECORDED[@]} 個で、設定フォルダ・作業フォルダ・claude の引数に足りないので、coordinator を起動していません" >&2
+malformed() {
+  echo "open.ts が書いた起動の記録（${#RECORDED[@]} 個）の形が違うので、coordinator を起動していません" >&2
   exit 1
-fi
-if [[ -n "${RECORDED[0]}" ]]; then
-  export CLAUDE_CONFIG_DIR="${RECORDED[0]}"
-else
-  unset CLAUDE_CONFIG_DIR
-fi
-cd "${RECORDED[1]}"
-exec claude "${RECORDED[@]:2}"
+}
+# 数の欄を読み、その数だけ値があることを確かめる。at は次に読む位置
+at=1
+((${#RECORDED[@]} > at)) || malformed
+set_count="${RECORDED[at]}"
+[[ "$set_count" =~ ^[0-9]+$ ]] || malformed
+set_at=$((at + 1))
+at=$((set_at + set_count))
+((${#RECORDED[@]} > at)) || malformed
+unset_count="${RECORDED[at]}"
+[[ "$unset_count" =~ ^[0-9]+$ ]] || malformed
+unset_at=$((at + 1))
+at=$((unset_at + unset_count))
+# 起動するプログラムが要る
+((${#RECORDED[@]} > at)) || malformed
+cd "${RECORDED[0]}"
+for ((i = set_at; i < set_at + set_count; i++)); do
+  export "${RECORDED[i]}"
+done
+for ((i = unset_at; i < unset_at + unset_count; i++)); do
+  unset "${RECORDED[i]}"
+done
+exec "${RECORDED[@]:at}"

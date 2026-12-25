@@ -1,7 +1,7 @@
 // thread が作業の区切りを報告する: status.json と、詳細の写し（reports/<時刻>-<status>.md）に残し、報告の印（report-current。
 // lib/report-mark.ts の setCurrentReport）を置いて、coordinator に知らせる。thread が呼ぶ。
 // 作業中に送られた続きの依頼がまだ会話の記録に渡っていなければ、印とラベルは置かない（markReport）。
-// 入口は拡張子の無い report（lib/launch-thread.ts の launchThread が書く許可の規則 Bash(<bin>/report *) がパスを名前で指すため）で、import されたら動く。
+// 入口は拡張子の無い report（lib/agent/claude-code/launch.ts の threadLaunchSettings が組み立てる許可の規則 Bash(<bin>/report *) がパスを名前で指すため）で、import されたら動く。
 //
 // usage: report <done|blocked|needs-you|waiting> <要約> [--within <分>] [--detail-file <Markdown のファイル>]
 //   --within  waiting のときだけ必須。完了見込みまでの分数。過ぎても次の報告が無いと、watch が coordinator に知らせる

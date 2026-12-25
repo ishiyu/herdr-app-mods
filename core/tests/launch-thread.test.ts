@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { launchThread, type LaunchOptions, shellWord, terminalsOfSession, threadEffort } from "../src/lib/launch-thread.ts";
+import { launchThread, type LaunchOptions, terminalsOfSession } from "../src/lib/launch-thread.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = join(HERE, "..", "src", "bin");
@@ -58,7 +58,7 @@ function options(overrides: Partial<LaunchOptions> = {}): LaunchOptions {
     display: "demo/t001 題名",
     message: "README を直す\n2 行目",
     session: SESSION,
-    extraArgs: ["--session-id", SESSION],
+    resume: false,
     ...overrides,
   };
 }
@@ -188,7 +188,7 @@ test("再開（--resume）では、同じ会話の claude が記録に無い ter
     join(state, "get-t700.json"),
     JSON.stringify({ address: "t700", state: "live", labels: { "thread.session": SESSION }, foreground: { argv: ["claude", "--resume", SESSION] } }),
   );
-  const { value, errors } = capturingErrors(() => launchThread(options({ extraArgs: ["--resume", SESSION] })));
+  const { value, errors } = capturingErrors(() => launchThread(options({ resume: true })));
   assert.equal(value, null);
   assert.equal(calls().filter((c) => c[1] === "run").length, 0);
   assert.match(errors, /thread\.json に記録の無い terminal（t700）で動いているので、もう 1 本は起動していません。/);
@@ -203,21 +203,4 @@ test("terminalsOfSession は、印の付いた terminal のうち前面で会話
   assert.deepEqual(terminalsOfSession(SESSION), ["t1"]);
   writeFileSync(join(state, "ls-fails"), "");
   assert.equal(terminalsOfSession(SESSION), null);
-});
-
-test("shellWord は、シェルが 1 語として読んで元のパスに戻る文字列を返す", () => {
-  // ふつうのパス（worktree の = を含む）は printf '%q' と同じくそのまま
-  assert.equal(shellWord("/Users/a/repo=tmp-x/core/src/bin/turn-stopped"), "/Users/a/repo=tmp-x/core/src/bin/turn-stopped");
-  assert.equal(shellWord("/a b/c"), "/a\\ b/c");
-  assert.equal(shellWord("~/x~y"), "\\~/x~y");
-  const odd = `~/a b\tc!"#$&'()*;<>?[\\]^\`{|}=,@%+:~`;
-  const echoed = spawnSync("bash", ["-c", `printf '%s' ${shellWord(odd)}`], { encoding: "utf8" });
-  assert.equal(echoed.stdout, odd);
-});
-
-test("threadEffort は opus と sonnet に high を返し、知らない model では投げる", () => {
-  assert.equal(threadEffort("opus"), "high");
-  assert.equal(threadEffort("sonnet"), "high");
-  assert.throws(() => threadEffort("haiku"), { message: "thread の effort を決められない model です: haiku" });
-  assert.throws(() => threadEffort(""), { message: "thread の effort を決められない model です: " });
 });

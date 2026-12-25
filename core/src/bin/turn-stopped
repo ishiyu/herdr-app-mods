@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# thread の claude の Stop の hook（lib/launch-thread.ts の launchThread が --settings で渡す）。done を報告した thread に人の入力が来て、thread が報告せずに
+# thread の claude の Stop の hook（lib/agent/claude-code/launch.ts の threadLaunchSettings が --settings に組み立てる）。done を報告した thread に人の入力が来て、thread が報告せずに
 # 返事だけでターンを終えたら、前の done の報告の印（report-current）を付け直す。何をどう見分けるかは turn-stopped-judge.ts。
 # 中身はこのファイルと turn-stopped-judge.ts にあるので、直すと動いている thread にも次のターンの終わりから効く
 #

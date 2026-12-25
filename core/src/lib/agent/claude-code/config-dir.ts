@@ -62,3 +62,9 @@ export function configEnvOf(projectDir: string): string[] {
   const dir = claudeConfigDirOf(projectDir);
   return dir === "" ? [] : ["env", `CLAUDE_CONFIG_DIR=${dir}`];
 }
+
+// 起動するプログラムに付ける・外す CLAUDE_CONFIG_DIR（launch.ts の AgentLaunch の setEnv・unsetEnv）。<フォルダ> が空なら外す
+// （既定のアカウント）。外すのは setClaudeConfigDir と同じく、起動する terminal から受け継いだ値で別のアカウントを使わないため
+export function configDirEnvOf(dir: string): { setEnv: [string, string][]; unsetEnv: string[] } {
+  return dir === "" ? { setEnv: [], unsetEnv: ["CLAUDE_CONFIG_DIR"] } : { setEnv: [["CLAUDE_CONFIG_DIR", dir]], unsetEnv: [] };
+}

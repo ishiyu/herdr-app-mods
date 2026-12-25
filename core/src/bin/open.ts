@@ -1,14 +1,15 @@
-// project を開く本体: 無ければ repo の置き場（<repo>/.local/local-projects）の <name>/ を作り、coordinator の claude の起動に要るものをそろえて、
+// project を開く本体: 無ければ repo の置き場（<repo>/.local/local-projects）の <name>/ を作り、coordinator の起動に要るものをそろえて、
 // 起動の記録を入口に返す。hc の terminal の中で実行する。Herdr アプリの terminal の中なら、右に thread の一覧の pane も開く
 // （<repo>/herdr-mod/src/bin/open-list）。
-// 入口 open（bash）が子として起動し、記録を読んで claude を exec する。Node・Bun にはプロセスを置き換える exec が無く、open の
-// プロセスがそのまま coordinator の claude になる関係（見張りに渡す PID が claude の PID になる、pj open の exec の連鎖で terminal の
-// 前面のプロセスが claude になる）を入口の bash で保つため。
+// 入口 open（bash）が子として起動し、記録を読んで agent のプログラムを exec する。Node・Bun にはプロセスを置き換える exec が無く、open の
+// プロセスがそのまま coordinator になる関係（見張りに渡す PID が coordinator の PID になる、pj open の exec の連鎖で terminal の
+// 前面のプロセスが coordinator になる）を入口の bash で保つため。
 //
 // usage: bun open.ts <MOD_DIR> <入口の PID> <起動の記録のファイル> <name> [--new] [--config-dir <絶対パス> | --config-dir default]
 //   MOD_DIR       入口が呼ばれたパスから決めた論理のパス（symlink を通したパスから呼べば、その symlink を含むパス）
-//   入口の PID    exec の後に coordinator の claude の PID になる。見張りと常駐に渡す
-//   起動の記録    NUL で区切って順に、coordinator の CLAUDE_CONFIG_DIR（空なら外す）・作業フォルダ・claude の引数を書く
+//   入口の PID    exec の後に coordinator の PID になる。見張りと常駐に渡す
+//   起動の記録    NUL で終える値を順に、作業フォルダ・付ける環境変数の数と「名前=値」・外す環境変数の数と名前・起動するプログラム・
+//                 その引数を書く（writeLaunchRecord）
 //   --new         前回の coordinator の会話を引き継がず、新しい会話で開く
 //   --config-dir  この project の coordinator・thread を動かす Claude の設定フォルダ（アカウント）を project.json の
 //                 claudeConfigDir に書いてから開く。default で欄を消し、既定のアカウント（~/.claude）に戻す。
@@ -16,7 +17,15 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { agentConfigDirOf, checkAgentConfigDirOption, isAgentWith, setAgentConfigDir, withKeptSkills } from "../lib/agent/agent.ts";
+import {
+  agentConfigDirOf,
+  checkAgentConfigDirOption,
+  coordinatorLaunchOf,
+  isAgentWith,
+  setAgentConfigDir,
+  withKeptSkills,
+  type AgentLaunch,
+} from "../lib/agent/agent.ts";
 import { spawnFailure } from "../lib/child-process.ts";
 import { usage, reject } from "../lib/cli.ts";
 import { cloudHubConfigFile, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
@@ -24,7 +33,6 @@ import { isDirectory } from "../lib/fs-glob.ts";
 import { hostRunChild, hostSelf } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
-import { PINNED_OPUS_MODEL, UNUSED_TOOLS } from "../lib/launch-thread.ts";
 import { otelResourceAttributes } from "../lib/otel.ts";
 import { isFileOrThrow, readProjectConfig, type ProjectConfig } from "../lib/project-config.ts";
 import { reopenCommand } from "../lib/reopen-command.ts";
@@ -266,8 +274,8 @@ function main(args: string[]): void {
 
   // coordinator.bin は、この coordinator が使う bin/ のフォルダ。一覧（mod の写しで動く）は回答欄の答えをここの answer で送る。
   // coordinator の prompt と同じ bin/ を使わせ、bin/ の直しを main に入れた時点で効かせる（写しの bin/ は置き直すまで古い）
-  // claudeConfigDir は --config-dir を渡したときだけ書き換える。thread の起動（core/src/lib/launch-thread.ts の launchThread）と、
-  // hc run で起動される見張りなどが読む。
+  // claudeConfigDir は --config-dir を渡したときだけ書き換える。thread の起動（core/src/lib/launch-thread.ts の launchThread が
+  // agent/claude-code/config-dir.ts の configEnvOf で読み、起動の argv に付ける）と、hc run で起動される見張りなどが読む。
   // 既にあるキーは位置を変えず、無いキーは末尾に足す（project.json を読む人と diff に、開くたびの並べ替えを見せない）
   const config: ProjectConfig = readProjectConfig(configFile);
   if (listPane !== null) config.listPane = listPane;
@@ -284,62 +292,25 @@ function main(args: string[]): void {
   }
   writeJsonFile(configFile, config);
 
-  // SessionStart hook は coordinator の会話の id を project の coordinator-session に書く。見張りと report が coordinator の会話の
-  // 記録から context と最後の応答の時刻を取り、引き継ぎを提案させるのに使う。/clear で会話の id が変わるので、起動・再開・/clear の
-  // たびに動く SessionStart で書く。hook の stdout は会話に入るので出さない。パスは単一引用符で囲む（worktree のパスなどに = が入る）
-  // disableClaudeAiConnectors: coordinator は claude.ai の connector（Slack・Datadog・Claude Docs など）を使わない（thread に
-  // 任せる）のに、MCP の指示とツールの名前が毎回の入力に載る。thread は使う project があるので、thread の起動では
-  // project の設定（threadConnectors。上で新しく作る project は false）で切ったときだけ切る
-  const sessionFile = `'${projectDir.replaceAll("'", "'\\''")}/coordinator-session'`;
-  const settings = {
-    permissions: { allow: ALLOWED_COMMANDS.map((name) => `Bash(${bin}/${name} *)`) },
-    hooks: { SessionStart: [{ hooks: [{ type: "command", command: `jq -r .session_id > ${sessionFile}.tmp && mv ${sessionFile}.tmp ${sessionFile}` }] }] },
-    disableClaudeAiConnectors: true,
-    env: { OTEL_RESOURCE_ATTRIBUTES: otelResourceAttributes(projectDir, "local_projects.role=coordinator"), ANTHROPIC_DEFAULT_OPUS_MODEL: PINNED_OPUS_MODEL },
-    ...skillSettings,
-  };
-  // model と effort は --continue で開き直すときも渡す。claude は --continue で model は引き継ぐが effort は引き継がない
-  // （渡さないと既定に戻る）。渡せば前の会話の値より優先される
-  const claudeArgs = [
-    "--permission-mode",
-    "auto",
-    "--model",
-    "opus",
-    "--effort",
-    "high",
-    // Agent: coordinator は subagent を起動しない（調べる作業は thread に任せる）のに、ツールの定義と agent の一覧が毎回の
-    // 入力に載る。thread は使うので、UNUSED_TOOLS には入れない
-    "--disallowedTools",
-    `${UNUSED_TOOLS},Agent`,
-    // coordinator はブラウザを操作しない（thread に任せる）のに、Claude in Chrome の指示とツールの名前が毎回の入力に載る
-    "--no-chrome",
-    // coordinator は MCP のツールを使わない（調べる作業は thread に任せる）のに、MCP の指示と遅延ツールの名前が毎回の入力に載る。
-    // 作業フォルダ（repo の .local/local-projects/<name>）から上へたどって repo の .mcp.json が読まれる（zumen-engine の Datadog・
-    // Terraform）。--strict-mcp-config は --mcp-config で渡したもののほかの MCP を読まない（user・project・plugin の MCP とも）。
-    // thread の起動は coordinator の引数を受け継がないので、thread はこれまでどおり読む
-    "--strict-mcp-config",
-    "--name",
-    `project:${a.name}`,
-    "--append-system-prompt-file",
-    `${projectDir}/coordinator-prompt.md`,
-    "--settings",
-    JSON.stringify(settings),
-    // /pj:clear・/pj:exit・/pj:umbrella・/pj:overview・/pj:relay・/pj:merged・/pj:dashboard-thread-count・/pj:status の
-    // command だけの plugin（上で展開した）。
-    // 言葉で頼まれたときと回送が届いたときは、coordinator が Skill ツールで同じ本文を読み込む
-    "--plugin-dir",
-    pluginDir,
-    // Artifact を遅延ロードにする Claude Code の plugin（thread と共有する）
-    "--plugin-dir",
-    `${modDir}/defer-artifact`,
-  ];
-  // project のフォルダを作業フォルダにするのは coordinator だけなので、--continue が拾うのは前回の coordinator の会話。
-  // /clear の後に開き直しても、/clear より後の会話を拾う
-  if (!created && !a.fresh) claudeArgs.push("--continue");
+  const launch = coordinatorLaunchOf({
+    configDir: claudeDir,
+    projectDir,
+    bin,
+    allowedCommands: ALLOWED_COMMANDS,
+    sessionFile: `${projectDir}/coordinator-session`,
+    otelAttributes: otelResourceAttributes(projectDir, "local_projects.role=coordinator"),
+    skillSettings,
+    display: `project:${a.name}`,
+    promptFile: `${projectDir}/coordinator-prompt.md`,
+    commandsPluginDir: pluginDir,
+    mod: modDir,
+    // 作った直後の project と --new では前回の会話を引き継がない
+    resume: !created && !a.fresh,
+  });
 
-  // 報告の遅れの見張りを、この terminal の子として起動し、入口の PID を渡す。入口は claude を exec するので、
-  // この PID が coordinator の claude になり、見張りはそれが終わったら終わる。hc の子が親と一緒に終わるのは、この terminal の
-  // program（open を打ったシェル）が終わったときなので、hc には任せられない（claude が終わってもシェルが残る）。
+  // 報告の遅れの見張りを、この terminal の子として起動し、入口の PID を渡す。入口は coordinator を exec するので、
+  // この PID が coordinator になり、見張りはそれが終わったら終わる。hc の子が親と一緒に終わるのは、この terminal の
+  // program（open を打ったシェル）が終わったときなので、hc には任せられない（coordinator が終わってもシェルが残る）。
   // 前に開いたときの見張りが残っていれば、新しい見張りが止める。
   // 起動できなくても coordinator は開く（遅れを知らせないだけ）ので、理由を出して進む
   if (!runChild(projectDir, [`${bin}/watch`, projectDir, pid])) {
@@ -363,8 +334,23 @@ function main(args: string[]): void {
   // claude は全画面で描くので、終わると会話の表示ごと消え、claude が出す「claude --resume <id>」だけが残る（再開すると
   // 元の prompt のまま続く）。起動の前に出した行は終わった後の画面に残るので、/pj:exit で終えた後の開き直し方をここで出す
   console.error(`coordinator を終えた後に新しい会話で開き直すときは ${reopenCommand(a.name, bin)} を打つ（--new を外すと前の会話の続き）`);
-  // 入口が bash の read -d '' で 1 つずつ読むので、どの値も NUL で終える
-  writeFileSync(record, [claudeDir, projectDir, ...claudeArgs].map((value) => `${value}\0`).join(""));
+  writeLaunchRecord(record, launch);
+}
+
+// 起動の記録。順に、作業フォルダ・付ける環境変数の数 N・N 個の「名前=値」・外す環境変数の数 M・M 個の名前・起動するプログラム・
+// その引数。入口が bash の read -d '' で 1 つずつ読むので、どの値も NUL で終える。数を前に置くのは、値に = や空の文字列が
+// 入っても区切りを取り違えないため
+function writeLaunchRecord(file: string, launch: AgentLaunch): void {
+  const values = [
+    launch.cwd,
+    String(launch.setEnv.length),
+    ...launch.setEnv.map(([name, value]) => `${name}=${value}`),
+    String(launch.unsetEnv.length),
+    ...launch.unsetEnv,
+    launch.program,
+    ...launch.args,
+  ];
+  writeFileSync(file, values.map((value) => `${value}\0`).join(""));
 }
 
 // 見張りと常駐の起動。hc を起こせなかったときも、起動できなかったのと同じく理由を出して進む

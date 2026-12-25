@@ -1,5 +1,5 @@
 // thread の claude を host の terminal で起動し、最初のターンが始まったことを確かめる。start と message の再開が使う。
-// PINNED_OPUS_MODEL・UNUSED_TOOLS は coordinator の起動（open.ts）も使う
+// 何を起動するか（argv と --settings）は agent の層（agent/claude-code/launch.ts）が組み立てる
 import { readFileSync, rmSync, statSync } from "node:fs";
 import {
   agentLaunchEnvOf,
@@ -7,6 +7,9 @@ import {
   inputBoxHolds,
   rememberThreadSkillNames,
   screenOf,
+  threadEffort,
+  threadLaunchArgv,
+  threadLaunchSettings,
   threadSkillNamesSeenFile,
   transcriptOf,
   turnProgressAfter,
@@ -20,36 +23,12 @@ import { readProjectConfig } from "./project-config.ts";
 import { clearCurrentReport, INPUT_ID_FILE, INPUT_SIZE_FILE } from "./report-mark.ts";
 import { sleepSeconds } from "./sleep.ts";
 
-// coordinator（open）と thread の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。
-// --model opus は Claude Code が決める最新の Opus を指すので、版を固定するためにこの env で opus の指す先を差し替える。
-// --model と thread.json の model は opus のまま残すので、受け付ける model・effort の組・一覧の表示は変わらない。
-// sonnet の thread にも同じ設定を渡すが、この env は opus の指す先だけを変えるので sonnet の版は変わらない。
-// model を変えたターンは会話の cache を読めず全体を書き直す（開き直した coordinator・再開した thread の最初のターン）。
-// 新しい Opus に戻すときは、この値を変えるか、env の欄ごと消す
-export const PINNED_OPUS_MODEL = "claude-opus-5-5";
-// coordinator（open）と thread の claude から外す組み込みのツール。coordinator と thread では一度も使われていないのに、定義が
-// API 呼び出しのたびの入力に載る。外す前に始めた会話も、再開（--resume・--continue）すると外れる。
-// --disallowedTools は可変長の引数で、後ろの位置引数まで飲み込む（thread の最初のメッセージが deny のルールとして読まれ、thread が
-// 入力待ちで止まる）ので、渡すときは直後に別のオプションを置く
-export const UNUSED_TOOLS = "Workflow,ScheduleWakeup,ReportFindings,ListAgents,ShareOnboardingGuide";
-// 常駐の thread（start の --lean）の claude から、UNUSED_TOOLS のほかに外すツール。Skill を外すと skill の一覧も、Agent を外すと
-// agent の一覧も載らない。--disable-slash-commands でも skill の一覧は消えるが、画面の /exit まで効かなくなるので使わない。
-// Artifact を外すと、claude.ai の connector を残したまま、claude-artifacts の MCP server だけがつながらなくなる（Claude Code は、
-// Artifact の deny があるとこの server をつながない）。--strict-mcp-config はほかの MCP server まで切るので使わない
-export const LEAN_UNUSED_TOOLS = "Skill,Agent,AskUserQuestion,Artifact";
 // 最初のメッセージが会話の記録に入ってから、API への送信が記録に入らないまま、取り消しを疑うまでの秒数。平常時は 1 秒以内に入る（t044）
 export const TURN_START_WAIT_SEC = 5;
 // API に送る前に取り消されて入力欄に戻った最初のメッセージを、Enter で送り直す回数の上限
 export const TURN_RESEND_MAX = 2;
 // hostLaunch が失敗を返した後に、作られた terminal を探す回数（1 秒おき）
 export const UNCONFIRMED_LAUNCH_TRIES = 5;
-
-// thread の claude に渡す effort（reasoning effort）。model ごとに決めた組で、start も message の再開も同じ値を使う。claude は --resume で
-// effort を引き継がない（渡さないと既定に戻る）ので、再開のたびに渡す。知らない model なら投げる
-export function threadEffort(model: string): string {
-  if (model === "opus" || model === "sonnet") return "high";
-  throw new Error(`thread の effort を決められない model です: ${model}`);
-}
 
 // その会話の claude が前面で動いている terminal の番号。会話の id の印で探す。印は claude が終わってシェルが残った terminal にも
 // 残るので、前面で会話の id を渡された claude が動いているか（agentWithSessionIn）も見る。host から読めなければ null
@@ -105,13 +84,6 @@ export function stopUnconfirmedLaunch(session: string, runOut: string): void {
   }
 }
 
-// シェルが 1 語として読んで元のパスに戻る文字列（claude が hook の command をシェルに渡すため）。シェルの特別な字と先頭の ~ の前に
-// \ を付ける。改行を含むパスは扱わない。ふつうのパス（worktree の = を含む）では bash の printf '%q' と同じ文字列になる
-export function shellWord(path: string): string {
-  const escaped = path.replace(/[ \t!"#$&'()*;<>?[\\\]^`{|}]/g, "\\$&");
-  return escaped.startsWith("~") ? `\\${escaped}` : escaped;
-}
-
 export type LaunchOptions = {
   // thread のフォルダ（<project>/threads/<id>）
   dir: string;
@@ -128,8 +100,8 @@ export type LaunchOptions = {
   message: string;
   // 会話の id
   session: string;
-  // claude の追加の引数。start は ["--session-id", <会話の id>]、message は ["--resume", <会話の id>]。先頭が --resume なら再開
-  extraArgs: string[];
+  // 会話の id の会話を再開するか（message）。でなければ会話の id で新しい会話を始める（start）
+  resume: boolean;
 };
 
 // thread の claude を host の terminal で起動し、terminal の番号を返す。起動できなければ、理由と coordinator の対応を stderr に出して null。
@@ -183,28 +155,13 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
     // 切る。使わない project でも、遅延ツールの名前の一覧（Datadog だけで約 500 件）と MCP の指示が、thread と subagent の毎回の入力に
     // 載る。欄が無ければ切らない（欄ができる前に作った project。bin/open が新しく作る project は false から始まる）
     const connectorsOff = readProjectConfig(`${project}/project.json`).threadConnectors === false;
-    // キーの並びは移す前の bash の jq -nc と同じ（run.sh のテストが --settings の文字列を比べる）。
-    // 入力を受けた時点で前の報告は済んだことになるので、報告の印を消す（bin/prompt-submitted。バックグラウンドの作業の終わりの
-    // 知らせでは消さない）。done の後の入力に thread が報告せずに返事だけで答えたら、ターンの終わりに done の印を置き直す（Stop の
-    // hook の bin/turn-stopped）。
-    // auto-memory は切る。thread は auto-memory に書かず（学びは project memory に書く）、索引は要る場面でだけ読めばよいのに、
-    // 切らないと索引（zumen-engine で約 10k トークン）が毎回の入力に載る。読む場面は prompt に書く（render-prompt.ts の {auto_memory}）。
-    // 次の入力の候補（prompt suggestion）は切る。thread の入力は coordinator が送るので候補は使われないのに、ターンごとに候補を作る
-    // 呼び出しが走る（2026-11-30〜12-06 のテレメトリで thread 分が $45.92/7 日）。coordinator は user が打つので残す
-    settings = {
-      permissions: { allow: [`Bash(${o.bin}/report *)`] },
-      hooks: {
-        UserPromptSubmit: [{ hooks: [{ type: "command", command: shellWord(`${o.bin}/prompt-submitted`) }] }],
-        Stop: [{ hooks: [{ type: "command", command: shellWord(`${o.bin}/turn-stopped`) }] }],
-      },
-      autoMemoryEnabled: false,
-      promptSuggestionEnabled: false,
-      env: {
-        OTEL_RESOURCE_ATTRIBUTES: otelResourceAttributes(project, `local_projects.thread=${o.dir.slice(o.dir.lastIndexOf("/") + 1)}`),
-        ANTHROPIC_DEFAULT_OPUS_MODEL: PINNED_OPUS_MODEL,
-      },
-      ...(connectorsOff ? { disableClaudeAiConnectors: true } : {}),
-    };
+    // thread が報告に使う report だけを許可する
+    settings = threadLaunchSettings({
+      bin: o.bin,
+      allowedCommands: ["report"],
+      otelAttributes: otelResourceAttributes(project, `local_projects.thread=${o.dir.slice(o.dir.lastIndexOf("/") + 1)}`),
+      connectorsOff,
+    });
     // --resume では記録に追記されるので、起動前の大きさより後ろだけを見る
     const transcript = transcriptOf(o.session);
     if (transcript !== null) offset = statSync(transcript).size;
@@ -216,7 +173,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
   settings = withThreadSkills(settings, o.dir, `${mod}/templates`);
   if (settings === null) return null;
   // 再開では、同じ会話を 2 つの claude で動かさない。start は会話の id を新しく作るので確かめない
-  if (o.extraArgs[0] === "--resume") {
+  if (o.resume) {
     const running = terminalsOfSession(o.session);
     if (running === null) {
       console.error("同じ会話の claude が動いていないかを hc から確かめられなかったので、thread の claude を起動していません。少し待って同じコマンドを繰り返してください。");
@@ -247,34 +204,24 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
   clearCurrentReport(o.dir);
   rmSync(`${o.dir}/${INPUT_ID_FILE}`, { force: true });
   rmSync(`${o.dir}/${INPUT_SIZE_FILE}`, { force: true });
-  // defer-artifact は Artifact を遅延ロードにする Claude Code の plugin。coordinator 用の command がある plugin/ は渡さない。
-  // Claude in Chrome は、ブラウザを使う thread（start・message の --chrome）のほかは切る。切らないと、使わない thread でも system prompt の
-  // 節・MCP の指示・遅延ツールの名前 20 件が毎回の入力に載る。user の既定（claudeInChromeDefaultEnabled）に左右されないよう、どちらの
-  // 場合も明示して渡す。常駐の thread（start の --lean）は、決まった手順を定期実行で繰り返し、context が大きくなるたびに作り直すので、
-  // 使わない一覧とツールを読み込まずに、起動直後の入力を小さくする
-  const launched = hostLaunch(o.dir, o.session, [
-    ...configEnv,
-    "claude",
-    "--model",
-    o.model,
-    "--effort",
-    effort,
-    o.chrome ? "--chrome" : "--no-chrome",
-    "--permission-mode",
-    "auto",
-    "--disallowedTools",
-    o.lean ? `${UNUSED_TOOLS},${LEAN_UNUSED_TOOLS}` : UNUSED_TOOLS,
-    "--name",
-    o.display,
-    "--append-system-prompt-file",
-    `${o.dir}/system-prompt.md`,
-    "--settings",
-    JSON.stringify(settings),
-    "--plugin-dir",
-    `${mod}/defer-artifact`,
-    ...o.extraArgs,
-    o.message,
-  ]);
+  const launched = hostLaunch(
+    o.dir,
+    o.session,
+    threadLaunchArgv({
+      configEnv,
+      model: o.model,
+      effort,
+      chrome: o.chrome,
+      lean: o.lean,
+      display: o.display,
+      promptFile: `${o.dir}/system-prompt.md`,
+      settings,
+      mod,
+      session: o.session,
+      resume: o.resume,
+      message: o.message,
+    }),
+  );
   if (!launched.ok) {
     stopUnconfirmedLaunch(o.session, launched.output);
     return null;

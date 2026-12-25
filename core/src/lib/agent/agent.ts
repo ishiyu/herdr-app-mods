@@ -33,3 +33,4 @@ export {
 } from "./claude-code/foreground.ts";
 export { inputBoxHolds, inputBoxStateOf, screenOf } from "./claude-code/input-box.ts";
 export { draftBeforeStop, pressStash, sendKeepingDraft, sendNowKeepingDraft } from "./claude-code/draft.ts";
+export { coordinatorLaunchOf, threadEffort, threadLaunchArgv, threadLaunchSettings, type AgentLaunch } from "./claude-code/launch.ts";
