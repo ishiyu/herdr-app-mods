@@ -27,8 +27,7 @@
 	min-height: 72px;
 }
 
-/* 選択肢などのボタン（タブには下のタブの規則のほうが詳しいので勝つ） */
-.sf-region[data-surface='plugin.local-projects.list'] .sf-badge,
+/* 選択肢などのボタン（badge はタブにしか使っておらず、タブは下のタブの規則で決める） */
 .sf-region[data-surface='plugin.local-projects.list'] .sf-button {
 	font-size: 14px !important;
 }
@@ -37,7 +36,9 @@
  * （herdr-mod/src/main.js のタブ）と同じ表現にする（#187）。px は Herdr の値に本文と同じ倍率 16.25 ÷ 13 = 1.25 を掛けたもの
  * （字 14・高さ 30・左右の余白 10・角の丸み 7）。色は tone（--tc）でタブごとに決まり、badge の既定の地と輪は消す。
  * headless の Tern の既定の日本語の書体は太字を持たず、太さを上げても日本語が太くならないので、Hiragino Sans を名指しする */
-.sf-region[data-surface='plugin.local-projects.list'] .sf-badge[data-role^='local-projects.tab'] {
+.sf-region[data-surface='plugin.local-projects.list'] .sf-badge[data-role='local-projects.tab'],
+.sf-region[data-surface='plugin.local-projects.list'] .sf-badge[data-role='local-projects.tab-on'],
+.sf-region[data-surface='plugin.local-projects.list'] .sf-badge[data-role='local-projects.tab-empty'] {
 	font-size: 17.5px !important;
 	font-weight: 700;
 	font-family: var(--sans), "Hiragino Sans" !important;
