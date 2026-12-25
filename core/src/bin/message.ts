@@ -33,22 +33,11 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSy
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { contextTokensOf, lastApiCallEpoch, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts";
-import {
-  DRAFT_POLL_SEC,
-  DRAFT_WAIT_SEC,
-  inputBoxIsEmpty,
-  inputBoxOf,
-  inputBoxStashed,
-  isClaudeWith,
-  screenOf,
-  sendKeepingDraft,
-  sleepSeconds,
-} from "../lib/claude-terminal.ts";
+import { contextTokensOf, draftBeforeStop, isAgentWith, lastApiCallEpoch, sendKeepingDraft, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { localDateHourMinute, parseUtcStamp, utcStamp } from "../lib/clock.ts";
 import { formatTokens } from "../lib/handoff-proposal.ts";
-import { hostGet, hostKeys, hostKill, hostSendUnsigned, hostStatus } from "../lib/host.ts";
+import { hostGet, hostKill, hostSendUnsigned, hostStatus } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { launchThread, threadEffort } from "../lib/launch-thread.ts";
@@ -156,7 +145,7 @@ function main(args: string[]): void {
   };
 
   // thread の claude が動いているか。動いていれば、引き継ぐときに止める
-  const claude = isClaudeWith(terminal, `${dir}/system-prompt.md`);
+  const claude = isAgentWith(terminal, `${dir}/system-prompt.md`);
   if (claude === "unreadable") {
     // 読めないのを止まっているとみなして再開すると、動いている claude の横に同じ会話をもう 1 本起こす
     reject(
@@ -361,48 +350,6 @@ function main(args: string[]): void {
   const STASHED_REASON = "画面に退避した書きかけ（入力欄の上の「draft stashed」）があり、止めると消える";
   const ASK_USER_TO_UNSTASH =
     "user に、thread の画面で入力欄が空のときに Ctrl+S を押すと退避した書きかけが入力欄に戻ることを伝え、戻した書きかけを送るか消してもらい、済んだら同じコマンドで送り直してください";
-  // hc から画面を読めなければ、理由（hc が stderr に出す）のほかは何も出さずに失敗する
-  const screenOrExit = (): string => screenOf(terminal) ?? process.exit(1);
-
-  // 入力欄の中身（空でない）が、人の書きかけではなく claude が出した次の入力の候補（灰色の文字）だと確かめる。書きかけなら失敗して終わる。
-  // 画面は色を落とすので、中身では見分けられない。claude の Ctrl+S（退避）は、書きかけなら退避して入力欄の上に退避の印を出し、
-  // 候補には何もしない（t096・t098 で実機で確認）。人が打っている途中に押すと打った分が退避に入り、戻すまでに続けて打たれると
-  // 戻す Ctrl+S が退避を上書きするので、入力欄が DRAFT_WAIT_SEC 秒変わらなくなってから押す（sendKeepingDraft と同じ待ち）。
-  // 変わったら人が打っているので押さずに失敗する。空になれば（人が送ったか消した）確かめる物が無いので成功する（呼び出し側が
-  // 状態を見直す）。書きかけだったら、もう一度 Ctrl+S を押して入力欄に戻してから失敗する（止めないので、退避に残すと user には
-  // 入力欄が空に見える）。Ctrl+S が退避でなくなる設定（keybindings.json で chat:stash を別のキーにする）では見分けられない
-  const confirmSuggestion = (box: string): void => {
-    for (let still = 0; still < DRAFT_WAIT_SEC; ) {
-      // sendKeepingDraft と同じく外の sleep で待つ
-      sleepSeconds(DRAFT_POLL_SEC);
-      still += DRAFT_POLL_SEC;
-      const screen = screenOrExit();
-      if (inputBoxStashed(screen)) refuseRestart(STASHED_REASON, ASK_USER_TO_UNSTASH);
-      const current = inputBoxOf(screen);
-      if (current === null) {
-        refuseRestart("画面の入力欄が読めない（ダイアログなどが出ている）", "user に thread の画面を確かめてもらい、済んだら同じコマンドで送り直してください");
-      }
-      if (inputBoxIsEmpty(current)) return;
-      if (current !== box) refuseRestart("画面の入力欄で user が打っている（中身が変わっている）", ASK_USER_TO_CLEAR);
-    }
-    if (!hostKeys(terminal, "ctrl+s").ok) process.exit(1);
-    const screen = screenOrExit();
-    if (!inputBoxStashed(screen) && inputBoxOf(screen) === box) return;
-    // 退避された（印が読めなくても、入力欄が変われば退避とみる）。押した後の入力欄（2.1.326 からは次の候補が出る）が変わって
-    // いなければ、もう一度押して戻す。変わっていれば人が打ち始めたので、押すと打った分で退避を上書きする
-    const pressed = inputBoxOf(screen);
-    const again = screenOf(terminal);
-    if (again !== null && pressed !== null && inputBoxOf(again) === pressed && hostKeys(terminal, "ctrl+s").ok) {
-      const restored = screenOf(terminal);
-      if (restored !== null && !inputBoxStashed(restored) && inputBoxOf(restored) === box) {
-        refuseRestart(
-          "画面の入力欄に人の書きかけがある（Ctrl+S で退避できたので、claude が出す入力の候補ではない。確かめた後に入力欄へ戻した）",
-          ASK_USER_TO_CLEAR,
-        );
-      }
-    }
-    refuseRestart("画面の入力欄に人の書きかけがあり、確かめるために Ctrl+S で退避した後、入力欄に戻せなかった", ASK_USER_TO_UNSTASH);
-  };
 
   // Chrome を切って動いている claude は、止めてから有効にして再開する。作業中・許可待ちの claude は止めない（引き継ぎと同じ）
   const refuseIfBusy = (): void => {
@@ -425,15 +372,29 @@ function main(args: string[]): void {
   // claude が出した次の入力の候補は、止めて消えてよい
   if (claudeRunning) {
     refuseIfBusy();
-    const screen = screenOf(terminal);
-    if (screen !== null) {
-      if (inputBoxStashed(screen)) refuseRestart(STASHED_REASON, ASK_USER_TO_UNSTASH);
-      const box = inputBoxOf(screen);
-      if (box !== null && !inputBoxIsEmpty(box)) {
-        confirmSuggestion(box);
+    switch (draftBeforeStop(terminal)) {
+      case "clear":
+        break;
+      case "suggestion":
         // 待っている間に、人が送って作業を始めた・許可の確認が出たかもしれない
         refuseIfBusy();
-      }
+        break;
+      case "stashed":
+        refuseRestart(STASHED_REASON, ASK_USER_TO_UNSTASH);
+      case "unreadable":
+        refuseRestart("画面の入力欄が読めない（ダイアログなどが出ている）", "user に thread の画面を確かめてもらい、済んだら同じコマンドで送り直してください");
+      case "typing":
+        refuseRestart("画面の入力欄で user が打っている（中身が変わっている）", ASK_USER_TO_CLEAR);
+      case "draft-restored":
+        refuseRestart(
+          "画面の入力欄に人の書きかけがある（Ctrl+S で退避できたので、claude が出す入力の候補ではない。確かめた後に入力欄へ戻した）",
+          ASK_USER_TO_CLEAR,
+        );
+      case "draft-stashed":
+        refuseRestart("画面の入力欄に人の書きかけがあり、確かめるために Ctrl+S で退避した後、入力欄に戻せなかった", ASK_USER_TO_UNSTASH);
+      case "failed":
+        // 理由は hc が stderr に出している
+        process.exit(1);
     }
     if (!hostKill(terminal, "ignore").ok) {
       reject(

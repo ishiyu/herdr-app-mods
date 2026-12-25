@@ -1,16 +1,18 @@
-// claude が前面で動いている terminal の見分けと、入力欄の読み方（src/lib/claude-terminal.ts）。isClaudeWith・sendNowKeepingDraft は
-// 偽の hc を PATH の先頭に置いて確かめる。bin のコマンドを通した送り方（書きかけの退避）は tests/run.sh の test_send_*・
-// test_report_stashes_*・test_answer_*
+// claude が前面で動いている terminal の見分けと、入力欄の読み方（src/lib/agent/claude-code/ の foreground.ts・input-box.ts・draft.ts）。
+// isClaudeWith・sendNowKeepingDraft は偽の hc を PATH の先頭に置いて確かめる。bin のコマンドを通した送り方（書きかけの退避）は
+// tests/run.sh の test_send_*・test_report_stashes_*・test_answer_*
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeWithIn, inputBoxIsEmpty, inputBoxOf, inputBoxStashed, isClaudeWith, sendNowKeepingDraft } from "../src/lib/claude-terminal.ts";
+import { sendNowKeepingDraft } from "../src/lib/agent/claude-code/draft.ts";
+import { claudeWithIn, isClaudeWith } from "../src/lib/agent/claude-code/foreground.ts";
+import { inputBoxHolds, inputBoxIsEmpty, inputBoxOf, inputBoxStashed, withoutSpaces } from "../src/lib/agent/claude-code/input-box.ts";
 
 // macOS の tmpdir は symlink（/var → /private/var）なので、実パスから始める
 function tempDir(): string {
-  return realpathSync(mkdtempSync(join(tmpdir(), "claude-terminal-")));
+  return realpathSync(mkdtempSync(join(tmpdir(), "claude-code-terminal-")));
 }
 
 const live = (argv: unknown[], extra = {}) => ({ address: "t1", state: "live", foreground: { argv }, ...extra });
@@ -142,6 +144,24 @@ test("退避の印は入力欄の上の罫線のすぐ上の行の右端だけ�
   assert.equal(inputBoxStashed(screen("候補", "   1 new message · draft stashed  ")), true);
   assert.equal(inputBoxStashed(screen("")), false);
   assert.equal(inputBoxStashed(`⏺ 退避の印は draft stashed\n\n${screen("")}`), false);
+});
+
+test("withoutSpaces は IFS の 4 字と NBSP だけを除く", () => {
+  assert.equal(withoutSpaces(" a\tb\nc\rd\u00a0e\u3000f"), "abcde\u3000f");
+});
+
+// claude の画面。入力欄（❯ の行から下の罫線の手前まで）に <入力欄> を置く
+function claudeScreen(box: string): string {
+  return `会話\n──────\n❯\u00a0${box}\n──────\n  ? for shortcuts\n`;
+}
+
+test("inputBoxHolds は、空白を除いた入力欄の中身が本文の末尾と一致するかで見る", () => {
+  assert.equal(inputBoxHolds(claudeScreen("2 行目"), "README を直す\n2 行目"), true);
+  assert.equal(inputBoxHolds(claudeScreen("直す\n  2 行\n  目"), "README を直す\n2 行目"), true);
+  assert.equal(inputBoxHolds(claudeScreen("別の書きかけ"), "README を直す\n2 行目"), false);
+  // 空の入力欄は、どの本文の末尾とも一致するとみなさない
+  assert.equal(inputBoxHolds(claudeScreen(""), "README を直す"), false);
+  assert.equal(inputBoxHolds("入力欄の無い画面", "README を直す"), false);
 });
 
 // sendNowKeepingDraft が hc に渡した引数。1 回 1 行

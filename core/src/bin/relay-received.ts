@@ -7,7 +7,7 @@
 //
 // usage: relay-received <自分の project のフォルダ> <送り元の project のフォルダ> <回送 id> <何の依頼として受け取り、どう進めるかを 1 行で>
 import { resolve } from "node:path";
-import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
+import { isAgentWith, sendKeepingDraft } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { hostSelf } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
@@ -54,7 +54,7 @@ function main(args: string[]): number {
   const target = coordinatorOf(sourceConfig);
 
   // hc send は相手がシェルだと本文をコマンドとして実行させてしまう。terminal が無い・別のプログラムのときも送らない
-  if (target === "" || isClaudeWith(target, `${sourceDir}/coordinator-prompt.md`) !== "running") {
+  if (target === "" || isAgentWith(target, `${sourceDir}/coordinator-prompt.md`) !== "running") {
     reject(
       `送り元の project (${sourceName}) の coordinator が動いていないので、受け取った知らせを送りません（terminal: ${target || "記録なし"}）。知らせは送り元に届きません`,
     );

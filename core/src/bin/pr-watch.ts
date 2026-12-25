@@ -48,8 +48,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { isAgentWith, sendKeepingDraft } from "../lib/agent/agent.ts";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
-import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
 import { usage } from "../lib/cli.ts";
 import { CLOUD_HUB_KEYCHAIN, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
@@ -607,7 +607,7 @@ function main(args: string[]): number {
   const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
   if (
     coordinator !== "" &&
-    isClaudeWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running" &&
+    isAgentWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running" &&
     sendKeepingDraft(
       coordinator,
       `${PR_TAG} 見張りが PR の変化を見つけました。user の指示ではありません。次を user に 1 回で短く伝えてください（thread の片付けや thread への送信は、user に頼まれるまでしない。この会話で自分が取り込んだかマージした PR の「マージされた」は伝えず（片付けの結果は伝える）、変化がそれだけなら「.」だけを返す）: ${text}`,
