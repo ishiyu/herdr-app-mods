@@ -22,7 +22,7 @@ import * as editor from "./editor.ts";
 export type Report = { status: string | null; at: string | null; summary: string | null; detail: string | null; contextTokens: number | null };
 export type ListedThread = {
   id: string; title: string | null; model: string | null; startedAt: string | null; tab: string; group: string; terminal: string | null;
-  summary: string; report: Report | null; question: string | null; questionText: string | null;
+  summary: string; report: Report | null; question: string | null; questionText: string | null; questionPending: boolean;
 };
 export type Listing = { umbrella: string; tabs: Record<string, number>; threads: ListedThread[] };
 
@@ -358,7 +358,8 @@ export class Screen {
     const meta = [thread.model, contextLabel(thread.report?.contextTokens), Number.isNaN(since) ? "" : age(now - since)].filter(Boolean).join(" · ");
     const question = hasQuestion(asThread(thread));
     const sent = question && answerStateFor(this.answerState, asThread(thread))?.kind === "sent";
-    const mark = question ? (sent ? "回答を送信済み" : "質問") : "";
+    // 質問を準備中は、まだ答えるものが無いので質問の赤でなく目立たない色にする
+    const mark = question ? (sent ? "回答を送信済み" : "質問") : thread.questionPending ? "質問を準備中" : "";
     const lead = `${selected ? "›" : " "} ${thread.id} ${mark ? `${mark} ` : ""}`;
     let titleWidth = W - widthOf(lead) - widthOf(meta) - 2;
     const showMeta = titleWidth >= 12;
@@ -367,7 +368,7 @@ export class Screen {
     const dim = selected ? (s: string) => s : c.gray;
     const styledTitle = thread.terminal === null ? dim(title) : selected ? c.bold(title) : title;
     const line1 = (selected ? c.cyan.bold("›") : " ") + " " + dim(thread.id) + " "
-      + (mark ? `${sent ? c.green.bold(mark) : c.red.bold(mark)} ` : "")
+      + (mark ? `${sent ? c.green.bold(mark) : question ? c.red.bold(mark) : selected ? c.bold(mark) : c.gray.bold(mark)} ` : "")
       + styledTitle + (showMeta ? `  ${dim(meta)}` : "");
     // 質問があれば報告の要約より質問の一言を出す（mod と同じ）
     const note = question ? thread.question : thread.summary;

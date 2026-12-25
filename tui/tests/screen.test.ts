@@ -14,7 +14,7 @@ const key = (over = {}) => ({ upArrow: false, downArrow: false, leftArrow: false
 // pj ls --json の thread の 1 件。省いた項目は、報告の無い・質問の無い・動いている thread の値
 const row = (over: Partial<ListedThread> & { id: string; tab: string; group: string; status?: string | null }) => ({
   title: null, model: null, startedAt: "2026-12-05T00:00:00Z", terminal: "a0", status: "idle", summary: "",
-  report: null, question: null, questionText: null, ...over,
+  report: null, question: null, questionText: null, questionPending: false, ...over,
 });
 const report = (status: string, at: string, summary: string) => ({ status, at, summary, detail: null, contextTokens: null });
 const listing = (tabs: Record<string, number>, threads: ListedThread[], umbrella = "") => ({ version: 1, project: P, umbrella, tabs: { 要対応: 0, 作業中: 0, 待ち: 0, 対応完了: 0, ...tabs }, threads });
@@ -163,6 +163,43 @@ test("選んでいない行・見出し・足のヘルプには、選んだ行�
   const moved = selectedLines(s.render(80, 24, NOW).lines);
   assert.equal(moved.length, 2);
   assert.match(moved[0], /t010/);
+});
+
+// needs-you を報告し、coordinator が質問をまだ書いていない行（t004）と、質問のある行（t002）を要対応に並べる
+function pendingScreen(chalk = new Chalk({ level: 0 })) {
+  const s = new Screen({ project: P, chalk });
+  s.setListing(listing({ 要対応: 2 }, [
+    row({ id: "t004", title: "質問を準備中の thread", tab: "要対応", group: "あなた待ち", terminal: "a4", status: "idle",
+      summary: "聞きたいことがある", report: report("needs-you", "2026-12-05T00:50:00Z", "聞きたいことがある"), questionPending: true }),
+    row({ id: "t002", title: "質問のある thread", tab: "要対応", group: "あなた待ち", terminal: "a2", status: "done",
+      report: report("needs-you", "2026-12-05T00:40:00Z", "聞きたい"), question: "t002 の質問: どちらにするか", questionText: QUESTION }),
+  ]));
+  return s;
+}
+
+test("一覧: 質問を準備中の行は id の後に「質問を準備中」を出し、2 行目は報告の要約のまま。質問のある行は「質問」のまま、上の件数には数えない", () => {
+  const s = pendingScreen();
+  const { lines } = text(s);
+  assert.match(lines[0], /^Threads · p +質問 1  2$/);
+  assert.equal(lines[2], "● あなた待ち 2");
+  assert.match(lines[3], /^› t004 質問を準備中 質問を準備中の thread +10m$/);
+  assert.match(lines[4], /^ {4}聞きたいことがある +$/);
+  assert.match(lines[5], /^ {2}t002 質問 質問のある thread +20m$/);
+  // 押したときに開くものは変えない（質問が無いので thread の画面を開く）
+  assert.deepEqual(s.key("", key({ return: true }), NOW), { type: "attach", id: "t004" });
+});
+
+test("一覧: 「質問を準備中」は質問の赤でなく、選んでいない行は灰色の太字、選んだ行は太字（gray を使わない）", () => {
+  const s = pendingScreen(COLOR);
+  s.selected = "t002";
+  let lines = s.render(80, 24, NOW).lines;
+  assert.ok(lines.some((l) => l.includes(COLOR.gray.bold("質問を準備中"))), JSON.stringify(lines));
+  assert.ok(!lines.some((l) => l.includes(COLOR.red.bold("質問を準備中"))), JSON.stringify(lines));
+  s.selected = "t004";
+  lines = s.render(80, 24, NOW).lines;
+  const [first] = selectedLines(lines);
+  assert.ok(first.includes(COLOR.bold("質問を準備中")), JSON.stringify(first));
+  assert.ok(!first.includes(COLOR.gray("x").split("x")[0]), JSON.stringify(first));
 });
 
 test("一覧: 見出しの印は見出しの色で描き、pj ls が知らない見出しなら色を付けずに出す", () => {
