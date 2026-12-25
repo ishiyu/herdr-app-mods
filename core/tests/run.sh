@@ -3035,10 +3035,10 @@ claude_screen() { # <入力欄の本文> [入力欄の上の行]
 count_logged() { # <記録の 1 行に含まれる断片>
   grep -cF -- "$1" "$STUB_LOG"
 }
-# 入力欄が変わらなくなってから退避するまでに読む回数（変わらなくなった回を含む）。値は report が使う agent/src/claude/draft.ts から読む
+# 入力欄が変わらなくなってから退避するまでに読む回数（変わらなくなった回を含む）。値は report が使う中核の送る関数（lib/agent/draft-send.ts）から読む
 reads_until_left_alone() {
   bun -e 'const { DRAFT_WAIT_SEC, DRAFT_POLL_SEC } = await import(process.argv[1]); console.log(DRAFT_WAIT_SEC / DRAFT_POLL_SEC + 1)' \
-    "$BIN/../../../agent/src/claude/draft.ts"
+    "$BIN/../lib/agent/draft-send.ts"
 }
 
 # hc send は入力欄の今の中身の後ろに貼り付けて Enter を押すので、user の書きかけと報告が 1 つの入力で送られていた。
@@ -3124,7 +3124,7 @@ test_send_gives_up_waiting_on_endless_changes() {
   logged '["hc","send","t100","<hc from=\"t900\">[thread t001 done] 直した'"$(detail_note)"'</hc>"]'
   local expected
   expected="$(bun -e 'const { DRAFT_GIVE_UP_SEC, DRAFT_POLL_SEC } = await import(process.argv[1]); console.log(DRAFT_GIVE_UP_SEC / DRAFT_POLL_SEC + 1)' \
-    "$BIN/../../../agent/src/claude/draft.ts")"
+    "$BIN/../lib/agent/draft-send.ts")"
   eq "$expected" "$(count_logged '["hc","read","t100"')" "入力欄を読んだ回数"
 }
 
@@ -3143,7 +3143,8 @@ test_send_keeps_existing_stash() {
   done
 }
 
-# 許可の確認などで止まっている間は、ダイアログにキーを送らない（hc send が断る）
+# 許可の確認などで止まっている間は、ダイアログにキーも本文も送らない。hc send も断るが、それに頼らず中核の送る関数が断る
+# （偽の hc の send は断らない）。報告は report-pending に残して見張りに任せる
 test_send_does_not_press_keys_while_blocked() {
   open_project 2>/dev/null
   start_thread >/dev/null
@@ -3152,8 +3153,11 @@ test_send_does_not_press_keys_while_blocked() {
   got="$(jq '.status = {app: "claude-code", state: "blocked"}' "$STUB_STATE/get-t100.json")"
   printf '%s\n' "$got" > "$STUB_STATE/get-t100.json"
   : > "$STUB_LOG"
-  report_as t900 done "直した" >/dev/null || ng "report が失敗"
+  fails report_as t900 done "直した"
+  [[ "$ERR" == *"t100 は許可の確認などで止まっている（blocked）ので送りませんでした"* ]] || ng "送らなかった理由が出ていない: $ERR"
   not_logged '"keys"'
+  not_logged '"send"'
+  [[ -f "$PROJECT/threads/t001/report-pending" ]] || ng "送らなかった報告を report-pending に残していない"
 }
 
 test_report_accepts_report_md_written_in_place() {
@@ -6041,7 +6045,8 @@ test_message_hands_off_and_stops_running_thread() {
   [[ "$(cat "$PROJECT/threads/t002/brief.md")" != *"動いている thread"* ]] || ng "前の thread を動いている thread に載せた"
 }
 
-# 作業中・許可待ちの claude は止めない（長く動く subagent の作業や、user の許可を待つ操作を失う）。これまでどおり送る
+# 作業中・許可待ちの claude は止めない（長く動く subagent の作業や、user の許可を待つ操作を失う）。作業中ならこれまでどおり送り、
+# 許可待ちなら中核の送る関数が送らずに断る（hc send も断るが、偽の hc の send は断らない）
 test_message_does_not_hand_off_busy_thread() {
   open_project 2>/dev/null
   start_thread >/dev/null
@@ -6051,8 +6056,14 @@ test_message_does_not_hand_off_busy_thread() {
   for state in working blocked; do
     set_status t900 "$state"
     : > "$STUB_LOG"
-    "$BIN/message" "$PROJECT" t001 "続きをお願い" >/dev/null || ng "$state の thread への message が失敗"
-    logged '["hc","send","t900","<hc from=\"t100\">続きをお願い</hc>"]'
+    if [[ "$state" == working ]]; then
+      "$BIN/message" "$PROJECT" t001 "続きをお願い" >/dev/null || ng "$state の thread への message が失敗"
+      logged '["hc","send","t900","<hc from=\"t100\">続きをお願い</hc>"]'
+    else
+      fails "$BIN/message" "$PROJECT" t001 "続きをお願い"
+      [[ "$ERR" == *"t900 は許可の確認などで止まっている（blocked）ので送りませんでした"* ]] || ng "送らなかった理由が出ていない: $ERR"
+      not_logged '"send"'
+    fi
     not_logged '"run"'
     not_logged '"kill"'
   done

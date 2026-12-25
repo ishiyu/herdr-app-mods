@@ -110,7 +110,7 @@ const keepaliveStateFile = `${projectDir}/keepalive-state`;
 //                   Claude Code は止まっている会話の記録も先頭の metadata の行を書き直し、行が増えないまま更新時刻が進む
 //                   （2026-11-17 に、最後の応答の約 41 分後に進んだ）ので、50 分たったかを更新時刻で見ると機会を見送る
 //   cacheSession    cacheDue のときに見ていた会話の id
-//   keepaliveDraft  前の周期に見た、空でない入力欄の中身。次の周期（INTERVAL 秒後。agent/src/claude/draft.ts の DRAFT_WAIT_SEC と同じ
+//   keepaliveDraft  前の周期に見た、空でない入力欄の中身。次の周期（INTERVAL 秒後。lib/agent/draft-send.ts の DRAFT_WAIT_SEC と同じ
 //                   60 秒）にも同じなら、人が書きかけを置いたまま離れたか、入力の候補とみて、退避してから送る
 //   prDue           次に thread の PR を見る時刻。0 なので起動した周期にすぐ見る（coordinator が止まっていた間の変化を拾う）
 const resident = { cacheDue: 0, cacheSession: "", keepaliveDraft: "", prDue: 0 };
@@ -201,7 +201,7 @@ function keepaliveWaiting(chance: Opportunity, reason: string): void {
 // 入力欄が前の周期から変わらなければ Ctrl+S を押してから送る。中身は人の書きかけか、claude が turn の後に出す次の入力の候補
 // （灰色の文字。hc read は色を落とすので見分けられない）。書きかけなら退避され、送った後に claude が入力欄へ戻す。候補なら
 // Ctrl+S は何もせず、hc send の本文は候補とつながらずに届く（2.1.327 で確認）。押す前に見分けられないので、候補でも 1 周期待つ。
-// 押すのは sendKeepingDraft と同じく、入力欄が DRAFT_WAIT_SEC 秒（agent/src/claude/draft.ts）変わらなかったときだけにし、
+// 押すのは sendKeepingDraft と同じく、入力欄が DRAFT_WAIT_SEC 秒（lib/agent/draft-send.ts）変わらなかったときだけにし、
 // 打っている途中の入力欄を消さない。sendKeepingDraft を使わないのは、入力欄が変わり続けると最大 DRAFT_GIVE_UP_SEC 秒この周期を
 // 止め、その後は退避せずに送って書きかけと混ぜるため。人が打っていれば、その人の送信で cache は延びる
 function keepCacheWarm(chance: Opportunity, hours: Hours, now: number, transcript: string): "outside-hours" | "handled" {

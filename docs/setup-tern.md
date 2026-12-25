@@ -24,7 +24,7 @@ Tern で使う形では、coordinator と thread が Tern の terminal で動き
 | hc に頼っていた約束（送り手の印、止めた thread の知らせなど）を中核の持ち物にする | #164（#163 の後） | main に入っている（送り手の印は中核が包み、止める・一覧を開くは host の操作） |
 | Tern 版の host の読み取りと、開いた環境から host を選ぶこと | #156（#164 の後） | main に入っている（`host/src/tern/`） |
 | Tern で thread を起動し、止め、タブから外して動かす | #157 | main に入っている（thread は coordinator のセッションに起動してすぐタブから外す。見張りはブロックを作らずに裏のプロセスで動く）。報告の印を terminal に付ける操作（`hostShowReport`）は、Tern では何もしない（#159。一覧は thread のフォルダの報告の印の変化で読み直す） |
-| Tern の thread へ送る | #158 | 未着手 |
+| Tern の thread へ送る | #158 | main に入っている（許可待ちの相手に送らないことと、書きかけを待って退避することは、host によらず中核の送る関数がする） |
 | 一覧の変化を Tern のイベントから受ける | #159 | main に入っている（Tern で開いた project の一覧を `pj ls --watch` が Tern の events から受ける。`pj ls` は project.json の host で選ぶ） |
 | thread の終了と許可待ちを coordinator に知らせる | #160 | 未着手 |
 | Tern で `pj open` すると coordinator と一覧が並び、一覧から thread の画面を開く | #161 | 未着手 |

@@ -3,7 +3,7 @@
 import type { AgentDriver } from "../../../core/src/lib/agent/agent.ts";
 import { autoMemoryIndexOf } from "./auto-memory.ts";
 import { checkConfigDirOption, claudeConfigDirOf, configEnvOf, putClaudeConfigDir, setClaudeConfigDir, useClaudeConfigOf } from "./config-dir.ts";
-import { draftBeforeStop, pressStash, sendKeepingDraft, sendNowKeepingDraft } from "./draft.ts";
+import { pressStash, STASH_KEY } from "./draft.ts";
 import { claudeWithIn, claudeWithSessionIn, isClaudeWith } from "./foreground.ts";
 import { nextActionsHeadless, summaryHeadless } from "./headless.ts";
 import { inputBoxHolds, inputBoxStateOf, screenOf } from "./input-box.ts";
@@ -56,10 +56,8 @@ export default {
   inputBoxHolds,
   inputBoxStateOf,
   screenOf,
-  draftBeforeStop,
+  stashKey: STASH_KEY,
   pressStash,
-  sendKeepingDraft,
-  sendNowKeepingDraft,
   coordinatorLaunchOf,
   threadModels,
   lightThreadModel,

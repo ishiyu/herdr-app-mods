@@ -335,6 +335,11 @@ test("hostName・hostStopCommand・hostFindCommand は hc の名前と、hc で�
   assert.equal(hostFindCommand("s-1"), "hc ls --label thread.session=s-1");
 });
 
+// hc send・hc keys が人の打鍵の途切れを待つので、中核の送る関数は書きかけが置かれたままのときだけ待つ（いまの送り方を変えない）
+test("sendWaitsForTyping は true", () => {
+  assert.equal(host.sendWaitsForTyping, true);
+});
+
 // 偽の herdr-app。呼ばれた引数をタブ区切りの 1 行で herdr-log に足し、ls には herdr-ls の中身を、do pane.split には新しい pane を返す。
 // herdr-exit-<サブコマンドの 2 つ目>（pane.split・tab.new など）があれば、その中身の終了コードで終わる
 const FAKE_HERDR_APP = `#!/bin/bash

@@ -1,6 +1,6 @@
 // 中核の agent.ts の、画面なしで 1 回動かす操作（要約・次の一手）を頼む agent の選び方と、操作を持たない agent のときの振る舞い。
-// agent.ts は repo の直下の agent/agents.json を読む（いまは両方の操作を持つ claude だけ）ので、使い捨てのフォルダに agent.ts・
-// registry.ts・project-config.ts の写しと、操作を持たない偽の agent（先頭）と持つ偽の agent（2 番目）を登録した agent/agents.json を
+// agent.ts は repo の直下の agent/agents.json を読む（いまは両方の操作を持つ claude だけ）ので、使い捨てのフォルダに agent.ts と
+// それが読み込む中核のファイルの写しと、操作を持たない偽の agent（先頭）と持つ偽の agent（2 番目）を登録した agent/agents.json を
 // 置き、子のプロセスで写しの agent.ts を呼ぶ。Claude Code の実装が渡す claude -p の引数は core/tests/run.sh の
 // test_cleanup_*summar*・test_next_actions_* が見る
 import { test } from "node:test";
@@ -38,8 +38,9 @@ function callWithProject(config: Record<string, unknown>): Record<string, unknow
   mkdirSync(join(repo, "agent/src/plain"), { recursive: true });
   mkdirSync(join(repo, "agent/src/headless"), { recursive: true });
   mkdirSync(join(repo, "project"));
-  copyFileSync(join(LIB, "agent/agent.ts"), join(repo, "core/src/lib/agent/agent.ts"));
-  for (const name of ["registry.ts", "project-config.ts"]) copyFileSync(join(LIB, name), join(repo, "core/src/lib", name));
+  for (const name of ["agent/agent.ts", "agent/draft-send.ts", "registry.ts", "project-config.ts", "host.ts", "sleep.ts"]) {
+    copyFileSync(join(LIB, name), join(repo, "core/src/lib", name));
+  }
   writeFileSync(join(repo, "agent/src/plain/agent.ts"), "export default { IDLE_MIN: 1 };\n");
   writeFileSync(join(repo, "agent/src/headless/agent.ts"), HEADLESS_AGENT);
   writeFileSync(

@@ -87,6 +87,9 @@ function hostScreen(terminal: string): { ok: true; screen: string } | HostFailur
   return code === 0 ? { ok: true, screen: stdout } : { ok: false, code };
 }
 
+// hc send は人の書きかけがあると最後の打鍵から hc の draft_wait まで待ち、hc keys は人が 3 秒ほど打たなければ押す
+const sendWaitsForTyping = true;
+
 function hostKeys(terminal: string, key: string): HostDone {
   return done(hc(["keys", terminal, key], "ignore").code);
 }
@@ -402,6 +405,7 @@ export default {
   hostGet,
   hostStatus,
   hostScreen,
+  sendWaitsForTyping,
   hostKeys,
   hostSend,
   hostWait,

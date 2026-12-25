@@ -1,14 +1,14 @@
-// claude が前面で動いている terminal の見分けと、入力欄の読み方（agent/src/claude/ の foreground.ts・input-box.ts・draft.ts）。
-// isClaudeWith・sendNowKeepingDraft は偽の hc を PATH の先頭に置いて確かめる。bin のコマンドを通した送り方（書きかけの退避）は
-// core/tests/run.sh の test_send_*・test_report_stashes_*・test_answer_*
+// claude が前面で動いている terminal の見分けと、入力欄の読み方と退避のキー（agent/src/claude/ の foreground.ts・input-box.ts・draft.ts）。
+// isClaudeWith・inputBoxStateOf・pressStash は偽の hc を PATH の先頭に置いて確かめる。書きかけを退避して送る手順は中核の
+// core/tests/draft-send.test.ts、bin のコマンドを通した送り方は core/tests/run.sh の test_send_*・test_report_stashes_*・test_answer_*
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sendNowKeepingDraft } from "../src/claude/draft.ts";
+import { pressStash, STASH_KEY } from "../src/claude/draft.ts";
 import { claudeWithIn, isClaudeWith } from "../src/claude/foreground.ts";
-import { inputBoxHolds, inputBoxIsEmpty, inputBoxOf, inputBoxStashed, withoutSpaces } from "../src/claude/input-box.ts";
+import { inputBoxHolds, inputBoxIsEmpty, inputBoxOf, inputBoxStashed, inputBoxStateOf, withoutSpaces } from "../src/claude/input-box.ts";
 
 // macOS の tmpdir は symlink（/var → /private/var）なので、実パスから始める
 function tempDir(): string {
@@ -164,46 +164,42 @@ test("inputBoxHolds は、空白を除いた入力欄の中身が本文の末尾
   assert.equal(inputBoxHolds("入力欄の無い画面", "README を直す"), false);
 });
 
-// sendNowKeepingDraft が hc に渡した引数。1 回 1 行
+// 偽の hc に渡した引数。1 回 1 行
 function calls(): string[] {
   return existsSync(join(fake, "calls")) ? readFileSync(join(fake, "calls"), "utf8").trimEnd().split("\n") : [];
 }
-// coordinator の claude が t1 で動き、状態が state（省けば状態が無い）、画面が text の形にする
-function coordinator(text: string, state?: string): void {
-  const status = state === undefined ? {} : { status: { app: "claude-code", state } };
-  writeFileSync(join(fake, "get-t1.json"), JSON.stringify(live(["claude"], status)));
-  writeFileSync(join(fake, "screen"), `${text}\n`);
-}
+const showScreen = (text: string) => writeFileSync(join(fake, "screen"), `${text}\n`);
 
-test("sendNowKeepingDraft は許可の確認で止まった相手に、キーも本文も送らずに blocked を返す", () => {
-  coordinator(screen("書きかけ"), "blocked");
-  assert.equal(sendNowKeepingDraft("t1", "t001 は A"), "blocked");
-  assert.deepEqual(calls(), ["get t1 --json"]);
+// 中核の送る関数（core/src/lib/agent/draft-send.ts）は、退避の印があっても印の下の入力欄の中身どうしを比べて、退避した後に
+// 人が打ち始めたかを見分ける
+test("inputBoxStateOf は画面を 1 回読み、退避の印があっても印の下の入力欄の中身を返す", () => {
+  showScreen(screen("候補", "   1 new message · draft stashed"));
+  assert.deepEqual(inputBoxStateOf("t1"), { kind: "stashed", box: "❯\u00a0候補" });
+  assert.deepEqual(calls(), ["read t1 --lines 0"]);
+  showScreen(screen("", "                                      › stashed"));
+  assert.deepEqual(inputBoxStateOf("t1"), { kind: "stashed", box: "❯\u00a0" });
+  showScreen(screen("書きかけ"));
+  assert.deepEqual(inputBoxStateOf("t1"), { kind: "filled", box: "❯\u00a0書きかけ" });
+  showScreen(screen(""));
+  assert.deepEqual(inputBoxStateOf("t1"), { kind: "empty" });
+  showScreen("❯ 入力中\nまだ罫線が無い");
+  assert.deepEqual(inputBoxStateOf("t1"), { kind: "unreadable", readFailed: false });
+  // 退避の印は入力欄より先に見る
+  showScreen("   1 new message · draft stashed\n────────────────────\n❯\u00a0書きかけ\nまだ下の罫線が無い");
+  assert.deepEqual(inputBoxStateOf("t1"), { kind: "stashed", box: null });
+  writeFileSync(join(fake, "read-error"), "");
+  assert.deepEqual(inputBoxStateOf("t1"), { kind: "unreadable", readFailed: true });
 });
 
-test("sendNowKeepingDraft は入力欄に書きかけか候補があれば、待たずに Ctrl+S を 1 回押してから送る", () => {
-  coordinator(screen("書きかけ"), "idle");
-  assert.equal(sendNowKeepingDraft("t1", "t001 は A"), "sent");
-  assert.deepEqual(calls(), ["get t1 --json", "read t1 --lines 0", "keys t1 ctrl+s", "send t1 t001 は A"]);
-});
-
-test("sendNowKeepingDraft は退避が既にある・入力欄が空・入力欄が見えないときは押さずに送る", () => {
-  for (const text of [screen("書きかけ", "   1 new message · draft stashed"), screen(""), screen("Press up to edit queued messages"), "❯ 入力中\nまだ罫線が無い"]) {
-    rmSync(join(fake, "calls"), { force: true });
-    coordinator(text);
-    assert.equal(sendNowKeepingDraft("t1", "t001 は A"), "sent", text);
-    assert.deepEqual(calls(), ["get t1 --json", "read t1 --lines 0", "send t1 t001 は A"], text);
-  }
-});
-
-test("sendNowKeepingDraft は hc の状態・画面・キー・送信のどれかが失敗したら failed を返し、その後の hc を呼ばない", () => {
-  const steps = ["get t1 --json", "read t1 --lines 0", "keys t1 ctrl+s", "send t1 t001 は A"];
-  for (const [i, failure] of ["get-error", "read-error", "keys-error", "send-error"].entries()) {
-    rmSync(join(fake, "calls"), { force: true });
-    coordinator(screen("書きかけ"));
-    writeFileSync(join(fake, failure), "");
-    assert.equal(sendNowKeepingDraft("t1", "t001 は A"), "failed", failure);
-    assert.deepEqual(calls(), steps.slice(0, i + 1), failure);
-    rmSync(join(fake, failure));
-  }
+test("退避のキーは Ctrl+S で、pressStash はそれを押してから画面を読み直し、退避の印で書きかけか候補かを返す", () => {
+  assert.equal(STASH_KEY, "ctrl+s");
+  showScreen(screen("", "   draft stashed"));
+  assert.equal(pressStash("t1"), "stashed");
+  assert.deepEqual(calls(), ["keys t1 ctrl+s", "read t1 --lines 0"]);
+  showScreen(screen("候補"));
+  assert.equal(pressStash("t1"), "suggestion");
+  writeFileSync(join(fake, "read-error"), "");
+  assert.equal(pressStash("t1"), "unread");
+  writeFileSync(join(fake, "keys-error"), "");
+  assert.equal(pressStash("t1"), "failed");
 });
