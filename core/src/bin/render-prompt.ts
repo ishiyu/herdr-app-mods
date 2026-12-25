@@ -58,14 +58,16 @@ function partValueOf(mark: string, key: string, arg: string | undefined, terms: 
   throw new Error(`prompt の雛形に知らない印 ${mark} があります`);
 }
 
-// 雛形の agent の語の印（{agent:<キー>}・{agent:<キー>:<引数>}）を terms の値に、{monitor_lines} を含む行を監視の部品が返す行
+// 雛形の agent の語の印（{agent:<キー>}・{agent:<キー>:<引数>}）を terms の値に、{monitor_lines} だけの行を監視の部品が返す行
 // （改行でつなぐ）にする。印だけの行（前後の空白を除くと印 1 つ）が空になったら、その行を書かない。文の途中の印は空の値なら空になる。
+// {monitor_lines} の行はまるごと置き換わるので、ほかの文と同じ行にあれば、その文を黙って消さないよう投げる。
 // 部品の登録を読めない・部品が投げたときは、理由を stderr に 1 行出して {monitor_lines} の行を書かずに進む（登録を読めなくても
 // coordinator は開く。open の監視の常駐と同じ）。monitorLines は差し替えて確かめるための引数
 export function expandPartMarks(text: string, terms: AgentTerms = agentTerms, monitorLines: () => string[] = monitorPromptLines): string {
   const kept: string[] = [];
   for (const line of text.split("\n")) {
     if (line.includes(MONITOR_LINES)) {
+      if (line.trim() !== MONITOR_LINES) throw new Error(`prompt の雛形の ${MONITOR_LINES} が、ほかの文と同じ行にあります: ${line}`);
       let lines: string[];
       try {
         lines = monitorLines();

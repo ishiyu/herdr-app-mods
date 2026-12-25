@@ -269,6 +269,9 @@ test("印だけの行の値が空ならその行を書かず、文の途中の�
 test("{monitor_lines} の行は部品が返す行を改行でつないだものにし、1 つも無ければ行を書かない", () => {
   assert.equal(expandPartMarks("a\n{monitor_lines}\nb", fakeTerms, () => ["- 一つ目", "- 二つ目"]), "a\n- 一つ目\n- 二つ目\nb");
   assert.equal(expandPartMarks("a\n{monitor_lines}\nb", fakeTerms, () => []), "a\nb");
+  // 行の前後の空白は印だけの行に数える。ほかの文と同じ行にあれば、その文を黙って消さずに投げる
+  assert.equal(expandPartMarks("a\n  {monitor_lines}\nb", fakeTerms, () => ["- 一つ目"]), "a\n- 一つ目\nb");
+  assert.throws(() => expandPartMarks("- 次の知らせ: {monitor_lines}", fakeTerms, () => ["- 一つ目"]), /ほかの文と同じ行にあります/);
 });
 
 test("監視の部品の登録を読めなければ、理由を stderr に 1 行出して {monitor_lines} の行を書かずに進む", (t) => {
