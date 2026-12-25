@@ -5,9 +5,13 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { coordinatorLaunchOf, shellWord, threadEffort, threadLaunchSettings } from "../src/claude/launch.ts";
+import { coordinatorLaunchOf, lightThreadModel, shellWord, threadEffort, threadLaunchArgv, threadLaunchSettings, threadModels } from "../src/claude/launch.ts";
 
 const CLAUDE = fileURLToPath(new URL("../src/claude/", import.meta.url)).replace(/\/$/, "");
+
+function pluginDirs(args: string[]): string[] {
+  return args.flatMap((arg, i) => (arg === "--plugin-dir" ? [args[i + 1]] : []));
+}
 
 test("shellWord は、シェルが 1 語として読んで元のパスに戻る文字列を返す", () => {
   // ふつうのパス（worktree の = を含む）は printf '%q' と同じくそのまま
@@ -19,6 +23,14 @@ test("shellWord は、シェルが 1 語として読んで元のパスに戻る�
   assert.equal(echoed.stdout, odd);
 });
 
+test("threadModels は start の既定の opus を先頭に opus と sonnet を返し、lightThreadModel はそのうちの sonnet", () => {
+  assert.deepEqual(threadModels(), ["opus", "sonnet"]);
+  assert.equal(lightThreadModel(), "sonnet");
+  // 返した配列を呼び出し側が変えても、次に返す値は変わらない
+  threadModels().push("haiku");
+  assert.deepEqual(threadModels(), ["opus", "sonnet"]);
+});
+
 test("threadLaunchSettings の hook の command は Claude の実装の hooks/ の入口を指し、入口は実行できる", () => {
   const settings = threadLaunchSettings({ bin: "/m/bin", allowedCommands: ["report"], otelAttributes: "a=b", connectorsOff: false });
   const hooks = settings.hooks as Record<string, { hooks: { type: string; command: string }[] }[]>;
@@ -27,6 +39,23 @@ test("threadLaunchSettings の hook の command は Claude の実装の hooks/ �
   for (const name of ["prompt-submitted", "turn-stopped"]) accessSync(`${CLAUDE}/hooks/${name}`, constants.X_OK);
   // 許可の規則は中核の bin のまま
   assert.deepEqual(settings.permissions, { allow: ["Bash(/m/bin/report *)"] });
+});
+
+test("threadLaunchArgv は Claude の実装の defer-artifact を --plugin-dir に渡す", () => {
+  const argv = threadLaunchArgv({
+    configEnv: [],
+    model: "opus",
+    effort: "high",
+    chrome: false,
+    lean: false,
+    display: "demo/t001 x",
+    promptFile: "/p/system-prompt.md",
+    settings: {},
+    session: "s-1",
+    resume: false,
+    message: "m",
+  });
+  assert.deepEqual(pluginDirs(argv), [`${CLAUDE}/defer-artifact`]);
 });
 
 test("threadEffort は opus と sonnet に high を返し、知らない model では投げる", () => {
@@ -47,8 +76,6 @@ test("coordinatorLaunchOf は project のフォルダで claude を起動し、�
     skillSettings: {},
     display: "project:demo",
     promptFile: "/r/.local/local-projects/demo/coordinator-prompt.md",
-    commandsPluginDir: "/r/.local/local-projects/demo/coordinator-plugin",
-    mod: "/m",
     resume: false,
   };
   const fresh = coordinatorLaunchOf(base);
@@ -57,6 +84,8 @@ test("coordinatorLaunchOf は project のフォルダで claude を起動し、�
   assert.deepEqual(fresh.setEnv, []);
   assert.deepEqual(fresh.unsetEnv, ["CLAUDE_CONFIG_DIR"]);
   assert.equal(fresh.args.includes("--continue"), false);
+  // command の plugin は project のフォルダの coordinator-plugin（既存の project のため名前を変えない）、Artifact の plugin は実装の置き場
+  assert.deepEqual(pluginDirs(fresh.args), ["/r/.local/local-projects/demo/coordinator-plugin", `${CLAUDE}/defer-artifact`]);
   const resumed = coordinatorLaunchOf({ ...base, configDir: "/sub", resume: true });
   assert.deepEqual(resumed.setEnv, [["CLAUDE_CONFIG_DIR", "/sub"]]);
   assert.deepEqual(resumed.unsetEnv, []);

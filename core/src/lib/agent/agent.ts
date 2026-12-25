@@ -65,7 +65,8 @@ export type AgentDriver = {
   rememberThreadSkillNames(session: string, offset: number): boolean;
   threadSkillNamesSeenFile(): string;
   withKeptSkills(settings: Record<string, unknown>, keepFile: string, workDir: string, what: string, stopped: string): Record<string, unknown> | null;
-  withThreadSkills(settings: Record<string, unknown>, dir: string, templates: string): Record<string, unknown> | null;
+  withThreadSkills(settings: Record<string, unknown>, dir: string): Record<string, unknown> | null;
+  coordinatorSkillsTemplate(): string;
   // prompt cache。最後の応答から IDLE_MIN 分たったら延ばし、LATEST_MIN 分を過ぎたら送らない
   IDLE_MIN: number;
   LATEST_MIN: number;
@@ -84,6 +85,12 @@ export type AgentDriver = {
   pressStash(terminal: string): "failed" | "unread" | "stashed" | "suggestion";
   sendKeepingDraft(terminal: string, text: string, wait?: number): boolean;
   sendNowKeepingDraft(terminal: string, text: string): "sent" | "blocked" | "failed";
+  // project のフォルダに置く、agent が読むファイル
+  putAgentConfigDir(config: Record<string, unknown>, dir: string): void;
+  writeProjectInstructions(projectDir: string, name: string): void;
+  writeCoordinatorCommands(projectDir: string, commands: { name: string; text: string }[]): void;
+  // 送り先で読めなくなる、agent の一時フォルダを指す行か
+  pointsToAgentScratch(line: string, uid: number): boolean;
   // thread と coordinator の起動
   coordinatorLaunchOf(o: {
     configDir: string;
@@ -95,10 +102,10 @@ export type AgentDriver = {
     skillSettings: Record<string, unknown>;
     display: string;
     promptFile: string;
-    commandsPluginDir: string;
-    mod: string;
     resume: boolean;
   }): AgentLaunch;
+  threadModels(): string[];
+  lightThreadModel(): string;
   threadEffort(model: string): string;
   threadLaunchArgv(o: {
     configEnv: string[];
@@ -109,7 +116,6 @@ export type AgentDriver = {
     display: string;
     promptFile: string;
     settings: Record<string, unknown>;
-    mod: string;
     session: string;
     resume: boolean;
     message: string;
@@ -188,8 +194,28 @@ export function withKeptSkills(
   return driver.withKeptSkills(settings, keepFile, workDir, what, stopped);
 }
 
-export function withThreadSkills(settings: Record<string, unknown>, dir: string, templates: string): Record<string, unknown> | null {
-  return driver.withThreadSkills(settings, dir, templates);
+export function withThreadSkills(settings: Record<string, unknown>, dir: string): Record<string, unknown> | null {
+  return driver.withThreadSkills(settings, dir);
+}
+
+export function coordinatorSkillsTemplate(): string {
+  return driver.coordinatorSkillsTemplate();
+}
+
+export function putAgentConfigDir(config: Record<string, unknown>, dir: string): void {
+  driver.putAgentConfigDir(config, dir);
+}
+
+export function writeProjectInstructions(projectDir: string, name: string): void {
+  driver.writeProjectInstructions(projectDir, name);
+}
+
+export function writeCoordinatorCommands(projectDir: string, commands: { name: string; text: string }[]): void {
+  driver.writeCoordinatorCommands(projectDir, commands);
+}
+
+export function pointsToAgentScratch(line: string, uid: number): boolean {
+  return driver.pointsToAgentScratch(line, uid);
 }
 
 export function lastRequestCacheOf(transcript: string): { ttl: string; apiError: boolean } | null {
@@ -246,6 +272,14 @@ export function sendNowKeepingDraft(terminal: string, text: string): "sent" | "b
 
 export function coordinatorLaunchOf(o: Parameters<AgentDriver["coordinatorLaunchOf"]>[0]): AgentLaunch {
   return driver.coordinatorLaunchOf(o);
+}
+
+export function threadModels(): string[] {
+  return driver.threadModels();
+}
+
+export function lightThreadModel(): string {
+  return driver.lightThreadModel();
 }
 
 export function threadEffort(model: string): string {

@@ -2,13 +2,14 @@
 // 中の名前は Claude Code の語のまま残し、約束（AgentDriver）の agent によらない名前にここで対応させる
 import type { AgentDriver } from "../../../core/src/lib/agent/agent.ts";
 import { autoMemoryIndexOf } from "./auto-memory.ts";
-import { checkConfigDirOption, claudeConfigDirOf, configEnvOf, setClaudeConfigDir, useClaudeConfigOf } from "./config-dir.ts";
+import { checkConfigDirOption, claudeConfigDirOf, configEnvOf, putClaudeConfigDir, setClaudeConfigDir, useClaudeConfigOf } from "./config-dir.ts";
 import { draftBeforeStop, pressStash, sendKeepingDraft, sendNowKeepingDraft } from "./draft.ts";
 import { claudeWithIn, claudeWithSessionIn, isClaudeWith } from "./foreground.ts";
 import { inputBoxHolds, inputBoxStateOf, screenOf } from "./input-box.ts";
-import { coordinatorLaunchOf, threadEffort, threadLaunchArgv, threadLaunchSettings } from "./launch.ts";
+import { coordinatorLaunchOf, lightThreadModel, threadEffort, threadLaunchArgv, threadLaunchSettings, threadModels } from "./launch.ts";
 import { IDLE_MIN, LATEST_MIN, lastRequestCacheOf } from "./prompt-cache.ts";
-import { scratchpadOf } from "./scratchpad.ts";
+import { coordinatorSkillsTemplate, writeCoordinatorCommands, writeProjectInstructions } from "./project-files.ts";
+import { pointsToClaudeScratch, scratchpadOf } from "./scratchpad.ts";
 import { rememberThreadSkillNames, threadSkillNamesSeenFile, withKeptSkills, withThreadSkills } from "./skill-overrides.ts";
 import {
   contextTokensOf,
@@ -37,6 +38,11 @@ export default {
   threadSkillNamesSeenFile,
   withKeptSkills,
   withThreadSkills,
+  coordinatorSkillsTemplate,
+  putAgentConfigDir: putClaudeConfigDir,
+  writeProjectInstructions,
+  writeCoordinatorCommands,
+  pointsToAgentScratch: pointsToClaudeScratch,
   IDLE_MIN,
   LATEST_MIN,
   lastRequestCacheOf,
@@ -53,6 +59,8 @@ export default {
   sendKeepingDraft,
   sendNowKeepingDraft,
   coordinatorLaunchOf,
+  threadModels,
+  lightThreadModel,
   threadEffort,
   threadLaunchArgv,
   threadLaunchSettings,

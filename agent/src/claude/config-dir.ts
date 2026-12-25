@@ -20,6 +20,13 @@ export function claudeConfigDirOf(projectDir: string): string {
   return jqRawOrEmpty(readProjectConfig(`${projectDir}/project.json`).claudeConfigDir);
 }
 
+// project.json の設定（書く前の値）に、bin/open の --config-dir で受けた設定フォルダを書く。空（既定のアカウント）なら欄を消す。
+// 既にある欄は位置を変えず、無い欄は末尾に足す
+export function putClaudeConfigDir(config: Record<string, unknown>, dir: string): void {
+  if (dir === "") delete config.claudeConfigDir;
+  else config.claudeConfigDir = dir;
+}
+
 // project が設定フォルダを持つなら、このコマンドと子の環境の CLAUDE_CONFIG_DIR にする。会話の記録（transcript.ts の transcriptOf）を
 // project の claude が書くフォルダで引き、子のコマンドを同じアカウントで動かすため。持たない project では環境に触れない
 export function useClaudeConfigOf(projectDir: string): void {
