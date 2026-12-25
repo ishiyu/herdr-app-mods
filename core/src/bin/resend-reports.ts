@@ -7,7 +7,7 @@
 //
 // report-pending は 3 行: 報告の時刻（status.json の at）・報告した thread の terminal・coordinator に送る 1 行。
 // status.json の at と違う（その後に次の報告をした）か、引き継ぎで superseded になった報告は、送らずに消す。
-// 本文は bin/message と同じく自分で <hc from="<thread の terminal>"> で包み、hc には包ませない（hostSendUnsigned）。
+// 本文は bin/report と同じく <hc from="<thread の terminal>"> で包む（lib/sender-mark.ts の signedBy）。
 // coordinator には、thread が自分で送ったときと同じ形で届く。
 //
 // usage: resend-reports <project のフォルダ> [<thread の id>]
@@ -19,9 +19,9 @@ import { isAgentWith, sendKeepingDraft } from "../lib/agent/agent.ts";
 import { usage } from "../lib/cli.ts";
 import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
 import { visibleNames } from "../lib/fs-glob.ts";
-import { hostSendUnsigned } from "../lib/host.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { compareCodePoints, jqField, jqRawOrEmpty } from "../lib/jq.ts";
+import { signedBy } from "../lib/sender-mark.ts";
 
 const PENDING_NAME = "report-pending";
 
@@ -67,7 +67,6 @@ function main(args: string[]): number {
   }
   if (files.length === 0) return 0;
 
-  hostSendUnsigned();
   const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
   const ready = coordinator !== "" && isAgentWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running";
   let failed = false;
@@ -86,7 +85,10 @@ function main(args: string[]): number {
       continue;
     }
     const recorded = localHourMinute(parseUtcStamp(at));
-    const text = `<hc from="${terminal}">${line} [local-projects] この報告は ${recorded} に記録したもので、coordinator が許可の確認などで止まっていて送れなかったため、後から送り直しました</hc>`;
+    const text = signedBy(
+      terminal,
+      `${line} [local-projects] この報告は ${recorded} に記録したもので、coordinator が許可の確認などで止まっていて送れなかったため、後から送り直しました`,
+    );
     if (sendKeepingDraft(coordinator, text)) {
       rmSync(file, { force: true });
       console.log(`${id} の報告（${recorded} に記録）を coordinator (${coordinator}) に送りました`);

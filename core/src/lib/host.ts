@@ -6,17 +6,33 @@
 // <terminal> は host が付ける番号（hc なら t7）で、project.json の coordinator.terminal と thread.json の terminal に入る。
 // 失敗の理由は host のコマンドが stderr に出したものをそのまま通す（呼び出し側が捨てると決めた所だけ捨てる）
 import { type ChildProcess, type ChildProcessByStdio, spawn, spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { constants } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
-import { CHILD_MAX_BUFFER } from "./child-process.ts";
+import { fileURLToPath } from "node:url";
+import { CHILD_MAX_BUFFER, spawnFailure } from "./child-process.ts";
 import { jqRawOrEmpty } from "./jq.ts";
 
 // 起動した thread の terminal に付ける、会話の id の印の名前。hostLaunch が付け、hostFind が探す
 export const HOST_SESSION_LABEL = "thread.session";
-// host の実装の名前。host に問い合わせられなかったことを記録に残すときの理由に使う（thread-keepalive の keepalive-state の
-// waiting-hc と keepalive.log の理由の列。古いコードの見張りと共有する形なので、host を替えても値は変えない）
-export const HOST_NAME = "hc";
+
+// host の実装の名前。利用者向けの文と、host に問い合わせられなかったことを記録に残すときの理由に使う（thread-keepalive の
+// keepalive-state の waiting-hc と keepalive.log の理由の列。古いコードの見張りと共有する形なので、hc では値を変えない）
+export function hostName(): string {
+  return "hc";
+}
+
+// terminal の中のプログラムを止めるよう利用者に案内するコマンド
+export function hostStopCommand(terminal: string): string {
+  return `hc kill ${terminal}`;
+}
+
+// 会話の id の印（hostLaunch が付ける）で terminal を探すよう利用者に案内するコマンド
+export function hostFindCommand(session: string): string {
+  return `hc ls --label ${HOST_SESSION_LABEL}=${session}`;
+}
 
 // host のコマンドが失敗したときの終了コード。hostGet の 3 は terminal が無いこと
 export type HostFailure = { ok: false; code: number };
@@ -28,8 +44,13 @@ export type ListTerminal = { address: string; state: string; status: string | nu
 type Stream = "pipe" | "ignore" | "inherit";
 
 // bash の関数と同じく、stdin は呼び出し元のものを渡す（hostAttach は user の打鍵を読む）
-function hc(args: string[], stdout: Stream, stderr: Exclude<Stream, "pipe"> = "inherit"): { code: number; stdout: string } {
-  const result = spawnSync("hc", args, { stdio: ["inherit", stdout, stderr], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER });
+function hc(
+  args: string[],
+  stdout: Stream,
+  stderr: Exclude<Stream, "pipe"> = "inherit",
+  env: NodeJS.ProcessEnv = process.env,
+): { code: number; stdout: string } {
+  const result = spawnSync("hc", args, { stdio: ["inherit", stdout, stderr], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER, env });
   if (result.error) throw result.error;
   // bash と同じく、signal で終わったら 128 + 番号
   const code = result.status ?? 128 + (constants.signals[result.signal as NodeJS.Signals] ?? 0);
@@ -48,11 +69,6 @@ export function hostSelf(): string | null {
     return null;
   }
   return self;
-}
-
-// これより後の hostSend で、送り手の印（<hc from="...">）を host に付けさせない。これより後に起動する hc の子の環境から外す
-export function hostSendUnsigned(): void {
-  delete process.env.HC_TERMINAL_ID;
 }
 
 // terminal の様子の JSON の文字列。呼び出し側が読む欄は _host.sh の host_get の説明のとおり（.state・.cwd・.status.state・
@@ -89,10 +105,14 @@ export function hostKeys(terminal: string, key: string): HostDone {
 }
 
 // 本文を貼り付けて Enter を押す。人の書きかけがあれば、最後の打鍵から DRAFT_WAIT_SEC 秒（agent/claude-code/draft.ts）まで待つ。
-// 許可の確認などで止まっている（blocked）相手には送らずに失敗する。wait を渡すと、送ったターンが終わるのをその秒数まで待つ
+// 許可の確認などで止まっている（blocked）相手には送らずに失敗する。wait を渡すと、送ったターンが終わるのをその秒数まで待つ。
+// 本文は包まずにそのまま届ける。送り手の印が要る本文は、呼び出し側が sender-mark.ts の signedBy で包んでから渡す。
+// hc send は送り手の HC_TERMINAL_ID があると本文を <hc from> で包むので、hc send の子の環境からだけ外す（hc run で外すと
+// hc が親を記録せず、終了・許可待ちの知らせが coordinator に届かなくなる）
 export function hostSend(terminal: string, text: string, wait?: number): HostDone {
   const args = wait === undefined ? ["send", terminal, text] : ["send", "--wait", "--timeout", String(wait), terminal, text];
-  return done(hc(args, "ignore").code);
+  const { HC_TERMINAL_ID: _, ...env } = process.env;
+  return done(hc(args, "ignore", "inherit", env).code);
 }
 
 // agent が作業を終えるか止まるまで、<秒> を上限に待つ
@@ -267,22 +287,22 @@ export function hostRemove(terminal: string): HostDone {
 
 // host のコマンドの stdout と stderr を受け、失敗したときだけ返す（うまくいったときの出力は捨てる）。stdout に流すと、hc kill が
 // stdout に書く止めた terminal の JSON が、呼び出し側（cleanup）の出力に混ざるため。出力は $(… 2>&1) と同じく末尾の改行を落とす。
-// stdout と stderr は別のパイプで受けるので、stdout の後に stderr を並べる（出た順は保たない）。caller は hostKillCaptured の説明のとおり
+// stdout と stderr は別のパイプで受けるので、stdout の後に stderr を並べる（出た順は保たない）
 export type HostCaptured = { ok: true } | { ok: false; code: number; output: string };
-function hcCaptured(args: string[], caller?: string): HostCaptured {
-  const env = caller === undefined || caller === "" ? process.env : { ...process.env, HC_TERMINAL_ID: caller };
+function hcCaptured(args: string[], env: NodeJS.ProcessEnv = process.env): HostCaptured {
   const result = spawnSync("hc", args, { stdio: ["inherit", "pipe", "pipe"], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER, env });
   if (result.error) throw result.error;
   const code = result.status ?? 128 + (constants.signals[result.signal as NodeJS.Signals] ?? 0);
   return code === 0 ? { ok: true } : { ok: false, code, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.replace(/\n+$/, "") };
 }
 
-// hostKill と同じく中のプログラムを終わらせ、失敗したら host の出力を返す。
-// caller は、hc に呼び出し元とみなさせる terminal（この 1 回の hc kill の HC_TERMINAL_ID）。hc は呼び出し元を HC_TERMINAL_ID で決め、
-// 親が自分で止めた子の終了だけを親に「exited」と知らせない。止める terminal の親を渡すと、ほかの terminal から止めても
-// 親が止めた扱いになり、親に知らせが届かない。省けば（空の文字列も）、このコマンドの環境のまま呼ぶ
-export function hostKillCaptured(terminal: string, caller?: string): HostCaptured {
-  return hcCaptured(["kill", terminal], caller);
+// terminal の中のプログラムを終わらせる。止めたのは coordinator として扱い、host が親に知らせを出すなら出させない。
+// 失敗したら host の出力を返す。
+// hc は呼び出し元を HC_TERMINAL_ID で決め、親が自分で止めた子の終了だけを親に「exited」と知らせないので、この 1 回の hc kill の
+// HC_TERMINAL_ID を coordinator にする（process.env は変えない）。coordinator が空（project に記録が無い）なら、このコマンドの
+// 環境のまま呼ぶ
+export function hostKillQuietly(terminal: string, coordinator: string): HostCaptured {
+  return hcCaptured(["kill", terminal], coordinator === "" ? process.env : { ...process.env, HC_TERMINAL_ID: coordinator });
 }
 
 // hostRemove と同じく終わった terminal を消し、失敗したら host の出力を返す
@@ -297,6 +317,49 @@ export function hostRemoveCaptured(terminal: string): HostCaptured {
 // 印のファイルを変えてから呼ぶ
 export function hostShowReport(terminal: string, status = "", at = ""): HostDone {
   return done(hc(["label", terminal, `report=${status}`, `report.at=${at}`], "ignore").code);
+}
+
+// hc の実装が呼ぶ Herdr の画面の側のプログラム（<repo>/herdr-mod/src/bin/）の repo。物理のパスで決める。symlink を通したパス
+// （core/src への symlink）から呼んでも、このファイルの実体から 3 つ上をたどる
+function repoDir(): string {
+  return resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "../../..");
+}
+
+// coordinator の隣に thread の一覧を開き、開いた pane の番号を返す。開かなかった・開けなかったら理由を stderr に出して null。
+// previousPane は前に開いた一覧の pane（無ければ空）で、残っていると 2 枚になるので閉じさせる。
+// hc の実装では、一覧を開けるのは Herdr アプリの terminal の中（HERDR_SESSION がある）だけ
+export function hostOpenList(projectDir: string, coordinator: string, previousPane: string): string | null {
+  if ((process.env.HERDR_SESSION ?? "") === "") {
+    console.error("Herdr アプリの terminal の外なので、thread の一覧は開きません");
+    return null;
+  }
+  const opened = spawnSync(join(repoDir(), "herdr-mod/src/bin/open-list"), [projectDir, coordinator, previousPane], {
+    stdio: ["inherit", "pipe", "inherit"],
+    encoding: "utf8",
+  });
+  if (opened.error !== undefined) {
+    console.error(`thread の一覧の pane を開く open-list を起動できません: ${spawnFailure(opened)}`);
+    return null;
+  }
+  // 開けなかった理由は open-list が stderr に出す
+  return opened.status === 0 ? opened.stdout.replace(/\n+$/, "") : null;
+}
+
+// project の進み具合のタブを開き、終了コードを返す。開く先が無いだけなら理由を stderr に出して 0。name は project の名前。
+// hc の実装では、タブを開けるのは Herdr アプリの terminal の中（HERDR_SESSION がある）だけ
+export function hostOpenOverview(projectDir: string, name: string): number {
+  if (!process.env.HERDR_SESSION) {
+    console.error(`Herdr アプリの terminal の外なので、進み具合のタブは開きません（取り直した結果は ${projectDir}/umbrella/status.json）`);
+    return 0;
+  }
+  // coordinator が Bash ツールから呼ぶだけで、前面のプロセスに意味は無いので、exec の代わりに子として起こす
+  const opened = spawnSync(join(repoDir(), "herdr-mod/src/bin/open-overview"), [projectDir, name], { stdio: "inherit" });
+  if (opened.error) {
+    console.error(`open-overview を起動できません: ${opened.error.message}`);
+    return 1;
+  }
+  // シグナルで終わったら status は null
+  return opened.status ?? 1;
 }
 
 // --- hc に固有の読み替え（hc の JSON の形を知るのはここだけ）

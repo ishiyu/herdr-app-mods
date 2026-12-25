@@ -19,6 +19,7 @@ import { utcStamp } from "../lib/clock.ts";
 import { hostSelf } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { isFileOrThrow, readProjectConfig, type ProjectConfig } from "../lib/project-config.ts";
+import { signedBy } from "../lib/sender-mark.ts";
 import { sleepSeconds } from "../lib/sleep.ts";
 
 const USAGE = [
@@ -267,7 +268,7 @@ function main(args: string[]): number {
   // 目印は thread の報告（[thread <id> <status>]）と見分けるため、先頭に固定の形で置く。
   // 回送 id は 1 行目に入れない。受け手の prompt は 1 行目の「送り元: 」の後ろ全体をフォルダとして読むため
   const line = `[project ${sourceName} relay] 送り元: ${sourceDir}\n回送 id: ${id}\n${body}`;
-  if (!sendKeepingDraft(target, line)) {
+  if (!sendKeepingDraft(target, signedBy(self, line))) {
     // 貼り付けた後に失敗したなど、届いたかが分からないので、写しは消さない。どの thread の brief にも書かれなければ、
     // 送り先の cleanup が後で消す
     reject(

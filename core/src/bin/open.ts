@@ -1,6 +1,6 @@
 // project を開く本体: 無ければ repo の置き場（<repo>/.local/local-projects）の <name>/ を作り、coordinator の起動に要るものをそろえて、
-// 起動の記録を入口に返す。hc の terminal の中で実行する。Herdr アプリの terminal の中なら、右に thread の一覧の pane も開く
-// （<repo>/herdr-mod/src/bin/open-list）。
+// 起動の記録を入口に返す。host の terminal の中で実行する。host が開けるなら、coordinator の隣に thread の一覧の pane も開く
+// （host.ts の hostOpenList）。
 // 入口 open（bash）が子として起動し、記録を読んで agent のプログラムを exec する。Node・Bun にはプロセスを置き換える exec が無く、open の
 // プロセスがそのまま coordinator になる関係（見張りに渡す PID が coordinator の PID になる、pj open の exec の連鎖で terminal の
 // 前面のプロセスが coordinator になる）を入口の bash で保つため。
@@ -15,7 +15,7 @@
 //                 claudeConfigDir に書いてから開く。default で欄を消し、既定のアカウント（~/.claude）に戻す。
 //                 省くと project.json の値のまま開く
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   agentConfigDirOf,
@@ -30,7 +30,7 @@ import { spawnFailure } from "../lib/child-process.ts";
 import { usage, reject } from "../lib/cli.ts";
 import { cloudHubConfigFile, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
 import { isDirectory } from "../lib/fs-glob.ts";
-import { hostRunChild, hostSelf } from "../lib/host.ts";
+import { hostName, hostOpenList, hostRunChild, hostSelf } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { otelResourceAttributes } from "../lib/otel.ts";
@@ -154,7 +154,7 @@ function main(args: string[]): void {
       }
       if (running === "unreadable") {
         reject(
-          `hc から project ${a.name} の coordinator の terminal ${recorded} の状態を読めなかったので、開いていません（動いていれば 2 つ目を開くことになります）。少し待って、open をもう一度実行してください`,
+          `${hostName()} から project ${a.name} の coordinator の terminal ${recorded} の状態を読めなかったので、開いていません（動いていれば 2 つ目を開くことになります）。少し待って、open をもう一度実行してください`,
         );
       }
     }
@@ -251,26 +251,11 @@ function main(args: string[]): void {
     renameSync(newPluginDir, pluginDir);
   }
 
-  // 一覧の pane を開く処理は Herdr の画面の側（<repo>/herdr-mod/src/bin/）に置く。開いた pane は listPane に記録し、次に開くときに閉じさせる
-  // （残っていると 2 枚になる）。開けなくても project は開く（一覧が出ないだけ。理由は open-list が出す）。
-  // 一覧を開かなかったとき（Herdr アプリの外・開けなかった）は listPane の記録を消す。古い番号を残すと、Herdr アプリの再起動などで
+  // 一覧の pane は host が開く。開いた pane は listPane に記録し、次に開くときに閉じさせる（残っていると 2 枚になる）。
+  // 開けなくても project は開く（一覧が出ないだけ。理由は host が出す）。
+  // 一覧を開かなかったとき（開く先の無い terminal・開けなかった）は listPane の記録を消す。古い番号を残すと、host の再起動などで
   // その番号が別の pane に使われた後に、次に開くときに関係の無い pane を閉じうる（前回の一覧の pane が残って 2 枚になることはある）
-  // repo は物理のパスで決める。MOD_DIR は論理のパスなので、symlink を通したパス（core/src への symlink）から
-  // 呼ぶとその symlink のパスになり、MOD_DIR からの .. の数では repo に届かない。realpathSync(`${modDir}/../..`) は .. を
-  // symlink を解く前に字面で詰めるので、MOD_DIR の実体から 2 つ上をたどる
-  const repoDir = dirname(dirname(realpathSync(modDir)));
-  let listPane: string | null = null;
-  if ((process.env.HERDR_SESSION ?? "") !== "") {
-    const previous = jqRawOrEmpty(readProjectConfig(configFile).listPane);
-    const opened = spawnSync(`${repoDir}/herdr-mod/src/bin/open-list`, [projectDir, ownTerminal, previous], {
-      stdio: ["inherit", "pipe", "inherit"],
-      encoding: "utf8",
-    });
-    if (opened.error !== undefined) console.error(`thread の一覧の pane を開く open-list を起動できません: ${spawnFailure(opened)}`);
-    else if (opened.status === 0) listPane = opened.stdout.replace(/\n+$/, "");
-  } else {
-    console.error("Herdr アプリの terminal の外なので、thread の一覧は開きません");
-  }
+  const listPane = hostOpenList(projectDir, ownTerminal, jqRawOrEmpty(readProjectConfig(configFile).listPane));
 
   // coordinator.bin は、この coordinator が使う bin/ のフォルダ。一覧（mod の写しで動く）は回答欄の答えをここの answer で送る。
   // coordinator の prompt と同じ bin/ を使わせ、bin/ の直しを main に入れた時点で効かせる（写しの bin/ は置き直すまで古い）

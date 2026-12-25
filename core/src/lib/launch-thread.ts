@@ -16,7 +16,7 @@ import {
   withThreadSkills,
   type TurnProgress,
 } from "./agent/agent.ts";
-import { HOST_SESSION_LABEL, hostFind, hostGet, hostKeys, hostKill, hostLaunch, hostStatus } from "./host.ts";
+import { hostFind, hostFindCommand, hostGet, hostKeys, hostKill, hostLaunch, hostName, hostStatus, hostStopCommand } from "./host.ts";
 import { jqField, jqRawOrEmpty } from "./jq.ts";
 import { otelResourceAttributes } from "./otel.ts";
 import { readProjectConfig } from "./project-config.ts";
@@ -68,16 +68,16 @@ export function stopUnconfirmedLaunch(session: string, runOut: string): void {
   const stopped: string[] = [];
   const unstopped: string[] = [];
   for (const address of found) (hostKill(address, "ignore").ok ? stopped : unstopped).push(address);
-  console.error(`hc が thread の claude の起動に失敗したと返しました（${runOut || "出力なし"}）。`);
+  console.error(`${hostName()} が thread の claude の起動に失敗したと返しました（${runOut || "出力なし"}）。`);
   if (unstopped.length > 0) {
     console.error(
-      `それでも作られた terminal（${unstopped.join(" ")}）を止められませんでした。thread を起動できていません。止めてよいかを user に聞き、よければ hc kill で止めてから起動し直してください。`,
+      `それでも作られた terminal（${unstopped.join(" ")}）を止められませんでした。thread を起動できていません。止めてよいかを user に聞き、よければ ${unstopped.map((address) => hostStopCommand(address)).join("、")} で止めてから起動し直してください。`,
     );
   } else if (stopped.length > 0) {
     console.error(`それでも作られていた terminal（${stopped.join(" ")}）を止めました。thread を起動できていないので、同じコマンドで起動し直してください。`);
   } else if (terminalsOfSession(session) === null) {
     console.error(
-      `作られた terminal が残っていないかを hc から確かめられませんでした。thread を起動できていません。hc ls --label ${HOST_SESSION_LABEL}=${session} で残っていないかを確かめ、残っていれば止めてよいかを user に聞いてから起動し直してください。`,
+      `作られた terminal が残っていないかを ${hostName()} から確かめられませんでした。thread を起動できていません。${hostFindCommand(session)} で残っていないかを確かめ、残っていれば止めてよいかを user に聞いてから起動し直してください。`,
     );
   } else {
     console.error("terminal は作られていませんでした。thread を起動できていないので、同じコマンドで起動し直してください。");
@@ -136,7 +136,7 @@ export function launchThread(o: LaunchOptions): string | null {
     console.error(
       killed
         ? `thread の claude（terminal ${started.address}）を起動した後に上の理由で失敗したので終わらせました。thread の claude を起動できていません。上の理由を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。`
-        : `thread の claude（terminal ${started.address}）を起動した後に上の理由で失敗し、terminal を止められませんでした。thread を起動できていません。止めてよいかを user に聞き、よければ hc kill ${started.address} で止めてから起動し直してください。`,
+        : `thread の claude（terminal ${started.address}）を起動した後に上の理由で失敗し、terminal を止められませんでした。thread を起動できていません。止めてよいかを user に聞き、よければ ${hostStopCommand(started.address)} で止めてから起動し直してください。`,
     );
     return null;
   }
@@ -176,7 +176,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
   if (o.resume) {
     const running = terminalsOfSession(o.session);
     if (running === null) {
-      console.error("同じ会話の claude が動いていないかを hc から確かめられなかったので、thread の claude を起動していません。少し待って同じコマンドを繰り返してください。");
+      console.error(`同じ会話の claude が動いていないかを ${hostName()} から確かめられなかったので、thread の claude を起動していません。少し待って同じコマンドを繰り返してください。`);
       return null;
     }
     if (running.length > 0) {
@@ -271,7 +271,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
     if (resent > 0) console.error("送り直した後にターンが始まったので、対応は要りません。");
     if (!notified) {
       console.error(
-        "thread の claude は最初のメッセージを受け取って動いていますが、hc に状態を通知していません（この会話のあいだ通知しません）。許可の確認で止まっても hc は知らせず、sidebar の「Needs you」・macOS の通知にも出ず、一覧では最初の報告まで「未報告」と出ます。このことを user に 1 行で伝えてください（thread は動いているので、ほかの対応は要りません）。",
+        `thread の claude は最初のメッセージを受け取って動いていますが、${hostName()} に状態を通知していません（この会話のあいだ通知しません）。許可の確認で止まっても ${hostName()} は知らせず、sidebar の「Needs you」・macOS の通知にも出ず、一覧では最初の報告まで「未報告」と出ます。このことを user に 1 行で伝えてください（thread は動いているので、ほかの対応は要りません）。`,
       );
     }
     // skill の一覧はメッセージの後、API への送信の前に記録に書かれるので、ターンが始まった時点で読める

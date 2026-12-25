@@ -43,7 +43,7 @@ import {
 } from "../lib/agent/agent.ts";
 import { usage } from "../lib/cli.ts";
 import { parseUtcStamp } from "../lib/clock.ts";
-import { HOST_NAME, hostGet, hostSend, hostSendUnsigned } from "../lib/host.ts";
+import { hostGet, hostName, hostSend } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import {
   hoursCheckEpoch,
@@ -153,7 +153,7 @@ function keepThreadWarm(projectDir: string, dir: string, hours: KeepaliveHours, 
   const got = hostGet(terminal, "ignore");
   if (!got.ok) {
     if (got.code === 3) return decided("skipped", "not-running");
-    return waiting(HOST_NAME);
+    return waiting(hostName());
   }
   let parsed: unknown;
   try {
@@ -170,6 +170,7 @@ function keepThreadWarm(projectDir: string, dir: string, hours: KeepaliveHours, 
   if (input.kind === "unreadable") return waiting("screen");
   if (input.kind === "stashed") return waiting("stashed");
   if (input.kind === "filled") return waiting("draft");
+  // 送り手の印（<hc from>）で包まずに送る。hook（prompt-submitted・turn-stopped）は入力の先頭の目印で見分ける
   if (!hostSend(terminal, KEEPALIVE_TEXT).ok) return waiting("send-failed");
   decided("sent", "-");
 }
@@ -180,8 +181,6 @@ function main(args: string[]): number {
   }
   const projectDir = resolve(args[0]);
   useAgentConfigOf(projectDir);
-  // 本文を <hc from=…> で包ませない。hook（prompt-submitted・turn-stopped）は入力の先頭の目印で見分ける
-  hostSendUnsigned();
   const now = Math.floor(Date.now() / 1000);
   const hours = keepaliveHours();
   let failed = false;

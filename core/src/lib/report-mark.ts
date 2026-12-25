@@ -2,7 +2,7 @@
 // append_kept_line と同じ書き方で、変えるときは両方を直す
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { localStampWithOffset } from "./clock.ts";
-import { hostShowReport } from "./host.ts";
+import { hostName, hostShowReport } from "./host.ts";
 import { isFileOrThrow } from "./project-config.ts";
 
 // 報告の印: thread の最後の報告の後に、続きの依頼を受けていないことを表す、thread のフォルダのファイル。
@@ -82,7 +82,7 @@ export function clearCurrentReport(dir: string): void {
 export function showReportOrWarn(terminal: string, status?: string, at?: string): void {
   if (!hostShowReport(terminal, status, at).ok) {
     console.error(
-      `terminal ${terminal} の報告のラベルを変えられませんでした（上の hc の出力が理由です）。報告の印（${CURRENT_REPORT_FILE}）は変えてあるので、一覧の見出しと cleanup の判定は正しいままです。sidebar（my-agents）の子の行だけが、次の報告か入力まで、変える前の印（要対応かどうか）のままになります。対応は要りません`,
+      `terminal ${terminal} の報告のラベルを変えられませんでした（上の ${hostName()} の出力が理由です）。報告の印（${CURRENT_REPORT_FILE}）は変えてあるので、一覧の見出しと cleanup の判定は正しいままです。sidebar（my-agents）の子の行だけが、次の報告か入力まで、変える前の印（要対応かどうか）のままになります。対応は要りません`,
     );
   }
 }
