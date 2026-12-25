@@ -10014,7 +10014,9 @@ DIR=$PROJECT/threads/t001" "$out" "pj start の出力"
 # 見出し・タブ・要約は一覧（state.js）の決まりで付け、並びは見出しの順、同じ見出しの中は新しい id が上。
 # thread.json の無い thread と threads/.deleted/ は出さない。terminal の様子は thread の動いている terminal の分だけ host に問う。
 # 画面が thread のファイルと project.json を読まずに描けるよう、モデル・質問の全文・context の大きさ・umbrella も出す。
-# watch は一覧が変わりうるときに中身が変わるフォルダ（my-agents が監視する）
+# watch は一覧が変わりうるときに中身が変わるフォルダ（my-agents が監視する）。
+# opensDetail は行を押したときに詳細を開くか（Herdr アプリの一覧と同じ判定）。あなた待ち・行き詰まり・terminal の無い行は詳細、
+# 許可待ち（質問があっても）・作業中・報告済みなどは thread の画面
 test_pj_ls_json_lists_threads_with_tabs() {
   make_project '.umbrella = "ishiyu/demo#5" | .umbrellaTitle = "通知を届ける"'
   pj_thread t001 t901
@@ -10047,21 +10049,21 @@ test_pj_ls_json_lists_threads_with_tabs() {
     tabs: {"要対応": 2, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
       {id: "t002", title: "題 t002", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "許可待ち", terminal: "t902",
        status: "blocked", summary: "", report: null, question: "どちらで進めるか",
-       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n", choices: [], questionPending: false},
+       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n", choices: [], questionPending: false, opensDetail: false},
       {id: "t008", title: "題 t008", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "あなた待ち", terminal: "t908",
        status: "idle", summary: "聞きたいことがある",
        report: {status: "needs-you", at: "2026-12-01T03:00:00Z", summary: "聞きたいことがある", detail: null, contextTokens: null},
-       question: null, questionText: null, choices: null, questionPending: true},
+       question: null, questionText: null, choices: null, questionPending: true, opensDetail: true},
       {id: "t007", title: "題 t007", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t907",
-       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false},
       {id: "t001", title: "題 t001", model: "opus", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t901",
-       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false},
       {id: "t004", title: "題 t004", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "報告済み", terminal: "t904",
        status: "idle", summary: "終えた",
-       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null, choices: null, questionPending: false},
+       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false},
       {id: "t003", title: "題 t003", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "停止", terminal: null,
        status: null, summary: "最後の報告 done: 直した",
-       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null, choices: null, questionPending: false}]}')" \
+       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null, choices: null, questionPending: false, opensDetail: true}]}')" \
     "$(jq -Sc . <<<"$out")" "pj ls --json"
   logged '["hc","ls","--json"]'
   not_logged '"get","t905"'

@@ -14,7 +14,7 @@ import { watch as watchFolder } from "node:fs";
 import { join } from "node:path";
 import { choicesOf } from "../answer.js";
 import { hostEvents, type ListTerminal, useHostOf } from "../lib/host.ts";
-import { hasQuestion, isQuestionPending, questionTitleOf, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
+import { hasQuestion, isQuestionPending, opensDetail, questionTitleOf, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
 import { ProjectFile } from "./project-file.ts";
 import { type Thread, ThreadFiles } from "./thread-files.ts";
 import { readListing, type Row } from "./thread-listing.ts";
@@ -60,6 +60,8 @@ function listingOf(project: string, threads: Thread[], terminals: ListTerminal[]
       // Luau で動く Tern のプラグインは answer.js を使えないので、選択肢のボタンに要る判定まで済ませて渡す
       choices: hasQuestion(thread) ? choicesOf(thread.question) : null,
       questionPending: isQuestionPending({ thread, group }),
+      // 行を押したときに詳細を開くか（偽なら thread の画面を開く）。Luau で動く Tern のプラグインは state.js を使えないので判定を渡す
+      opensDetail: opensDetail(group, terminal),
     })),
   };
 }
