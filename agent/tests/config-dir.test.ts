@@ -11,6 +11,7 @@ import {
   configDirEnvOf,
   configDirInUse,
   configEnvOf,
+  putClaudeConfigDir,
   setClaudeConfigDir,
   useClaudeConfigOf,
 } from "../src/claude/config-dir.ts";
@@ -85,4 +86,14 @@ test("checkConfigDirOption は default を空に、ある設定フォルダの�
     const checked = checkConfigDirOption(home);
     assert.ok("reason" in checked && checked.reason.startsWith(`--config-dir に既定の設定フォルダ（${join(t, "home", ".claude")}）は渡せません`), home);
   }
+});
+
+test("putClaudeConfigDir は project.json の claudeConfigDir を、既にあれば位置を変えずに書き換え、無ければ末尾に足し、空なら消す", () => {
+  const config: Record<string, unknown> = { name: "demo", claudeConfigDir: "/old", coordinator: {} };
+  putClaudeConfigDir(config, "/new");
+  assert.deepEqual(Object.entries(config), [["name", "demo"], ["claudeConfigDir", "/new"], ["coordinator", {}]]);
+  putClaudeConfigDir(config, "");
+  assert.deepEqual(Object.keys(config), ["name", "coordinator"]);
+  putClaudeConfigDir(config, "/sub");
+  assert.deepEqual(Object.entries(config), [["name", "demo"], ["coordinator", {}], ["claudeConfigDir", "/sub"]]);
 });

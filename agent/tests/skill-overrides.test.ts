@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { namesOf, rememberThreadSkillNames, withKeptSkills, withThreadSkills } from "../src/claude/skill-overrides.ts";
 
 const KEYS = ["CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME"];
@@ -119,22 +120,21 @@ test("読めないファイルがあれば、組み立てられないことと�
   assert.equal(capturingErrors(() => withKeptSkills({}, keep, work, "一覧", "止めました")).value, null);
 });
 
-test("withThreadSkills は、残すファイルが無ければ雛形から作ったことを出して、その一覧で組み立てる", () => {
+test("withThreadSkills は、残すファイルが無ければ Claude の実装の雛形（templates/thread-skills.txt）から作ったことを出して、その一覧で組み立てる", () => {
   const work = join(t, "work");
   mkdirSync(join(work, ".git"), { recursive: true });
-  skills(join(config, "skills", "kept"), join(config, "skills", "dropped"));
-  const templates = join(t, "templates");
-  put(join(templates, "thread-skills.txt"), "kept\n");
-  const { value, errors } = capturingErrors(() => withThreadSkills({}, work, templates));
+  // research は雛形に載っている skill
+  skills(join(config, "skills", "research"), join(config, "skills", "dropped"));
+  const { value, errors } = capturingErrors(() => withThreadSkills({}, work));
   const file = join(t, "config", "local-projects", "thread-skills.txt");
-  assert.equal(readFileSync(file, "utf8"), "kept\n");
+  assert.equal(readFileSync(file, "utf8"), readFileSync(fileURLToPath(new URL("../src/claude/templates/thread-skills.txt", import.meta.url)), "utf8"));
   assert.match(errors, new RegExp(`雛形から ${file} を作りました（載せていない skill は名前だけになります）。このことを user に 1 行で伝えてください。$`));
   assert.deepEqual(value, { skillOverrides: { dropped: "name-only" } });
   // 作れなければ起動を止める
   mkdirSync(join(t, "config2"));
   writeFileSync(join(t, "config2", "local-projects"), "フォルダでない");
   process.env.XDG_CONFIG_HOME = join(t, "config2");
-  const failed = capturingErrors(() => withThreadSkills({}, work, templates));
+  const failed = capturingErrors(() => withThreadSkills({}, work));
   assert.equal(failed.value, null);
   assert.match(failed.errors, /を雛形から作れないので、thread を起動していません。このことを user に 1 行で伝えてください。$/);
 });

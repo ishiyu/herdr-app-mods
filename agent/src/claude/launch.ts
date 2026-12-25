@@ -1,7 +1,16 @@
 // thread と coordinator の claude の起動の引数と --settings（許可の規則・hook の登録・env）を組み立てる。起動の手順（hostLaunch で
 // terminal を作ってターンの始まりを待つ・open の入口が exec する）は層の外（lib/launch-thread.ts・bin/open.ts）に置く
+import { fileURLToPath } from "node:url";
 import { configDirEnvOf } from "./config-dir.ts";
+import { coordinatorPluginDir } from "./project-files.ts";
 import type { AgentLaunch } from "../../../core/src/lib/agent/agent.ts";
+
+// thread の claude の hook の入口（hooks/）と、Artifact を遅延ロードにする Claude Code の plugin（defer-artifact/）。このファイルの
+// 置き場から組むので、呼び出し元（中核）は Claude Code の plugin と hook の置き場を知らない
+const PROMPT_SUBMITTED_HOOK = fileURLToPath(new URL("hooks/prompt-submitted", import.meta.url));
+const TURN_STOPPED_HOOK = fileURLToPath(new URL("hooks/turn-stopped", import.meta.url));
+const DEFER_ARTIFACT_PLUGIN = fileURLToPath(new URL("defer-artifact", import.meta.url));
+const THREAD_MODELS = ["opus", "sonnet"];
 
 // coordinator（open）と thread の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。
 // --model opus は Claude Code が決める最新の Opus を指すので、版を固定するためにこの env で opus の指す先を差し替える。
@@ -21,10 +30,20 @@ const UNUSED_TOOLS = "Workflow,ScheduleWakeup,ReportFindings,ListAgents,ShareOnb
 // Artifact の deny があるとこの server をつながない）。--strict-mcp-config はほかの MCP server まで切るので使わない
 const LEAN_UNUSED_TOOLS = "Skill,Agent,AskUserQuestion,Artifact";
 
+// start の --model が受け付ける model。先頭が省いたときの値
+export function threadModels(): string[] {
+  return [...THREAD_MODELS];
+}
+
+// 決まった手順だけを行う軽い thread（handoff の memory の片付け）の model
+export function lightThreadModel(): string {
+  return "sonnet";
+}
+
 // thread の claude に渡す effort（reasoning effort）。model ごとに決めた組で、start も message の再開も同じ値を使う。claude は --resume で
 // effort を引き継がない（渡さないと既定に戻る）ので、再開のたびに渡す。知らない model なら投げる
 export function threadEffort(model: string): string {
-  if (model === "opus" || model === "sonnet") return "high";
+  if (THREAD_MODELS.includes(model)) return "high";
   throw new Error(`thread の effort を決められない model です: ${model}`);
 }
 
@@ -42,9 +61,9 @@ function allowRules(bin: string, allowedCommands: string[]): string[] {
 
 // thread の claude の --settings（skill の一覧を足す前）。キーの並びは移す前の bash の jq -nc と同じ（run.sh のテストが --settings の
 // 文字列を比べる）。
-// 入力を受けた時点で前の報告は済んだことになるので、報告の印を消す（bin/prompt-submitted。バックグラウンドの作業の終わりの
+// 入力を受けた時点で前の報告は済んだことになるので、報告の印を消す（hooks/prompt-submitted。バックグラウンドの作業の終わりの
 // 知らせでは消さない）。done の後の入力に thread が報告せずに返事だけで答えたら、ターンの終わりに done の印を置き直す（Stop の
-// hook の bin/turn-stopped）。
+// hook の hooks/turn-stopped）。
 // auto-memory は切る。thread は auto-memory に書かず（学びは project memory に書く）、索引は要る場面でだけ読めばよいのに、
 // 切らないと索引（zumen-engine で約 10k トークン）が毎回の入力に載る。読む場面は prompt に書く（render-prompt.ts の {auto_memory}）。
 // 次の入力の候補（prompt suggestion）は切る。thread の入力は coordinator が送るので候補は使われないのに、ターンごとに候補を作る
@@ -54,8 +73,8 @@ export function threadLaunchSettings(o: { bin: string; allowedCommands: string[]
   return {
     permissions: { allow: allowRules(o.bin, o.allowedCommands) },
     hooks: {
-      UserPromptSubmit: [{ hooks: [{ type: "command", command: shellWord(`${o.bin}/prompt-submitted`) }] }],
-      Stop: [{ hooks: [{ type: "command", command: shellWord(`${o.bin}/turn-stopped`) }] }],
+      UserPromptSubmit: [{ hooks: [{ type: "command", command: shellWord(PROMPT_SUBMITTED_HOOK) }] }],
+      Stop: [{ hooks: [{ type: "command", command: shellWord(TURN_STOPPED_HOOK) }] }],
     },
     autoMemoryEnabled: false,
     promptSuggestionEnabled: false,
@@ -69,7 +88,7 @@ export function threadLaunchSettings(o: { bin: string; allowedCommands: string[]
 
 // thread の claude を起動する argv（hostLaunch に渡す）。configEnv は project の設定フォルダを付ける env の前置き（config-dir.ts の
 // configEnvOf）。resume なら session の会話を再開し、でなければ session を新しい会話の id にして始める。
-// defer-artifact は Artifact を遅延ロードにする Claude Code の plugin。coordinator 用の command がある plugin/ は渡さない。
+// defer-artifact は Artifact を遅延ロードにする Claude Code の plugin。coordinator 用の command の plugin は渡さない。
 // Claude in Chrome は、ブラウザを使う thread（start・message の --chrome）のほかは切る。切らないと、使わない thread でも system prompt の
 // 節・MCP の指示・遅延ツールの名前 20 件が毎回の入力に載る。user の既定（claudeInChromeDefaultEnabled）に左右されないよう、どちらの
 // 場合も明示して渡す。常駐の thread（start の --lean）は、決まった手順を定期実行で繰り返し、context が大きくなるたびに作り直すので、
@@ -83,7 +102,6 @@ export function threadLaunchArgv(o: {
   display: string;
   promptFile: string;
   settings: Record<string, unknown>;
-  mod: string;
   session: string;
   resume: boolean;
   message: string;
@@ -107,7 +125,7 @@ export function threadLaunchArgv(o: {
     "--settings",
     JSON.stringify(o.settings),
     "--plugin-dir",
-    `${o.mod}/defer-artifact`,
+    DEFER_ARTIFACT_PLUGIN,
     o.resume ? "--resume" : "--session-id",
     o.session,
     o.message,
@@ -132,8 +150,6 @@ export function coordinatorLaunchOf(o: {
   skillSettings: Record<string, unknown>;
   display: string;
   promptFile: string;
-  commandsPluginDir: string;
-  mod: string;
   resume: boolean;
 }): AgentLaunch {
   const sessionFile = `'${o.sessionFile.replaceAll("'", "'\\''")}'`;
@@ -171,13 +187,13 @@ export function coordinatorLaunchOf(o: {
     "--settings",
     JSON.stringify(settings),
     // /pj:clear・/pj:exit・/pj:umbrella・/pj:overview・/pj:relay・/pj:merged・/pj:dashboard-thread-count・/pj:status の
-    // command だけの plugin（open.ts が展開する）。
+    // command だけの plugin（project-files.ts の writeCoordinatorCommands が展開する）。
     // 言葉で頼まれたときと回送が届いたときは、coordinator が Skill ツールで同じ本文を読み込む
     "--plugin-dir",
-    o.commandsPluginDir,
+    coordinatorPluginDir(o.projectDir),
     // Artifact を遅延ロードにする Claude Code の plugin（thread と共有する）
     "--plugin-dir",
-    `${o.mod}/defer-artifact`,
+    DEFER_ARTIFACT_PLUGIN,
   ];
   // project のフォルダを作業フォルダにするのは coordinator だけなので、--continue が拾うのは前回の coordinator の会話。
   // /clear の後に開き直しても、/clear より後の会話を拾う
