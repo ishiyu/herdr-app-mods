@@ -1,6 +1,6 @@
 # local-projects
 
-local projects（1 つの依頼を複数の Claude Code に分けて進める一式）の中核・terminal の一覧（TUI）・Herdr の一覧の mod。
+local projects（1 つの依頼を複数の Claude Code に分けて進める一式）の中核・terminal の一覧（TUI）・Herdr の一覧の mod・Tern のプラグイン。
 
 | フォルダ | 中身 |
 |---|---|
@@ -8,6 +8,7 @@ local projects（1 つの依頼を複数の Claude Code に分けて進める一
 | [core/tests](core/tests/) | 中核のテスト（`run.sh` と、`bun test` で流す単体テスト） |
 | [tui](tui/) | terminal の中で動く一覧（下の「local projects の一覧を terminal で開く（tui）」） |
 | [herdr-mod](herdr-mod/) | Herdr アプリの一覧の mod（`src/`）と、Herdr の画面を開く処理（`src/bin/`）と、mod を置くスクリプト（`install.sh`） |
+| [tern-plugin](tern-plugin/) | Tern の中で一覧を出すプラグイン（下の「local projects の一覧を Tern で開く（tern-plugin）」） |
 
 [Herdr](https://herdr.dev) の Mac アプリ向けの一覧の mod は、次の 1 つ。
 
@@ -20,6 +21,7 @@ local projects（1 つの依頼を複数の Claude Code に分けて進める一
 - 実行環境: node・Bun・pnpm。版は repo の直下の `package.json` の `devEngines` に 1 か所で書き、CI（`pnpm/setup`）もこの版で入れる。`core/src/bin` の TypeScript（`describe`・`report` など）は build せずに `bun` で動かす（`bun` を PATH から名前で呼ぶ）。型の検査は `pnpm -C core install` の後に `pnpm -C core typecheck`（`tsc --noEmit`。対象は `core/tsconfig.json`）
 - Herdr の一覧の mod: `herdr-mod/install.sh` で `~/.config/herdr-app/mods/local-projects/` に置き（`herdr-app-config/install.sh` からも呼ばれる）、`herdr-app check ~/.config/herdr-app/mods/local-projects` で確かめる。Herdr の mod は自分のフォルダの外を import できないので、`herdr-mod/src` の `main.js`・`umbrella-view.js`・`mod.json`・`package.json` と、それが import する中核の `core/src` の `state.js`・`answer.js`・`question-view.js`・`umbrella-model.js` を 1 つのフォルダに平らに写す（写すファイルの一覧はスクリプトの中に 1 か所で持つ）。置き先にあって写すものに無いファイルは消す（Herdr が書く `*.d.ts`・`jsconfig.json` は残す）。置き場は `HERDR_APP_HOME`（既定 `~/.config/herdr-app`）で変えられる。中核の一覧の判定を直したら、置き直すまで Herdr の一覧は古い判定のまま動く
 - terminal の一覧（TUI）: `pnpm -C tui install`（下の「local projects の一覧を terminal で開く（tui）」）
+- Tern の一覧のプラグイン: `tern plugin link <この repo の main の checkout>/tern-plugin`（下の「local projects の一覧を Tern で開く（tern-plugin）」）
 - project を開く入口: `alias pj=<この repo>/core/src/bin/pj`。`pj open <名前>` で開く（`pj open <引数>` は `bin/open <引数>` と同じ）。project は打った repo の置き場 `<repo>/.local/local-projects/<名前>/` に置き、置き場が無ければ `bin/open` が作る。Claude のアカウント（設定フォルダ。下の「local projects の Claude のアカウント（設定フォルダ）」）ごとに開く関数は、`pj-sub() { pj open "$1" --config-dir <設定フォルダの絶対パス> "${@:2}"; }` の形で `pj-sub`・`pj-team` を作る
 
 ## local projects の一覧を terminal で開く（tui）
@@ -35,6 +37,18 @@ local projects（1 つの依頼を複数の Claude Code に分けて進める一
 - mod にあって、まだ無いもの: タブで開く・停止、最後の報告のファイルを開く（質問が回答済みになった後は報告の要約だけを出す）、方針（自律的にやってよいこと・確認すること）の欄
 - テスト: `pnpm -C tui test`（`node --test tui/tests/*.test.ts`）
 - 型の検査: `pnpm -C tui typecheck`（`tsc --noEmit`。対象は `tui/tsconfig.json` の `include`）
+
+## local projects の一覧を Tern で開く（tern-plugin）
+
+[tern-plugin](tern-plugin/) は、local projects の一覧を Tern の中に出すプラグイン（Luau）。1 つのブロックに、umbrella・4 つのタブ（要対応・作業中・待ち・対応完了）と件数・選んだタブの thread の行・選んだ thread の質問（`question.md` の Markdown）を縦に並べ、質問のある thread では下に回答欄（選択肢のボタンと文の入力欄）を出す。Luau は中核の `state.js`・`answer.js` を使えないので、中核が判定まで済ませた `pj ls <project> --json --watch` をそのまま描き（並べ替え・絞り込みをしない。見出しは `group` が変わるところに置く）、答えは回答欄の文をそのまま `pj answer <project> <id> --value <文>` に渡す（送る 1 行は中核が組む）。呼ぶのはこの 2 つだけで、hc・Herdr・Tern の CLI と thread のファイル・`project.json` の中身には触らない。`pj` は repo の `core/src/bin/pj` を、link した元のフォルダ（`tern.plugin.dir`）からの相対パスで呼ぶ。回答欄の先頭に選択肢の記号を入れる処理だけは `answer.js` の `withChoice` を `host.luau` に写してある（写しがずれても下書きの見た目が変わるだけで、送る 1 行は変わらない）。
+
+- 入れ方: `tern plugin link <この repo の main の checkout>/tern-plugin`。`tern plugin list` にエラーなく `local-projects` が出ることを確かめる。link はフォルダをそのまま使うので、main を pull すれば daemon がプラグインを読み直す
+- 開き方: project のフォルダ（`.local/local-projects/<名前>/` とその中）を作業フォルダにしたシェルにフォーカスを置き、パレットで「local projects の一覧を開く」を選ぶ。その pane の隣に一覧のブロックが開く。ブロックは作業フォルダから親へたどり、`project.json` のあるフォルダを project とする。見つからなければ、どのフォルダからたどったかをブロックに出す。パレットの「New … block」の行は出さない
+- 一覧のキー: `↑↓`（`j` `k`）で行、`←→`（`h` `l`・`Tab`）か `1`〜`4` でタブ、`Enter` で質問のある行なら回答欄へ（質問の無い行では何もしない）。選択肢の記号（`A`〜`Z`、小文字も可。ただし小文字の `h` `j` `k` `l` は行とタブを動かす）か選択肢のボタンで、回答欄の先頭に `A。` を入れて回答欄へ移る（先頭に別の記号があれば置き換え、補足は残す）。タブと行はクリックでも選べる
+- 回答欄のキー: 文字の入力・貼り付け・`Backspace`・`←→`・`Home` `End`（今の行の頭と末尾）、`Enter` で送る、`Shift+Enter` で改行、`Esc` で一覧へ戻る（TUI と違い、Tern のチャットの入力欄に合わせて Enter で送る）。送っている間は回答欄を打てず「送信中…」を出す（待ちの上限は 150 秒）。送れたら回答欄を空にして「<id> への答えを coordinator に送りました」を、送れなければ文を残して `pj answer` の理由を一覧の上に出す。回答欄が空なら送らない
+- `pj ls` が終わったら: stderr の最後の行を出して 2 秒後につなぎ直す（TUI と同じ）。ブロックを閉じると、そのブロックが起こした `pj ls` を止める。選んでいる行と回答欄の書きかけは、再読み込みと daemon の再起動の後には戻さない
+- 外し方: `tern plugin unlink local-projects`
+- テスト: 起こすプログラムと manifest の形は `bun test core/tests/tern-plugin.test.ts`（CI でも流れる）。画面と操作は Tern の中でしか確かめられないので、repo の中を作業フォルダにして `tern plugin test tern-plugin tern-plugin/tests/<シナリオ>.txt --out <フォルダ>` を手元で流す（daemon に入れず、headless の Tern で開いて PNG を撮る。使い捨ての project は `tern-plugin/tests/make-fixture.sh` が作る）。`list.txt` は一覧を開く・タブを切り替える・選択肢で回答欄に入れる、`outside.txt` は project の外から開く、`send.txt` は送れなかった理由を出す
 
 ## local projects の「自律的にやってよいこと」「確認すること」
 
