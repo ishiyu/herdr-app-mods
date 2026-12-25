@@ -1,8 +1,8 @@
 ---
-description: 進行状況を project memory の progress に残してから、会話を /clear する（local projects の coordinator 用）
+description: 進行状況を project memory の progress に残してから、会話を {agent:clearCommand} する（local projects の coordinator 用）
 ---
 
-user が会話の引き継ぎ（clear）を頼みました。次の手順で進めてください。この command を Skill ツールで呼び直す必要はありません。user が進行状況を残すことだけを頼んだ（会話の clear を頼んでいない）ときは、1 だけを行い、2・3 は行いません。
+user が会話の引き継ぎ（clear）を頼みました。次の手順で進めてください。{agent:commandNoReload}user が進行状況を残すことだけを頼んだ（会話の clear を頼んでいない）ときは、1 だけを行い、2・3 は行いません。
 
 1. `{project}/memory/progress.md` を次の形で書く。上書きし、古い進行状況を残さない。保存時刻は `date -u +%Y-%m-%dT%H:%M:%SZ` で得る。索引の `{project}/memory/MEMORY.md` に progress の行が無ければ足す
    ```
@@ -29,9 +29,9 @@ user が会話の引き継ぎ（clear）を頼みました。次の手順で進�
    ```
    {bin}/handoff {project}
    ```
-3. 「引き継ぎます。このターンの後に会話を /clear します」とだけ返してターンを終える。ほかの作業を始めない
+3. 「引き継ぎます。このターンの後に会話を {agent:clearCommand} します」とだけ返してターンを終える。ほかの作業を始めない
 
-`handoff` が起動した補助が、ターンの終わりを待って `/clear` を打ち、続けて `[local-projects handoff]` で始まる入力を送る。`/clear` の後の会話は、その入力を受けて続きに入る。
+`handoff` が起動した補助が、ターンの終わりを待って `{agent:clearCommand}` を打ち、続けて `[local-projects handoff]` で始まる入力を送る。`{agent:clearCommand}` の後の会話は、その入力を受けて続きに入る。
 
-- `handoff` を呼んでから `/clear` までの間に thread の報告が届いたら、「引き継ぎ中なので /clear の後に扱います」とだけ返し、ほかには何もしない。報告は status.json に残り、`/clear` の後の会話が拾う
-- `[local-projects handoff] /clear を打てませんでした` が届いたら、そのまま user に伝え、`/clear` を打ってもらう（progress は残っている）
+- `handoff` を呼んでから `{agent:clearCommand}` までの間に thread の報告が届いたら、「引き継ぎ中なので {agent:clearCommand} の後に扱います」とだけ返し、ほかには何もしない。報告は status.json に残り、`{agent:clearCommand}` の後の会話が拾う
+- `[local-projects handoff] {agent:clearCommand} を打てませんでした` が届いたら、そのまま user に伝え、`{agent:clearCommand}` を打ってもらう（progress は残っている）
