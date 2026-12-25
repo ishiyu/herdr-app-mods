@@ -262,6 +262,10 @@ coordinator と opus の thread は、Opus 5.5（`claude-opus-5-5`）・effort h
 - 効くのは、開き直した coordinator と、次に起動・再開する thread から。model が変わったターンは会話の cache を読めず、会話の全体を書き直す分だけ費用が増える（取り込んだ後に開き直した coordinator と、再開した thread の最初のターン）
 - 新しい Opus に戻すときは、`PINNED_OPUS_MODEL`（`core/src/lib/launch-thread.ts`）の値を変えるか、`core/src/bin/open.ts` と `core/src/lib/launch-thread.ts` の `launchThread` の `--settings` の `env` から `ANTHROPIC_DEFAULT_OPUS_MODEL` を消す
 
+## local projects の coordinator・thread のテレメトリの属性
+
+coordinator・thread の claude と `next-actions` の `claude -p` には、`--settings` の `env` で `OTEL_RESOURCE_ATTRIBUTES` を渡す（`core/src/lib/otel.ts`）。鍵は `local_projects.project`（project の名前）と、`local_projects.role`（`coordinator`・`next-actions`）か `local_projects.thread`（thread の id）。テレメトリを送る手元で、thread・coordinator の会話を手元の対話の会話と見分けるのに使う（dot-claude の `scripts/telemetry/query.sh` が読む）。テレメトリを送らない環境では使われない
+
 ## local projects の thread の skill の一覧
 
 skill の一覧（名前と説明）は、会話の毎回の入力に載る。thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）では、user が説明を残すと決めた skill のほかは説明を外して名前だけにする（`--settings` の `skillOverrides` に `"name-only"` を渡す）。新しく足した skill は、何もしなくても名前だけで載る。coordinator は別の一覧で同じことをする（下の「local projects の coordinator の skill の一覧と MCP」）。thread でも coordinator でもない会話は変えない。

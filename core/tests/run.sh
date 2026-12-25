@@ -2300,7 +2300,7 @@ test_message_tells_prompt_mismatch_on_recorded_terminal() {
   fails "$BIN/message" "$PROJECT" t001 "続きをお願い"
   not_logged '"run"'
   not_logged '"send"'
-  [[ "$ERR" == *"この thread の会話（${session}）の claude は thread.json の terminal（t900）で動いていますが、起動引数の prompt のパスがこの thread の prompt（$PROJECT/threads/t001/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、古い置き場の symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。"* ]] ||
+  [[ "$ERR" == *"この thread の会話（${session}）の claude は thread.json の terminal（t900）で動いていますが、起動引数の prompt のパスがこの thread の prompt（$PROJECT/threads/t001/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、置き場への symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。"* ]] ||
     ng "理由が出ていない: $ERR"
   [[ "$ERR" != *"記録の無い terminal"* ]] || ng "記録の terminal を記録の無い terminal と出した: $ERR"
 }
