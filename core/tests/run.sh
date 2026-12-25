@@ -5591,17 +5591,6 @@ test_cloud_notice_counts_as_sent_when_pending_cannot_be_removed() {
   [[ "$(cat "$T/err")" == *"送りましたが"*"消せませんでした"* ]] || ng "理由が出ていない: $(cat "$T/err")"
 }
 
-# 中核の bin/cloud-notice は monitor/src/claude-cloud/cloud-notice.ts への転送の入口。取り込む前に起動した常駐はこのパスを
-# 起動し続けるので、送れなければ同じく cloud-notice-pending に残し、常駐が「残した」と読む 1 で終える
-test_cloud_notice_forwarder_keeps_pending() {
-  open_project 2>/dev/null
-  : > "$STUB_LOG"
-  "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> /dev/null > /dev/null
-  eq 1 "$?" "転送の入口で送れなかったときの終了コード"
-  not_logged '"send"'
-  eq "実装 #1（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "転送の入口で残した知らせ"
-}
-
 # thread の外の PR のマージ・close を Workers の issue の表に書く。トークンは引数に載せない。書けなければ残して次に書き直し、
 # 断られた本文は捨てる
 test_pr_watch_writes_merge_and_close_to_cloud_hub() {
@@ -10567,10 +10556,8 @@ test_core_has_no_cloud_monitor() {
   eq "" "$found" "中核の見張りに残った報告の遅れと止まりの知らせ"
   # フォルダの有無ではなく中のファイルを見る。git mv の後の手元には空のフォルダが残る（git は空のフォルダを持たない）
   [[ ! -d "$BIN/../cloud-watch" || -z "$(find "$BIN/../cloud-watch" -type f)" ]] || ng "中核にクラウドのセッションの常駐の置き場 cloud-watch/ のファイルが残っている"
-  # bin/cloud-notice だけは除く。取り込む前に起動した常駐が知らせのたびにこのパスを起動するので、monitor/src/claude-cloud/ の
-  # cloud-notice.ts へ転送する入口として、全部の coordinator を開き直すまで残す（test_cloud_notice_forwarder_keeps_pending）
   for file in "$BIN"/cloud-*; do
-    [[ -e "$file" && "$file" != "$BIN/cloud-notice" ]] && leftovers+=("$file")
+    [[ -e "$file" ]] && leftovers+=("$file")
   done
   eq "" "${leftovers[*]:-}" "中核の bin/ に残ったクラウドのセッションのファイル"
   # 監視の部品が import する中核のファイル。import {…} from が複数行にまたがるので、行ではなくファイル全体から集める。
