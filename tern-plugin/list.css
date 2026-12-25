@@ -27,10 +27,38 @@
 	min-height: 72px;
 }
 
-/* タブの badge と選択肢などのボタン */
+/* 選択肢などのボタン（タブには下のタブの規則のほうが詳しいので勝つ） */
 .sf-region[data-surface='plugin.local-projects.list'] .sf-badge,
 .sf-region[data-surface='plugin.local-projects.list'] .sf-button {
 	font-size: 14px !important;
+}
+
+/* タブ（host.luau が badge の role を local-projects.tab・tab-on・tab-empty にする）を、Herdr アプリの一覧の mod
+ * （herdr-mod/src/main.js のタブ）と同じ表現にする（#187）。px は Herdr の値に本文と同じ倍率 16.25 ÷ 13 = 1.25 を掛けたもの
+ * （字 14・高さ 30・左右の余白 10・角の丸み 7）。色は tone（--tc）でタブごとに決まり、badge の既定の地と輪は消す。
+ * headless の Tern の既定の日本語の書体は太字を持たず、太さを上げても日本語が太くならないので、Hiragino Sans を名指しする */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-badge[data-role^='local-projects.tab'] {
+	font-size: 17.5px !important;
+	font-weight: 700;
+	font-family: var(--sans), "Hiragino Sans" !important;
+	height: 37.5px;
+	padding: 0 12.5px;
+	border-radius: 8.75px;
+	border: 1px solid transparent;
+	background: transparent;
+	box-shadow: none;
+	color: var(--tc);
+}
+
+/* 選んだタブだけ、その色の枠と、その色を 15% ほど敷いた背景で囲む（Herdr の不透明度 26 ≒ 15%） */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-badge[data-role='local-projects.tab-on'] {
+	border-color: var(--tc);
+	background: color-mix(in srgb, var(--tc) 15%, transparent);
+}
+
+/* 0 件で選んでいないタブは、字を控えめな色にする（Herdr の t.dim） */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-badge[data-role='local-projects.tab-empty'] {
+	color: var(--t3);
 }
 
 /* thread と thread の境目が分かるよう、行に上下の余白と下の線を付ける */

@@ -10,6 +10,10 @@ local ui = tern.ui
 local PJ = tern.plugin.dir .. "/../core/src/bin/pj"
 -- タブの順（中核の core/src/state.js の TABS）
 local TABS = { "要対応", "作業中", "待ち", "対応完了" }
+-- タブの色（Tern の badge の tone）。Herdr アプリの一覧の mod がタブの色を引く中核の state.js の TAB_COLOR を、意味の同じ
+-- Tern の theme の状態の色に置き換えた写し（blocked → error、working → warning、ansi2 → success）。Luau は state.js を
+-- 読めない。Tern の theme に Herdr と同じ色は無いので、作業中・待ちは Herdr の黄に対して琥珀色になる（#187）
+local TAB_TONE: { [string]: string } = { ["要対応"] = "error", ["作業中"] = "warning", ["待ち"] = "warning", ["対応完了"] = "success" }
 -- pj ls --watch が終わったときにつなぎ直すまでの待ち（TUI の RETRY_MS と同じ）
 local RETRY_MS = 2000
 -- pj answer の待ちの上限（TUI の ANSWER_TIMEOUT_MS と同じ。hc send は coordinator の入力欄に人の書きかけがあると最大 60 秒待つ）
@@ -453,9 +457,10 @@ local function listKey(state: State, rows: { Thread }, row: Thread?, at: number,
 	return true
 end
 
-local function badge(text: string, tone: string, key: string, act: string): Node
+local function badge(text: string, tone: string, role: string, key: string, act: string): Node
 	local node = ui.badge(text, tone)
 	local p: { [string]: any } = node.p or {}
+	p.role = role
 	p.key = key
 	p.actions = { click = act }
 	node.p = p
@@ -637,8 +642,13 @@ local block: BlockDef<State> = {
 			local tabs: { Node } = {}
 			for i, name in TABS do
 				local count = if listing then listing.tabs[name] else 0
-				local tone = if name == state.tab then "accent" elseif count > 0 then "neutral" else "muted"
-				table.insert(tabs, badge(`{name}({count})`, tone, `tab{i}`, `tab={i}`))
+				-- 色は tone でタブごとに決め、選んだタブ（枠と薄い背景）と 0 件のタブ（控えめな字の色）の見分けは role で
+				-- list.css に渡す（Herdr アプリの一覧の mod と同じ表現）
+				local role = if name == state.tab
+					then "local-projects.tab-on"
+					elseif count > 0 then "local-projects.tab"
+					else "local-projects.tab-empty"
+				table.insert(tabs, badge(`{name}({count})`, TAB_TONE[name], role, `tab{i}`, `tab={i}`))
 			end
 			table.insert(main, keyed(ui.row(tabs), "tabs"))
 			if listing == nil then
