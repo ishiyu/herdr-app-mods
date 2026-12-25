@@ -8,9 +8,17 @@ palette "local projects の一覧を開く"
 key Enter
 plugins expect "質問のある thread"
 expect-node "[data-id='main.tabs']"
+# タブの色（tone）はタブごとに決まり、選んだタブ・件数のあるタブ・0 件のタブの見分けは role で list.css に渡す
+expect-node "[data-id='main.tabs.tab1'][data-tone='error'][data-role='local-projects.tab-on']"
+expect-node "[data-id='main.tabs.tab2'][data-tone='warning'][data-role='local-projects.tab-empty']"
+expect-node "[data-id='main.tabs.tab3'][data-tone='warning'][data-role='local-projects.tab-empty']"
+expect-node "[data-id='main.tabs.tab4'][data-tone='success'][data-role='local-projects.tab']"
 shot list-open
 type "4"
 plugins expect "報告済みの thread"
+# 選んだタブが移っても tone は変わらない
+expect-node "[data-id='main.tabs.tab1'][data-tone='error'][data-role='local-projects.tab']"
+expect-node "[data-id='main.tabs.tab4'][data-tone='success'][data-role='local-projects.tab-on']"
 shot tab-switched
 # 質問の無い行は押すと選ぶだけで、一覧の画面に残る
 click "[data-id='main.g1.t001']"
