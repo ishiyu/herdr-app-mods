@@ -11,3 +11,4 @@ export { CHILD_MAX_BUFFER, spawnFailure } from "./child-process.ts";
 export { isBlank, trimEndSpaces } from "./text.ts";
 export { parseUtcStamp } from "./clock.ts";
 export { KEEPALIVE_INPUT_HEAD } from "./keepalive-input.ts";
+export { inputReceived, turnStopped, type TurnJudgement } from "./turn-events.ts";

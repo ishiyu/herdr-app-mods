@@ -4,7 +4,7 @@
 
 ## Artifact ツールの遅延ロード
 
-Artifact ツールを遅延ロード（名前だけ載せ、使うときに `ToolSearch` で定義を読み込む）にする Claude Code の plugin（`core/src/defer-artifact/`。hooks module の `tool.describe` で `isDeferred` を返す）も同梱し、coordinator と thread の起動に `--plugin-dir` で渡す。
+Artifact ツールを遅延ロード（名前だけ載せ、使うときに `ToolSearch` で定義を読み込む）にする Claude Code の plugin（`agent/src/claude/defer-artifact/`。hooks module の `tool.describe` で `isDeferred` を返す）も同梱し、coordinator と thread の起動に `--plugin-dir` で渡す。
 置き方は会話を始めたときに決まるので、再開した会話は始めたときのまま。
 
 ## local projects の thread と auto-memory
@@ -58,7 +58,7 @@ coordinator・thread の claude と `next-actions` の `claude -p` には、`--s
 
 skill の一覧（名前と説明）は、会話の毎回の入力に載る。thread の起動（`bin/start`、`bin/message` の再開と引き継ぎ）では、user が説明を残すと決めた skill のほかは説明を外して名前だけにする（`--settings` の `skillOverrides` に `"name-only"` を渡す）。新しく足した skill は、何もしなくても名前だけで載る。coordinator は別の一覧で同じことをする（下の「local projects の coordinator の skill の一覧と MCP」）。thread でも coordinator でもない会話は変えない。
 
-- 説明を残す skill は `~/.config/local-projects/thread-skills.txt` に、1 行に 1 つ skill の名前で user が手で書く。`#` から後ろと空行は読まない。名前は skill のフォルダの名前で、claude.ai から同期される skill は `anthropic-skills:<名前>`。名前が 1 つも無ければ、どの skill も名前だけになる。ファイルが無ければ、thread の起動のときに雛形（`core/src/templates/thread-skills.txt`）から作る
+- 説明を残す skill は `~/.config/local-projects/thread-skills.txt` に、1 行に 1 つ skill の名前で user が手で書く。`#` から後ろと空行は読まない。名前は skill のフォルダの名前で、claude.ai から同期される skill は `anthropic-skills:<名前>`。名前が 1 つも無ければ、どの skill も名前だけになる。ファイルが無ければ、thread の起動のときに雛形（`agent/src/claude/templates/thread-skills.txt`）から作る
 - 説明を戻すときは名前の行を足し、名前だけにするときは行を消すか行頭に `#` を付ける。効くのは次に起動・再開する thread から。動いている thread は起動したときのまま
 - `skillOverrides` には全部をまとめて名前だけにする書き方が無い（キーは skill の名前の完全一致だけ）ので、起動のたびに thread から見える skill の名前を集め、一覧に無いものを 1 つずつ渡す。集めるのは、user の skill（`~/.claude/skills/<名前>/SKILL.md`）、claude.ai から同期した skill（`~/.claude/skills/synced/<バケット>/<名前>/SKILL.md`）、thread のフォルダから git の最上位までの `.claude/skills/<名前>/SKILL.md`（claude が起動時に読む範囲）と、下の覚えた名前
 - Claude Code の組み込みの skill（`dataviz` など）はファイルから列挙できないので、thread の会話の記録の skill の一覧に出た名前を `~/.local/state/local-projects/thread-skill-names.txt` に覚え、次の thread から名前だけにする。Claude Code の更新で増えた組み込みの skill は、それを初めて見る thread でだけ説明つきで載る。起動の後に読まれる skill（作業中に開いた下のフォルダの `.claude/skills`）は、起動のときに集められないので説明つきで載る
@@ -70,7 +70,7 @@ skill の一覧（名前と説明）は、会話の毎回の入力に載る。th
 
 coordinator は調べる作業を thread に任せるので、skill を説明から選んで使うことも、MCP のツールを使うこともほぼ無い。それでも skill の一覧の説明と MCP の指示・遅延ツールの名前は毎回の入力に載る。`bin/open` は、skill の説明を外し、MCP を読まずに coordinator を起動する。
 
-- skill: user が説明を残すと決めた skill のほかは名前だけにする（`--settings` の `skillOverrides`）。一覧は thread 用とは別の `~/.config/local-projects/coordinator-skills.txt`（書き方は thread 用と同じ。無ければ開くときに雛形 `core/src/templates/coordinator-skills.txt` から作る。雛形は名前が 0 件で、どの skill も名前だけになる）。thread 用の一覧は repo の skill の説明を残すので、共有すると coordinator の一覧がほとんど減らない。名前の集め方・user 設定の `skillOverrides` の扱い・plugin の skill に効かないことは thread と同じ（集める起点は coordinator の作業フォルダ）
+- skill: user が説明を残すと決めた skill のほかは名前だけにする（`--settings` の `skillOverrides`）。一覧は thread 用とは別の `~/.config/local-projects/coordinator-skills.txt`（書き方は thread 用と同じ。無ければ開くときに雛形 `agent/src/claude/templates/coordinator-skills.txt` から作る。雛形は名前が 0 件で、どの skill も名前だけになる）。thread 用の一覧は repo の skill の説明を残すので、共有すると coordinator の一覧がほとんど減らない。名前の集め方・user 設定の `skillOverrides` の扱い・plugin の skill に効かないことは thread と同じ（集める起点は coordinator の作業フォルダ）
 - 名前だけの skill も、user が `/<名前>` で打てば動き、coordinator が名前を指定すれば Skill ツールで呼べる（hook が起動させる `session-goal` など）。`/pj:*` は plugin の command なので説明つきのまま
 - 一覧のファイルを読めない・雛形から作れないときは、project を作らず coordinator も起動せずに止め、対応を出す
 - MCP: `--strict-mcp-config` を渡し、repo の `.mcp.json`（coordinator の作業フォルダ `.local/local-projects/<name>` から上へたどって読まれる。zumen-engine の Datadog・Terraform）・user と plugin の MCP を読まない。mod が登録する easel（グラフ）は残る。thread の起動は coordinator の引数を受け継がないので、thread はこれまでどおり MCP を読む

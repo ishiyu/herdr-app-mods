@@ -1,4 +1,4 @@
-// report と turn-stopped-judge が報告の印を置く手順に渡す配線（src/lib/report-mark-steps.ts）。印を置いた後に入力が来て消す経路は
+// report と turnStopped（lib/turn-events.ts）が報告の印を置く手順に渡す配線（src/lib/report-mark-steps.ts）。印を置いた後に入力が来て消す経路は
 // tests/run.sh から割り込めないので、ここで一時フォルダを thread のフォルダに見立てて確かめる
 import { test } from "node:test";
 import assert from "node:assert/strict";

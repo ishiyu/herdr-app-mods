@@ -2,11 +2,14 @@
 // 覚える skill の名前。thread の起動（launch-thread.ts）と coordinator の起動（open.ts）が使う
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { compareCodePoints, isReachableFile, visibleNames } from "../../../core/src/lib/agent-api.ts";
 import { configDirInUse } from "./config-dir.ts";
 import { linesContaining, readTranscriptAfter, transcriptOf } from "./transcript.ts";
 
 type Settings = Record<string, unknown>;
+
+const THREAD_SKILLS_TEMPLATE = fileURLToPath(new URL("templates/thread-skills.txt", import.meta.url));
 
 // XDG_CONFIG_HOME・XDG_STATE_HOME を見るのは、テストに手元のファイルを読ませないため。bash の ${X:-…} と同じく空なら既定に戻す。
 // 呼ぶたびに環境から決める（単体テストが 1 つのプロセスで置き場を替えるため）
@@ -88,13 +91,13 @@ export function withKeptSkills(settings: Settings, keepFile: string, workDir: st
 }
 
 // thread の起動の settings に、threadSkillsFile の skill のほかを名前だけにする skillOverrides を足して返す。
-// ファイルが無ければ <雛形のフォルダ> の thread-skills.txt から作る。出力（stderr）は coordinator が読む。起動を止めるなら null
-export function withThreadSkills(settings: Settings, dir: string, templates: string): Settings | null {
+// ファイルが無ければ templates/thread-skills.txt の雛形から作る。出力（stderr）は coordinator が読む。起動を止めるなら null
+export function withThreadSkills(settings: Settings, dir: string): Settings | null {
   const file = threadSkillsFile();
   if (!existsSync(file)) {
     try {
       mkdirSync(dirname(file), { recursive: true });
-      copyFileSync(`${templates}/thread-skills.txt`, file);
+      copyFileSync(THREAD_SKILLS_TEMPLATE, file);
     } catch (e) {
       console.error((e as Error).message);
       console.error(

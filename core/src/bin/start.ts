@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { threadEffort, useAgentConfigOf } from "../lib/agent/agent.ts";
+import { threadEffort, threadModels, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
 import { concurrentThreadsSection } from "../lib/concurrent-threads.ts";
@@ -36,18 +36,20 @@ import { repoCheckoutOf } from "../lib/repo-checkout.ts";
 import { rulesDir } from "../lib/rules-dir.ts";
 import { renderPrompt } from "./render-prompt.ts";
 
-// prompt の {bin} と許可の規則・hook の command のパスを作る。本体の .ts の場所から決めるので、symlink を通したパスから
+// prompt の {bin} と許可の規則のパスを作る。本体の .ts の場所から決めるので、symlink を通したパスから
 // 呼んでも実体（core/src/bin）になる。prompt と settings は同じ値から作るので食い違わない
 const MOD_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 
-const USAGE = ["<project のフォルダ> <題名> <brief のファイル> [--model opus|sonnet] [--chrome] [--lean] [--repo <パス>]... [--handoff-from <id>]"];
+// 受け付ける model と、省いたときの model（先頭）は agent が決める
+const MODELS = threadModels();
+const USAGE = [`<project のフォルダ> <題名> <brief のファイル> [--model ${MODELS.join("|")}] [--chrome] [--lean] [--repo <パス>]... [--handoff-from <id>]`];
 
 type Args = { project: string; title: string; brief: string; model: string; chrome: boolean; lean: boolean; repos: string[]; handoffFrom: string };
 
 function parseArgs(args: string[]): Args {
   if (args.length < 3 || !isFileOrThrow(`${args[0]}/project.json`) || args[1] === "") usage(USAGE);
   // symlink を解かない。isAgentWith などが起動引数の prompt のパスを比べるので、呼び出し側が渡したパスのまま使う
-  const parsed: Args = { project: resolve(args[0]), title: args[1], brief: args[2], model: "opus", chrome: false, lean: false, repos: [], handoffFrom: "" };
+  const parsed: Args = { project: resolve(args[0]), title: args[1], brief: args[2], model: MODELS[0], chrome: false, lean: false, repos: [], handoffFrom: "" };
   for (let i = 3; i < args.length; i++) {
     const value = args[i + 1];
     switch (args[i]) {
@@ -76,7 +78,7 @@ function parseArgs(args: string[]): Args {
         usage(USAGE);
     }
   }
-  if (parsed.model !== "opus" && parsed.model !== "sonnet") usage(USAGE);
+  if (!MODELS.includes(parsed.model)) usage(USAGE);
   return parsed;
 }
 

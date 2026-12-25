@@ -12,7 +12,7 @@
 //        relay <送り元の project のフォルダ> <送り先の project のフォルダ> --file <本文のファイル> [--attach <絶対パス>]...
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, type Stats } from "node:fs";
 import { resolve } from "node:path";
-import { isAgentWith, sendKeepingDraft } from "../lib/agent/agent.ts";
+import { isAgentWith, pointsToAgentScratch, sendKeepingDraft } from "../lib/agent/agent.ts";
 import { isEnvName, scanDir } from "../lib/attach-scan.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
@@ -180,12 +180,12 @@ function replacePaths(text: string, attaches: Attach[], place: string): string {
 const head = (line: string, count: number): string => [...line].slice(0, count).join("");
 
 // 写さずに指すと送り先で読めなくなる場所を指す行。送り元の thread のフォルダ（片付けで threads/.deleted/ へ移り、報告の写しは減る）と、
-// Claude の一時フォルダ（<一時フォルダ>/claude-<uid>/<作業フォルダの名前>/。片付けで消える）。~ で書いた形も見る
+// agent の一時フォルダ（片付けで消える。見分け方は agent の pointsToAgentScratch）。送り元の thread のフォルダは ~ で書いた形も見る
 function staleLines(text: string, sourceDir: string, home: string, uid: number): string[] {
   const homeForm = sourceDir.startsWith(home) ? `~${sourceDir.slice(home.length)}` : sourceDir;
   return text
     .split("\n")
-    .filter((line) => line.includes(`${sourceDir}/threads/`) || line.includes(`${homeForm}/threads/`) || line.includes(`/claude-${uid}/-`));
+    .filter((line) => line.includes(`${sourceDir}/threads/`) || line.includes(`${homeForm}/threads/`) || pointsToAgentScratch(line, uid));
 }
 
 // 回送 id は送った時刻（UTC の秒まで、YYYYMMDDTHHMMSSZ）

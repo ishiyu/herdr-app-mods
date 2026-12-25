@@ -1,5 +1,5 @@
-// 報告の印と、入力の hook が残すファイルの読み書き。appendKeptLine は、bash のコマンド（turn-stopped）が使う _lib.sh の
-// append_kept_line と同じ書き方で、変えるときは両方を直す
+// 報告の印と、入力の hook が残すファイルの読み書き。appendKeptLine は、Claude Code の Stop の hook の入口
+// （agent/src/claude/hooks/turn-stopped）の append_kept_line と同じ書き方で、変えるときは両方を直す
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { localStampWithOffset } from "./clock.ts";
 import { hostName, hostShowReport } from "./host.ts";
@@ -88,8 +88,8 @@ export function showReportOrWarn(terminal: string, status?: string, at?: string)
 }
 
 // 報告の印と terminal の写しのラベルを置く手順。印を置いてはいけない入力（続きの依頼）が来ていれば置かず、置いてから来たら消す。
-// 入力の hook（prompt-submitted）は、入力の id と大きさを書いてから印とラベルを消すので、確かめてから置くまでの間に動いた hook は
-// 置いた後に確かめれば分かり、それより後に動いた hook は自分で消す。report（入力の大きさで見る）と turn-stopped-judge
+// 入力の hook（inputReceived。lib/turn-events.ts）は、入力の id と大きさを書いてから印とラベルを消すので、確かめてから置くまでの間に動いた hook は
+// 置いた後に確かめれば分かり、それより後に動いた hook は自分で消す。report（入力の大きさで見る）と turnStopped
 // （入力の id で見る）が使う。
 //   input-before  置く前に入力が来ていたので、何も置いていない
 //   removed       置いた後に入力が来ていたので、印を消した（ラベルは付けていない）

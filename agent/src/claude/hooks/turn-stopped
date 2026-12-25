@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# thread の claude の Stop の hook（launch.ts の threadLaunchSettings が --settings に組み立てる）。done を報告した thread に人の入力が来て、thread が報告せずに
+# 返事だけでターンを終えたら、前の done の報告の印（report-current）を付け直す。何をどう見分けるかは turn-stopped-judge.ts と、
+# 中核の core/src/lib/turn-events.ts の turnStopped。
+# 中身はこのファイルと turn-stopped-judge.ts にあるので、直すと動いている thread にも次のターンの終わりから効く
+#
+# hook は入力を受け取ったらすぐ終え、判定は後ろのプロセス（turn-stopped-judge.ts）で行う。claude は Stop の hook が終わるまで
+# ターンを終えず、チームのアカウントでは最後の返事を hook が全部終わってから会話の記録に書くので、hook の中で返事の行を待つと、
+# 時間切れまでターンの終わりを延ばしたうえに、付け直せない。
+# 後ろのプロセスの失敗は claude に届かないので、thread のフォルダの turn-stopped.log に 1 件 1 行（時刻・終了コード・理由の
+# タブ区切り）で残す。直近の FAILURES_KEPT 件だけを持つ
+set -euo pipefail
+
+# claude が hook に渡す、claude を起動したフォルダ。thread では thread のフォルダ
+DIR="${CLAUDE_PROJECT_DIR:?}"
+FAILURES_KEPT=50
+
+# thread のフォルダに、claude にも thread にも見せない出来事を 1 件 1 行（時刻・終了コード・理由のタブ区切り）で足す。
+# 直近の <残す件数> 件だけを持つ。理由の改行とタブは 1 行に収めるため空白にする。
+# TS の写しは core/src/lib/report-mark.ts の appendKeptLine（report-unmarked.log）。変えるときは両方を直す
+append_kept_line() { # <ファイル> <残す件数> <終了コード> <理由>
+  {
+    if [[ -f "$1" ]]; then tail -n "$(($2 - 1))" "$1"; fi
+    printf '%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$3" "$(printf '%s' "$4" | tr '\n\t' '  ')"
+  } > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"
+}
+
+# 判定を動かし、失敗したら理由を残す
+judge_in_background() {
+  local reason code=0 log="$DIR/turn-stopped.log"
+  reason="$(bun "${BASH_SOURCE[0]%/*}/turn-stopped-judge.ts" <<<"$input" 2>&1 >/dev/null)" || code=$?
+  if ((code == 0)); then return 0; fi
+  append_kept_line "$log" "$FAILURES_KEPT" "$code" "${reason:-理由の出力なし}"
+}
+
+input="$(cat)"
+# stdout と stderr を引き継ぐと、claude は後ろのプロセスが閉じるまで hook の終わりを待つ
+judge_in_background </dev/null >/dev/null 2>&1 &

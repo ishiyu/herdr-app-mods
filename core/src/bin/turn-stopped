@@ -1,30 +1,4 @@
 #!/usr/bin/env bash
-# thread の claude の Stop の hook（agent/src/claude/launch.ts の threadLaunchSettings が --settings に組み立てる）。done を報告した thread に人の入力が来て、thread が報告せずに
-# 返事だけでターンを終えたら、前の done の報告の印（report-current）を付け直す。何をどう見分けるかは turn-stopped-judge.ts。
-# 中身はこのファイルと turn-stopped-judge.ts にあるので、直すと動いている thread にも次のターンの終わりから効く
-#
-# hook は入力を受け取ったらすぐ終え、判定は後ろのプロセス（turn-stopped-judge.ts）で行う。claude は Stop の hook が終わるまで
-# ターンを終えず、チームのアカウントでは最後の返事を hook が全部終わってから会話の記録に書くので、hook の中で返事の行を待つと、
-# 時間切れまでターンの終わりを延ばしたうえに、付け直せない。
-# 後ろのプロセスの失敗は claude に届かないので、thread のフォルダの turn-stopped.log に 1 件 1 行（時刻・終了コード・理由の
-# タブ区切り）で残す。直近の FAILURES_KEPT 件だけを持つ
-set -euo pipefail
-
-# claude が hook に渡す、claude を起動したフォルダ。thread では thread のフォルダ
-DIR="${CLAUDE_PROJECT_DIR:?}"
-FAILURES_KEPT=50
-
-# 判定を動かし、失敗したら理由を残す
-judge_in_background() {
-  local reason code=0 log="$DIR/turn-stopped.log"
-  reason="$(bun "${BASH_SOURCE[0]%/*}/turn-stopped-judge.ts" <<<"$input" 2>&1 >/dev/null)" || code=$?
-  if ((code == 0)); then return 0; fi
-  # hook の本体は _lib.sh を読まずに終える（読む間もターンの終わりを延ばす）ので、後ろのプロセスで失敗を残すときに読む
-  # shellcheck source=SCRIPTDIR/_lib.sh
-  source "${BASH_SOURCE[0]%/*}/_lib.sh"
-  append_kept_line "$log" "$FAILURES_KEPT" "$code" "${reason:-理由の出力なし}"
-}
-
-input="$(cat)"
-# stdout と stderr を引き継ぐと、claude は後ろのプロセスが閉じるまで hook の終わりを待つ
-judge_in_background </dev/null >/dev/null 2>&1 &
+# Claude Code の hook の入口は agent/src/claude/hooks/turn-stopped に移した。古いパスを --settings に持ったまま動いている thread のために、
+# stdin と環境をそのまま新しい入口に渡す（再開した thread は新しいパスになる）。全部の会話が入れ替わったら #172 で消す
+exec "${BASH_SOURCE[0]%/*}/../../../agent/src/claude/hooks/turn-stopped" "$@"

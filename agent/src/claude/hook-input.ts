@@ -1,4 +1,4 @@
-// claude が hook に stdin で渡す JSON の読み方。thread の claude の hook（prompt-submitted・turn-stopped-judge）が使う
+// claude が hook に stdin で渡す JSON の読み方。thread の claude の hook（hooks/prompt-submitted.ts・turn-stopped-judge.ts）が使う
 import { readFileSync } from "node:fs";
 import { jqRawOrEmpty } from "../../../core/src/lib/agent-api.ts";
 
