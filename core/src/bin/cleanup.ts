@@ -105,7 +105,7 @@ import {
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { usage } from "../lib/cli.ts";
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
-import { hostGet, hostKillQuietly, hostName, hostRemoveCaptured } from "../lib/host.ts";
+import { hostGet, hostKillQuietly, hostName, hostRemoveCaptured, useHostOf } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
@@ -1511,6 +1511,7 @@ async function main(args: string[]): Promise<number> {
   if (mode !== "ids") rest = rest.slice(1);
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
   useAgentConfigOf(projectDir);
+  useHostOf(projectDir);
   // 要約を頼む agent。止める前に投げて終わらないよう、coordinatorTerminal と同じく起動の直後に 1 回だけ読む
   const agent = headlessAgentOf(projectDir);
   // 起動の直後に 1 回だけ読む。止める直前に読み直すと、起動の後に project.json が書き換えられたとき、worktree を消した後に
