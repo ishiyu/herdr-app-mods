@@ -14,6 +14,9 @@ export type Monitor = {
   onOutsidePrsClosed?: (projectDir: string, closed: OutsidePrClosed[]) => void;
   // 見張り（bin/watch）が周期ごとに、登録の順・並びの順に呼ぶ確かめ。1 つが投げても後ろの確かめは回る
   checks?: MonitorCheck[];
+  // coordinator の prompt の {monitor_lines} の行に差し込む行の全文（bin/render-prompt.ts の expandPartMarks）。部品の知らせを
+  // coordinator がどう受けるかを、中核の prompt に部品の知識を置かずに伝えるため
+  coordinatorPromptLine?: string;
 };
 // 周期ごとの確かめに渡すもの。now は epoch 秒。inCharge は見張りがまだ担当か（coordinator が動いていて、watch.pid が自分の PID）で、
 // 何件も送る確かめは、送る前ごとに確かめる（1 件に数十秒かかることがあり、その間に新しい見張りに替わりうる）

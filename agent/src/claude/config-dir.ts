@@ -14,17 +14,20 @@ function defaultConfigDir(): string {
   return `${process.env.HOME}/.claude`;
 }
 
+// project.json の、設定フォルダの欄の名前。coordinator の prompt にも terms.ts の configDirField で差し込む
+export const CONFIG_DIR_FIELD = "claudeConfigDir";
+
 // project.json の claudeConfigDir（bin/open の --config-dir が書く）。欄が無ければ空で、既定のアカウントを表す。
 // project.json を読めなければ投げる
 export function claudeConfigDirOf(projectDir: string): string {
-  return jqRawOrEmpty(readProjectConfig(`${projectDir}/project.json`).claudeConfigDir);
+  return jqRawOrEmpty(readProjectConfig(`${projectDir}/project.json`)[CONFIG_DIR_FIELD]);
 }
 
 // project.json の設定（書く前の値）に、bin/open の --config-dir で受けた設定フォルダを書く。空（既定のアカウント）なら欄を消す。
 // 既にある欄は位置を変えず、無い欄は末尾に足す
 export function putClaudeConfigDir(config: Record<string, unknown>, dir: string): void {
-  if (dir === "") delete config.claudeConfigDir;
-  else config.claudeConfigDir = dir;
+  if (dir === "") delete config[CONFIG_DIR_FIELD];
+  else config[CONFIG_DIR_FIELD] = dir;
 }
 
 // project が設定フォルダを持つなら、このコマンドと子の環境の CLAUDE_CONFIG_DIR にする。会話の記録（transcript.ts の transcriptOf）を
