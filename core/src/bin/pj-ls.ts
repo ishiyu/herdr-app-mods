@@ -10,6 +10,7 @@
 //            何も起きていない間は host に問い合わせず、ファイルも読み直さない（取りこぼしに備えた周期の見比べは stat だけ）
 import { watch as watchFolder } from "node:fs";
 import { join } from "node:path";
+import { choicesOf } from "../answer.js";
 import { hostEvents, type ListTerminal } from "../lib/host.ts";
 import { hasQuestion, questionTitleOf, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
 import { ProjectFile } from "./project-file.ts";
@@ -54,6 +55,8 @@ function listingOf(project: string, threads: Thread[], terminals: ListTerminal[]
         },
       question: hasQuestion(thread) ? questionTitleOf(thread.question) : null,
       questionText: hasQuestion(thread) ? thread.question : null,
+      // Luau で動く Tern のプラグインは answer.js を使えないので、選択肢のボタンに要る判定まで済ませて渡す
+      choices: hasQuestion(thread) ? choicesOf(thread.question) : null,
     })),
   };
 }

@@ -2632,6 +2632,31 @@ test_answer_rejects_bad_input() {
   not_logged '"send"'
 }
 
+# --value は回答欄の文をそのまま受け、一覧の回答欄（answer.js の answerLine）と同じ 1 行にして送る。answer.js を使えない
+# Tern のプラグイン（Luau）のための形。行は「 / 」でつなぎ、前後の空白と空の行は落とす
+test_answer_value_sends_line_built_from_answer_field() {
+  make_answer_project
+  local expected="t001 は B。 / 補足（一覧の回答欄から）"
+  "$BIN/answer" "$PROJECT" t001 --value $'B。\n 補足 \n\n' >/dev/null || ng "answer --value が失敗"
+  logged '["hc","send","t100","'"$expected"'"]'
+  [[ "$(cat "$PROJECT/threads/t001/answers.log")" == *$'\t'"$expected" ]] || ng "送った文の記録: $(cat "$PROJECT/threads/t001/answers.log")"
+}
+
+# 中身の無い文は送らない。--value の後に文が無い・余分な引数があるときは呼び方の誤り
+test_answer_value_rejects_empty_or_misplaced_value() {
+  make_answer_project
+  fails "$BIN/answer" "$PROJECT" t001 --value ""
+  eq "回答欄の文が空なので、送っていません" "$ERR" "空の文の理由"
+  fails "$BIN/answer" "$PROJECT" t001 --value $' \n '
+  eq "回答欄の文が空なので、送っていません" "$ERR" "空白と改行だけの文の理由"
+  fails "$BIN/answer" "$PROJECT" t001 --value
+  [[ "$ERR" == "usage: "*$'\n'"       "*"/answer.ts <project のフォルダ> <thread の id> --value <回答欄の文>" ]] || ng "--value の後に文が無いときの usage: $ERR"
+  fails "$BIN/answer" "$PROJECT" t001 --value A extra
+  [[ "$ERR" == "usage: "* ]] || ng "余分な引数があるときの usage: $ERR"
+  not_logged '"send"'
+  [[ ! -e "$PROJECT/threads/t001/answers.log" ]] || ng "送っていないのに記録した"
+}
+
 # 一覧の mod の exec の PATH（/usr/bin:/bin:…）には bun が無いので、入口の bash はログインの zsh の PATH で bun を起こす。
 # 偽の zsh は受けた引数を記録し、-l を捨てて、bun のフォルダを PATH の先頭に足して bash で -c の文を動かす（ログインの設定が
 # bun の置き場を PATH に足す形）
@@ -2647,7 +2672,7 @@ test_answer_entry_starts_bun_through_login_zsh_without_bun_in_path() {
   local code=0
   ERR="$(PATH="$T/fake-zsh:/usr/bin:/bin" "$BIN/answer" 2>&1 >/dev/null)" || code=$?
   eq 1 "$code" "引数なしの answer の終了コード"
-  [[ "$ERR" == "usage: "*"/answer.ts <project のフォルダ> <thread の id> <送る 1 行>" ]] || ng "answer.ts の usage が出ていない: $ERR"
+  [[ "$(head -n 1 <<<"$ERR")" == "usage: "*"/answer.ts <project のフォルダ> <thread の id> <送る 1 行>" ]] || ng "answer.ts の usage が出ていない: $ERR"
   eq "-l -c" "$(head -n 2 "$T/zsh-args" | tr '\n' ' ' | xargs)" "zsh に渡した最初の引数"
 }
 
@@ -2656,7 +2681,7 @@ test_answer_entry_starts_bun_directly_with_bun_in_path() {
   local code=0
   ERR="$(PATH="$T/fake-zsh:${BUN_EXEC%/*}:/usr/bin:/bin" "$BIN/answer" 2>&1 >/dev/null)" || code=$?
   eq 1 "$code" "引数なしの answer の終了コード"
-  [[ "$ERR" == "usage: "*"/answer.ts <project のフォルダ> <thread の id> <送る 1 行>" ]] || ng "answer.ts の usage が出ていない: $ERR"
+  [[ "$(head -n 1 <<<"$ERR")" == "usage: "*"/answer.ts <project のフォルダ> <thread の id> <送る 1 行>" ]] || ng "answer.ts の usage が出ていない: $ERR"
   [[ ! -e "$T/zsh-args" ]] || ng "PATH に bun があるのに zsh を呼んだ: $(cat "$T/zsh-args")"
 }
 
@@ -9732,17 +9757,17 @@ test_pj_ls_json_lists_threads_with_tabs() {
     tabs: {"要対応": 1, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
       {id: "t002", title: "題 t002", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "許可待ち", terminal: "t902",
        status: "blocked", summary: "", report: null, question: "どちらで進めるか",
-       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n"},
+       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n", choices: []},
       {id: "t007", title: "題 t007", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t907",
-       status: "working", summary: "", report: null, question: null, questionText: null},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null},
       {id: "t001", title: "題 t001", model: "opus", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t901",
-       status: "working", summary: "", report: null, question: null, questionText: null},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null},
       {id: "t004", title: "題 t004", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "報告済み", terminal: "t904",
        status: "idle", summary: "終えた",
-       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null},
+       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null, choices: null},
       {id: "t003", title: "題 t003", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "停止", terminal: null,
        status: null, summary: "最後の報告 done: 直した",
-       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null}]}')" \
+       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null, choices: null}]}')" \
     "$(jq -Sc . <<<"$out")" "pj ls --json"
   logged '["hc","ls","--json"]'
   not_logged '"get","t905"'
@@ -9825,6 +9850,17 @@ test_pj_ls_fails_with_one_line_on_unreadable_files() {
   not_logged '"hc"'
 }
 
+# 質問の選択肢（### A: <案の名前>）を、Luau で動く Tern のプラグインが answer.js を使わずにボタンにできるよう、判定まで済ませて出す。
+# 全角のコロンも選択肢の見出し
+test_pj_ls_json_lists_question_choices() {
+  make_project
+  pj_thread t001 t901
+  printf '# どちらで進めるか\n\n### A: 順に実装する\n\n本文\n\n### B：まとめて実装する\n' > "$PROJECT/threads/t001/question.md"
+  local out
+  out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq '[{"key":"A","name":"順に実装する"},{"key":"B","name":"まとめて実装する"}]' "$(jq -c '.threads[0].choices' <<<"$out")" "choices"
+}
+
 # status.json に欠けた項目があっても、report の項目を消さずに null で出す
 test_pj_ls_json_keeps_missing_report_fields_as_null() {
   make_project
@@ -9840,6 +9876,12 @@ test_pj_answer_passes_to_bin_answer() {
   "$BIN/pj" answer "$PROJECT" t001 "$ANSWER_LINE" >/dev/null || ng "pj answer が失敗"
   logged '["hc","send","t100","'"$ANSWER_LINE"'"]'
   [[ "$(cat "$PROJECT/threads/t001/answers.log")" == *$'\t'"$ANSWER_LINE" ]] || ng "送った文の記録: $(cat "$PROJECT/threads/t001/answers.log")"
+}
+
+test_pj_answer_passes_value_to_bin_answer() {
+  make_answer_project
+  "$BIN/pj" answer "$PROJECT" t001 --value "A" >/dev/null || ng "pj answer --value が失敗"
+  logged '["hc","send","t100","t001 は A（一覧の回答欄から）"]'
 }
 
 # pj ls --json --watch を裏で動かす。出力は $T/watch.out・$T/watch.err。テストが途中で失敗しても止める

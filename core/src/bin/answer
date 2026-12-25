@@ -7,6 +7,7 @@
 # 新しい前提を足さない。zsh も名前で呼ぶ（mod の PATH では /bin/zsh。テストで偽物に替える）
 #
 # usage: answer <project のフォルダ> <thread の id> <送る 1 行>
+#        answer <project のフォルダ> <thread の id> --value <回答欄の文>
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if command -v bun >/dev/null 2>&1; then
