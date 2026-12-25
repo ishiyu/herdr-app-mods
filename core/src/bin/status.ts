@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { contextLabel, hasQuestion, questionTitleOf, rowsOf, tabOf } from "../state.js";
 import { spawnFailure } from "../lib/child-process.ts";
 import { usage } from "../lib/cli.ts";
+import { useHostOf } from "../lib/host.ts";
 import { localDateHourMinute, localHourMinute, parseUtcStamp, utcStamp } from "../lib/clock.ts";
 import { jqRaw } from "../lib/jq.ts";
 import { NOTICES_FILE, type Notice, parseNotices } from "../lib/notices.ts";
@@ -190,6 +191,8 @@ async function main(args: string[]): Promise<number> {
     usage(["<project のフォルダ> [--peek]"]);
   }
   const project = resolve(args[0]);
+  // thread の terminal の番号は project を開いた host のものなので、環境ではなく project.json の host で選ぶ（pj ls と同じ）
+  useHostOf(project);
   const peek = args.length === 2;
   const now = new Date();
 

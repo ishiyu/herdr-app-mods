@@ -23,9 +23,9 @@ Tern で使う形では、coordinator と thread が Tern の terminal で動き
 | host の実装を中核の外に出し、中核は登録ファイルから読み込む | #163 | main に入っている（hc 版は `host/src/herdr/`） |
 | hc に頼っていた約束（送り手の印、止めた thread の知らせなど）を中核の持ち物にする | #164（#163 の後） | main に入っている（送り手の印は中核が包み、止める・一覧を開くは host の操作） |
 | Tern 版の host の読み取りと、開いた環境から host を選ぶこと | #156（#164 の後） | main に入っている（`host/src/tern/`） |
-| Tern で thread を起動し、止め、タブから外して動かす | #157 | main に入っている（thread は coordinator のセッションに起動してすぐタブから外す。見張りはブロックを作らずに裏のプロセスで動く）。報告の印を terminal に付ける操作（`hostShowReport`）は #159 で入るので、それまでは thread の入力の hook と `report` が理由を出して失敗する（報告は `status.json` に残る） |
+| Tern で thread を起動し、止め、タブから外して動かす | #157 | main に入っている（thread は coordinator のセッションに起動してすぐタブから外す。見張りはブロックを作らずに裏のプロセスで動く）。報告の印を terminal に付ける操作（`hostShowReport`）は、Tern では何もしない（#159。一覧は thread のフォルダの報告の印の変化で読み直す） |
 | Tern の thread へ送る | #158 | 未着手 |
-| 一覧の変化を Tern のイベントから受ける | #159 | 未着手 |
+| 一覧の変化を Tern のイベントから受ける | #159 | main に入っている（Tern で開いた project の一覧を `pj ls --watch` が Tern の events から受ける。`pj ls` は project.json の host で選ぶ） |
 | thread の終了と許可待ちを coordinator に知らせる | #160 | 未着手 |
 | Tern で `pj open` すると coordinator と一覧が並び、一覧から thread の画面を開く | #161 | 未着手 |
 | umbrella の進み具合の図（`/pj:overview`） | 扱う issue は無い | Herdr の描画を使うので、Tern では開かない形になる予定（#15 の本文の「分かっている差」） |

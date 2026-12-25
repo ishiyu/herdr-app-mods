@@ -3,6 +3,8 @@
 // 判定は state.js をそのまま使い、写しを作らない。thread のファイルは thread-files.ts（state.js の threadIdsOf・threadOf）で、
 // project.json は project-file.ts で読む。
 // terminal の様子は lib/host.ts の hostTerminals（1 回）・hostEvents（--watch）から取り、hc を直接呼ばない。
+// host は環境ではなく project.json の host（useHostOf）で選ぶ。thread の terminal の番号は、その project を開いた host のものなので、
+// 別の host の terminal の中で読んでも番号を取り違えないように。
 // 1 回だけ読むときの読み方と失敗の文は、status と同じにするため thread-listing.ts に置く。
 //
 // usage: bun pj-ls.ts <project のフォルダの絶対パス> [--json [--watch]]
@@ -11,7 +13,7 @@
 import { watch as watchFolder } from "node:fs";
 import { join } from "node:path";
 import { choicesOf } from "../answer.js";
-import { hostEvents, type ListTerminal } from "../lib/host.ts";
+import { hostEvents, type ListTerminal, useHostOf } from "../lib/host.ts";
 import { hasQuestion, isQuestionPending, questionTitleOf, rowsOf, tabCountsOf, tabOf, unreadThreadIds } from "../state.js";
 import { ProjectFile } from "./project-file.ts";
 import { type Thread, ThreadFiles } from "./thread-files.ts";
@@ -193,5 +195,11 @@ async function listForever(project: string): Promise<void> {
 }
 
 const [project, ...options] = process.argv.slice(2);
+try {
+  useHostOf(project);
+} catch (e) {
+  // JSON として読めないときの文にはファイルの名前が入らないので、一覧の失敗（project-file.ts）と同じ前置きを付ける
+  fail(`project.json を読めません: ${(e as Error).message}`);
+}
 if (options.includes("--watch")) await listForever(project);
 else await listOnce(project, options.includes("--json"));
