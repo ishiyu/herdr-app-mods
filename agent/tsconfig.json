@@ -10,5 +10,7 @@
     "target": "esnext",
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "tests/*.test.ts"]
+  "include": ["src/**/*.ts", "tests/*.test.ts"],
+  // Claude Code の plugin。register.ts が読む型（claude-code）は git の外の .claude-plugin/types/ にあり、CI には無い
+  "exclude": ["src/claude/defer-artifact"]
 }

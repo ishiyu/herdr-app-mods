@@ -19,7 +19,7 @@ import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readFileS
 import { constants, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isAgentWith, sendKeepingDraft, useAgentConfigOf } from "../lib/agent/agent.ts";
+import { isAgentWith, lightThreadModel, sendKeepingDraft, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { isReachableFile, visibleNames } from "../lib/fs-glob.ts";
@@ -124,7 +124,7 @@ function startMemoryTidy(project: string): void {
   try {
     writeFileSync(brief, renderPrompt(`${MOD_DIR}/prompts/memory-tidy-brief.md`, { bin: `${MOD_DIR}/bin`, project, rulesDir: rulesDir(), repos: [] }));
     // start の警告と失敗の理由（stderr）は、そのまま coordinator に見せる
-    started = spawnSync(`${MOD_DIR}/bin/start`, [project, MEMORY_TIDY_TITLE, brief, "--model", "sonnet"], {
+    started = spawnSync(`${MOD_DIR}/bin/start`, [project, MEMORY_TIDY_TITLE, brief, "--model", lightThreadModel()], {
       stdio: ["inherit", "pipe", "inherit"],
       encoding: "utf8",
       maxBuffer: CHILD_MAX_BUFFER,
