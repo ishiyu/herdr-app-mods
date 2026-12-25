@@ -19,6 +19,7 @@ import { isAgentWith, sendKeepingDraft } from "../lib/agent/agent.ts";
 import { usage } from "../lib/cli.ts";
 import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
 import { visibleNames } from "../lib/fs-glob.ts";
+import { useHostOf } from "../lib/host.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { compareCodePoints, jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { signedBy } from "../lib/sender-mark.ts";
@@ -53,6 +54,8 @@ function main(args: string[]): number {
     usage(["<project のフォルダ> [<thread の id>]"], { exitCode: 2 });
   }
   const projectDir = resolve(args[0]);
+  // 見張りから起こされ、coordinator の terminal の環境を受け継がないので、host は project.json で決める
+  useHostOf(projectDir);
   let files: string[];
   if (args.length === 2) {
     const file = `${projectDir}/threads/${args[1]}/${PENDING_NAME}`;

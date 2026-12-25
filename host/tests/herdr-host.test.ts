@@ -302,6 +302,17 @@ test("hostSelf は HC_TERMINAL_ID を返し、無ければ null", () => {
   assert.equal(hostSelf(), null);
 });
 
+// 中核は登録の順に detect を聞いて host を選ぶ。hc のコマンドは起動しない（hc の無いマシンでも聞かれる）
+test("detect は HC_TERMINAL_ID が空でなければ true、無い・空なら false で、hc を呼ばない", () => {
+  process.env.HC_TERMINAL_ID = "t7";
+  assert.equal(host.detect(), true);
+  process.env.HC_TERMINAL_ID = "";
+  assert.equal(host.detect(), false);
+  delete process.env.HC_TERMINAL_ID;
+  assert.equal(host.detect(), false);
+  assert.deepEqual(calls(), []);
+});
+
 // hc send は送り手の HC_TERMINAL_ID があると本文を <hc from> で包む。送り手の印は中核が包むので、hc send には渡さない。
 // hc run には渡す（外すと hc が親を記録せず、終了・許可待ちの知らせが coordinator に届かなくなる）
 test("hostSend は HC_TERMINAL_ID を hc send の子にだけ渡さず、process.env と hostRunChild・hostLaunch の hc run には残す", () => {

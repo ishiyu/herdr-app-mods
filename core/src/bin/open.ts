@@ -35,10 +35,10 @@ import { spawnFailure } from "../lib/child-process.ts";
 import { usage, reject } from "../lib/cli.ts";
 import { splitCommandTemplate } from "../lib/command-template.ts";
 import { isDirectory } from "../lib/fs-glob.ts";
-import { hostName, hostOpenList, hostRunChild, hostSelf } from "../lib/host.ts";
+import { detectedHostName, hostName, hostOpenList, hostRunChild, hostSelf, useHost, useHostOf } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
-import { monitors, type Monitor, type MonitorDaemon } from "../lib/monitor.ts";
+import { startMonitorDaemons } from "../lib/monitor.ts";
 import { otelResourceAttributes } from "../lib/otel.ts";
 import { isFileOrThrow, readProjectConfig, type ProjectConfig } from "../lib/project-config.ts";
 import { reopenCommand } from "../lib/reopen-command.ts";
@@ -105,7 +105,10 @@ function main(args: string[]): void {
   const a = parseArgs(rest);
   const bin = `${modDir}/bin`;
 
+  // host は開いた環境から選び、project.json に記録する（後で動く thread・見張りは、この環境を受け継がない所からも動くので記録を読む）。
   // thread の報告は host がこの terminal に届ける。host の外では届け先が無い
+  const detected = detectedHostName();
+  useHost(detected);
   const ownTerminal = hostSelf();
   if (ownTerminal === null) process.exit(1);
   const dataDir = `${repoRootOf()}/.local/local-projects`;
@@ -117,11 +120,22 @@ function main(args: string[]): void {
   // 受けないまま動き続ける（2026-12-24 の external-api）。--continue なら同じ会話をもう 1 つのプロセスで開く。--new でも断る
   // （新しい会話で開くのであって、2 つ目を開くのではない）。見るのは記録された terminal だけ。ここで断るので、2 つ目は起動せず、
   // 記録された terminal が動いている coordinator のすべてになる。記録された terminal そのもので打ったなら、その前面は
-  // この open なので確かめない。hc から読めないときも断る（動いていないとみなすと 2 つ目を起こしうる）
+  // この open なので確かめない。hc から読めないときも断る（動いていないとみなすと 2 つ目を起こしうる）。
+  // 記録された terminal は project.json の host の番号なので、その host で読む。host が違えば、番号が同じでも別の terminal
   if (isFileOrThrow(configFile)) {
     const recorded = jqRawOrEmpty(jqField(readProjectConfig(configFile).coordinator, "terminal"));
-    if (recorded !== "" && recorded !== ownTerminal) {
-      const running = isAgentWith(recorded, `${projectDir}/coordinator-prompt.md`);
+    const recordedHost = useHostOf(projectDir);
+    if (recorded !== "" && (recordedHost !== detected || recorded !== ownTerminal)) {
+      // 記録された host のコマンドを起動できない（その host の外で開いた。Tern の CLI は Tern の pane の外では PATH に無いことが
+      // 多い）ときも、読めないときと同じく断る。開き直す先を利用者が選べるよう、記録された host の名前と理由を出す
+      let running: ReturnType<typeof isAgentWith>;
+      try {
+        running = isAgentWith(recorded, `${projectDir}/coordinator-prompt.md`);
+      } catch (e) {
+        reject(
+          `project ${a.name} の coordinator の terminal ${recorded} を、project.json に記録された host（${recordedHost}）から読めなかったので、開いていません（${(e as Error).message}）。その host の terminal の中で open をもう一度実行してください`,
+        );
+      }
       if (running === "running") {
         reject(
           `project ${a.name} の coordinator が terminal ${recorded} で動いているので、開いていません（2 つ目を開くと、報告や知らせが新しい方にしか届かなくなります）。続けるなら terminal ${recorded} に移ってください。この terminal で開くなら、terminal ${recorded} の coordinator を ${agentTerms.typedCommand("exit")} で終えてから、open をもう一度実行してください`,
@@ -133,6 +147,7 @@ function main(args: string[]): void {
         );
       }
     }
+    useHost(detected);
   }
 
   // coordinator を動かす Claude の設定フォルダ（アカウント）を、project の値（--config-dir で渡せば、その値）にそろえる。
@@ -230,6 +245,8 @@ function main(args: string[]): void {
   }
   Object.assign(coordinator, { terminal: ownTerminal, bin });
   config.coordinator = coordinator;
+  // coordinator.terminal はこの host の番号。後で起こす見張り（hostRunChild）が読むので、起こす前に書く
+  config.host = detected;
   if (a.configDir !== null) putAgentConfigDir(config, agentConfigDir);
   writeJsonFile(configFile, config);
 
@@ -258,7 +275,7 @@ function main(args: string[]): void {
   // 監視の部品（monitor/monitors.json の登録）の常駐も、見張りと同じ理由でこの terminal の子として起動し、入口の PID を渡す。
   // 前に開いたときの常駐が残っていれば、新しい常駐が止める。起動するかは部品が決める。登録を読めない・部品が投げた・起動しない・
   // 起動できないときも coordinator は開く（その部品の知らせが届かないだけ）ので、理由を出して進む
-  startMonitorDaemons(projectDir, pid);
+  startMonitorDaemons(projectDir, pid, (argv) => runChild(projectDir, argv));
 
   // claude は全画面で描くので、終わると会話の表示ごと消え、claude が出す「claude --resume <id>」だけが残る（再開すると
   // 元の prompt のまま続く）。起動の前に出した行は終わった後の画面に残るので、/pj:exit で終えた後の開き直し方をここで出す
@@ -280,29 +297,6 @@ function writeLaunchRecord(file: string, launch: AgentLaunch): void {
     ...launch.args,
   ];
   writeFileSync(file, values.map((value) => `${value}\0`).join(""));
-}
-
-// 登録の順に、常駐を持つ監視の部品の常駐を起動する
-function startMonitorDaemons(projectDir: string, pid: string): void {
-  let registered: { name: string; monitor: Monitor }[];
-  try {
-    registered = monitors();
-  } catch (e) {
-    console.error(`監視の部品の登録を読めないので、監視の常駐を起動しません: ${(e as Error).message}`);
-    return;
-  }
-  for (const { name, monitor } of registered) {
-    if (monitor.daemon === undefined) continue;
-    let daemon: MonitorDaemon;
-    try {
-      daemon = monitor.daemon(projectDir, pid);
-    } catch (e) {
-      console.error(`監視の部品 ${name} の常駐を決められないので、起動しません: ${(e as Error).message}`);
-      continue;
-    }
-    if ("skip" in daemon) console.error(daemon.skip);
-    else if (!runChild(projectDir, daemon.argv)) console.error(daemon.failed);
-  }
 }
 
 // 見張りと常駐の起動。hc を起こせなかったときも、起動できなかったのと同じく理由を出して進む

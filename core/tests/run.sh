@@ -52,8 +52,9 @@ setup() {
   git init -q --template= "$REPO"
   PROJECT="$REPO/.local/local-projects/demo"
   export PATH="$HERE/stubs:$PATH"
-  # このテスト自体が hc の terminal の中で動いていても、その番号を拾わせない
-  unset HC_TERMINAL_ID
+  # このテスト自体が hc の terminal・Tern の pane の中で動いていても、その番号を拾わせない（Tern の pane の中だと、open が
+  # Tern 版を選び、Tern の CLI を起動する）
+  unset HC_TERMINAL_ID TERN_PANE TERN_EXE
   # Herdr アプリの terminal の中で動いていても、一覧・タブを開く経路に入らせない（入るテストは HERDR_SESSION を付けて呼ぶ）
   unset HERDR_SESSION
   # 会話の記録は手元の claude のものを読ませない
@@ -416,6 +417,48 @@ test_open_fails_outside_hc() {
   [[ ! -e "$PROJECT" ]] || ng "失敗したのに project を作った"
 }
 
+# host は開いた環境から選んで project.json に書く。thread・見張りは coordinator の環境を受け継がない所からも動くので、記録で host を決める
+test_open_in_hc_terminal_records_hc_host() {
+  open_project 2>/dev/null || ng "open が失敗"
+  eq "herdr" "$(jq -r .host "$PROJECT/project.json")" "hc の terminal で開いた project の host"
+}
+
+# Tern の pane の中（TERN_PANE）で開くと Tern 版を書く。Tern 版はまだ見張りを起こせず（#157）、一覧も開かないので、その理由が出て、
+# coordinator は起動する
+test_open_in_tern_pane_records_tern_host() {
+  local err
+  err="$(cd "$REPO" && TERN_PANE=7 HOME="$T/home" "$BIN/open" demo 2>&1 >/dev/null)" || ng "open が失敗: $err"
+  eq "tern" "$(jq -r .host "$PROJECT/project.json")" "Tern の pane で開いた project の host"
+  eq "7" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "coordinator の terminal"
+  [[ "$err" == *"Tern の host では hostRunChild をまだ作っていません"* ]] || ng "見張りを起こせない理由が出ていない: $err"
+  [[ "$err" == *"この host（tern）では thread の一覧を開きません"* ]] || ng "一覧を開かない理由が出ていない: $err"
+  [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
+  not_logged '["hc",'
+}
+
+# 記録された terminal の番号は project.json の host のもの。別の host の terminal から開いたら、番号が同じでも別の terminal なので、
+# 記録された host で coordinator が動いているかを確かめて断る
+test_open_from_other_host_checks_recorded_terminal() {
+  snapshot_opened_project
+  coordinator_alive
+  fails bash -c "cd '$REPO' && TERN_PANE=t100 HOME='$T/home' '$BIN/open' demo"
+  refused_open_kept_project
+  [[ "$ERR" == *"terminal t100 で動いている"* ]] || ng "動いている terminal を示していない: $ERR"
+  logged '["hc","get","t100"'
+}
+
+# 記録された host のコマンドを起動できない（その host の外で開いた）ときも、動いているか分からないので断り、記録された host の名前と
+# 開き直す先を示す
+test_open_refuses_when_recorded_host_cannot_run() {
+  snapshot_opened_project
+  jq '.host = "tern"' "$PROJECT/project.json" > "$T/project.json" && mv "$T/project.json" "$PROJECT/project.json"
+  cp "$PROJECT/project.json" "$T/project-before.json"
+  fails bash -c "cd '$REPO' && HC_TERMINAL_ID=t101 TERN_EXE='$T/no-tern' HOME='$T/home' '$BIN/open' demo"
+  refused_open_kept_project
+  [[ "$ERR" == *"project.json に記録された host（tern）から読めなかったので、開いていません"* ]] || ng "記録された host から読めない理由が出ていない: $ERR"
+  [[ "$ERR" == *"その host の terminal の中で open をもう一度実行してください"* ]] || ng "開き直す先を示していない: $ERR"
+}
+
 test_open_rejects_bad_name() {
   fails open_project "Bad_Name"
   fails open_project demo --fresh
@@ -685,6 +728,30 @@ DIR=$PROJECT/threads/t001" "$out" "start の出力"
   # coordinator で切る MCP（repo の .mcp.json など）は、thread では読む
   eq "null" "$(jq -r '.foreground.argv | index("--strict-mcp-config")' "$argv")" "thread では MCP を切らない"
   eq "$(cat "$T/brief.md")" "$(jq -r '.foreground.argv | last' "$argv")" "最初のメッセージは brief"
+}
+
+# start が使う host は project.json の host で決まり、呼んだ terminal の環境（start_thread は HC_TERMINAL_ID を付けて呼ぶ）には依らない
+set_project_host() { # <host の名前>
+  local updated
+  updated="$(jq --arg host "$1" '.host = $host' "$PROJECT/project.json")"
+  printf '%s\n' "$updated" > "$PROJECT/project.json"
+}
+test_start_uses_hc_host_recorded_in_project() {
+  open_project 2>/dev/null || ng "open が失敗"
+  set_project_host herdr
+  : > "$STUB_LOG"
+  start_thread >/dev/null || ng "start が失敗"
+  logged '["hc","run","--bg","--json","--outlive-parent"'
+  eq "t900" "$(jq -r .terminal "$PROJECT/threads/t001/thread.json")" "thread の terminal"
+}
+
+test_start_uses_tern_host_recorded_in_project() {
+  open_project 2>/dev/null || ng "open が失敗"
+  set_project_host tern
+  : > "$STUB_LOG"
+  fails start_thread
+  [[ "$ERR" == *"Tern の host では hostLaunch をまだ作っていません"* ]] || ng "Tern 版で起動しようとした理由が出ていない: $ERR"
+  not_logged '["hc",'
 }
 
 # project の threadConnectors が false のときだけ、thread の claude.ai の connector を切る。欄の無い既存の project では、
@@ -5558,6 +5625,26 @@ test_pr_watch_writes_merge_and_close_to_cloud_hub() {
   [[ -s "$PROJECT/cloud-hub-pending" ]] || ng "Keychain を読めないのに本文を消した"
 }
 
+# 監視の部品が thread の外の PR のマージ・close を扱えずに投げても、pr-watch は理由を出して PR の知らせを送る。prs.json は
+# 部品に渡す前に書き終えているので、ここで止まるとこの呼び出しの知らせを失う。cloud-hub-pending がフォルダだと、書けなかった
+# 本文を残すところで投げる
+test_pr_watch_tells_prs_when_monitor_throws() {
+  open_project 2>/dev/null
+  coordinator_alive
+  set_umbrella 10
+  set_cloud_hub
+  echo '[{"number":11,"subIssues":[12]}]' > "$STUB_STATE/gh-umbrella.json"
+  gh_prs "[$(pr_entry 80 feature/12-auto-impl OPEN false SUCCESS)]"
+  pr_watch || ng "pr-watch が失敗"
+  : > "$STUB_LOG"
+  gh_prs "[$(pr_entry 80 feature/12-auto-impl MERGED false SUCCESS)]"
+  touch "$STUB_STATE/curl-fails"
+  mkdir "$PROJECT/cloud-hub-pending"
+  pr_watch 2>"$T/err" || ng "監視の部品が投げると pr-watch が失敗"
+  grep -q "監視の部品 claude-cloud が thread の外の PR のマージ・close を扱えませんでした" "$T/err" || ng "部品の失敗の理由を出していない: $(cat "$T/err")"
+  logged '"send","t100","'"$PR_HEAD"'PR #80（o/r）がマージされた（thread の外の PR。#12）"'
+}
+
 # 読む先が workers でない（既定の github）か、Workers の URL が無ければ、マージ・close を書かず、Keychain も読まない
 test_pr_watch_skips_cloud_hub_without_config() {
   open_project 2>/dev/null
@@ -10230,7 +10317,7 @@ test_pj_does_not_call_hc_directly() {
   eq "" "$found" "pj の hc の直接の呼び出し"
 }
 
-# 中核は hc を知らない。hc 版の実装は中核の外（host/src/herdr/）に置き、中核は host/hosts.json の登録から読み込む。
+# 中核は hc・Tern を知らない。hc 版・Tern 版の実装は中核の外（host/src/herdr/・host/src/tern/）に置き、中核は host/hosts.json の登録から読み込む。
 # 別の host で動かすときに、中核を変えずに実装を足せば済むように。見るのは起動するコマンドの名前（"hc" だけの文字列と、
 # bash の hc のコマンド）と hc の環境変数で、利用者向けの文とコメントの行は数えない
 test_core_does_not_know_hc() {
@@ -10242,6 +10329,9 @@ test_core_does_not_know_hc() {
   # 引用符の種類（" ' `）に依らず、hc という名前だけの文字列を探す
   found="$(grep -nE "[\"'\`]hc[\"'\`]|HC_TERMINAL_ID" "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "hc を知っている中核の TS"
+  # Tern も同じ（Tern 版は host/src/tern/）。Tern の環境変数（TERN_PANE・TERN_EXE など）と、tern という名前だけの文字列
+  found="$(grep -nE "[\"'\`]tern[\"'\`]|TERN_" "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "Tern を知っている中核の TS"
   # Herdr アプリの知識（HERDR_ の環境変数・herdr-mod のスクリプト）も持たず、一覧・進み具合を開くのは host の操作に任せる。
   # 送り手の印を host に付けさせない操作（hostSendUnsigned）と、止めた thread の知らせを止める hc の形の操作（hostKillCaptured）も
   # もう無い（印は sender-mark.ts で中核が包み、止めるのは hostKillQuietly）
@@ -10257,6 +10347,8 @@ test_core_does_not_know_hc() {
   done
   found="$(grep -nE '(^|[^[:alnum:]_.-])hc ' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
   eq "" "$found" "hc のコマンドを起動する中核の bash"
+  found="$(grep -nE '(^|[^[:alnum:]_.-])tern |TERN_' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
+  eq "" "$found" "Tern のコマンドを起動するか Tern の環境変数を読む中核の bash"
 }
 
 # 中核は thread と coordinator の中で動く agent（Claude Code）の実装を持たない。実装は中核の外（agent/src/claude/）に置き、中核は
@@ -10286,12 +10378,9 @@ test_core_has_no_agent_implementation() {
   # 画面の入力欄の読み方・書きかけの退避のキー・前面のプログラムが claude かの判定
   found="$(grep -nE '"ctrl\+s"|❯|[!=]== "claude"' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核にある Claude Code の画面とキーの知識"
-  # thread と coordinator の起動の引数・--settings・hook の登録
-  found="$(grep -nE "[\"'\`]claude[\"'\`]|\"--settings\"|\"--resume\"|\"--session-id\"|\"--continue\"|--append-system-prompt|UserPromptSubmit|SessionStart|PINNED_OPUS|UNUSED_TOOLS|ANTHROPIC_|\"--effort\"|--plugin-dir|disableClaudeAiConnectors|autoMemoryEnabled|promptSuggestionEnabled" "${ts_files[@]}" |
-    grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' |
-    # cleanup.ts（要約）と next-actions.ts は、local projects の道具が Claude Code を 1 回だけ呼ぶ claude -p（と plugin list）。
-    # thread を別の agent で動かしても Claude Code のまま使うので、agent の実装に入れない
-    grep -vE '^[^:]*/(cleanup|next-actions)\.ts:' || true)"
+  # thread と coordinator の起動の引数・--settings・hook の登録と、要約・次の一手の claude -p の引数
+  found="$(grep -nE "[\"'\`]claude[\"'\`]|\"--settings\"|\"--resume\"|\"--session-id\"|\"--continue\"|--append-system-prompt|UserPromptSubmit|SessionStart|PINNED_OPUS|UNUSED_TOOLS|ANTHROPIC_|\"--effort\"|--plugin-dir|disableClaudeAiConnectors|autoMemoryEnabled|promptSuggestionEnabled|[\"'\`]haiku[\"'\`]|plugin list|--json-schema|--max-budget-usd|DEVFLOW_SCAN_RESULT" "${ts_files[@]}" |
+    grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核にある Claude Code の起動と hook の登録の知識"
   # prompt・command の雛形と中核の TS の文に、Claude Code の語を書かない。agent の名前・ツール・機能に触れる所は、雛形は
   # {agent:<キー>} の印、TS は agentTerms.<キー> で agent の実装（agent/src/claude/terms.ts）から差し込む。印と agentTerms のキーの名前
@@ -10379,7 +10468,8 @@ test_core_has_no_cloud_monitor() {
   done
   found="$(grep -nE 'cloud-watch|cloudHub|CLOUD_HUB|cloud-notice|cloud-session-hub' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核の TS にあるクラウドのセッションの知識"
-  [[ ! -e "$BIN/../cloud-watch" ]] || ng "中核にクラウドのセッションの常駐の置き場 cloud-watch/ が残っている"
+  # フォルダの有無ではなく中のファイルを見る。git mv の後の手元には空のフォルダが残る（git は空のフォルダを持たない）
+  [[ ! -d "$BIN/../cloud-watch" || -z "$(find "$BIN/../cloud-watch" -type f)" ]] || ng "中核にクラウドのセッションの常駐の置き場 cloud-watch/ のファイルが残っている"
   # bin/cloud-notice だけは除く。取り込む前に起動した常駐が知らせのたびにこのパスを起動するので、monitor/src/claude-cloud/ の
   # cloud-notice.ts へ転送する入口として、全部の coordinator を開き直すまで残す（test_cloud_notice_forwarder_keeps_pending）
   for file in "$BIN"/cloud-*; do
@@ -10387,10 +10477,12 @@ test_core_has_no_cloud_monitor() {
   done
   eq "" "${leftovers[*]:-}" "中核の bin/ に残ったクラウドのセッションのファイル"
   # 監視の部品が import する中核のファイル。import {…} from が複数行にまたがるので、行ではなくファイル全体から集める。
-  # 許すのは lib/monitor-api.ts と、型だけを読む import type {…} from（実行時に読まない）
-  while IFS= read -r file; do monitor_files+=("$file"); done < <(find "$BIN/../../../monitor/src" -name '*.ts' -type f)
-  [[ " ${monitor_files[*]} " == *"/monitor/src/claude-cloud/monitor.ts "* && " ${monitor_files[*]} " == *"/monitor/src/claude-cloud/cloud-notice.ts "* ]] ||
-    ng "検査する監視の部品に monitor.ts・cloud-notice.ts が無い: ${monitor_files[*]}"
+  # 許すのは lib/monitor-api.ts と、型だけを読む import type {…} from（実行時に読まない）。入口（cloud-watch.mjs と拡張子の無い
+  # cloud-notice）も見る。入口から中核を直接 import しても見落とさないように
+  while IFS= read -r file; do monitor_files+=("$file"); done < <(find "$BIN/../../../monitor/src" -type f \( -name '*.ts' -o -name '*.mjs' -o ! -name '*.*' \))
+  for file in monitor.ts cloud-notice.ts cloud-watch.mjs cloud-notice; do
+    [[ " ${monitor_files[*]} " == *"/monitor/src/claude-cloud/$file "* ]] || ng "検査する監視の部品に $file が無い: ${monitor_files[*]}"
+  done
   found="$(bun -e '
     const { readFileSync } = require("node:fs");
     const { dirname, resolve } = require("node:path");

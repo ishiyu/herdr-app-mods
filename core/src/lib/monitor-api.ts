@@ -3,6 +3,7 @@
 // 動かしたり名前を変えたりしたときに、直す所がこのファイルだけになり、監視の部品が黙って壊れないようにするため。
 // lib/monitor.ts はここを import も re-export もしない。monitor.ts が部品を読み込む途中で、部品がここを読むので循環する
 export { sendToCoordinator } from "./coordinator-send.ts";
+export { useHostOf } from "./host.ts";
 export { appendNotices } from "./notices.ts";
 export { writeLine } from "./report-mark.ts";
 export { isFileOrThrow } from "./project-config.ts";

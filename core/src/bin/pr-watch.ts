@@ -52,8 +52,9 @@ import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { usage } from "../lib/cli.ts";
 import { sendToCoordinator } from "../lib/coordinator-send.ts";
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
+import { useHostOf } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
-import { monitors, type Monitor, type OutsidePrClosed } from "../lib/monitor.ts";
+import { tellOutsidePrsClosed, type OutsidePrClosed } from "../lib/monitor.ts";
 import { appendNotices } from "../lib/notices.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { writeLine } from "../lib/report-mark.ts";
@@ -280,6 +281,8 @@ function branchIssue(branch: unknown): number[] {
 function main(args: string[]): number {
   if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ>"]);
   const projectDir = resolve(args[0]);
+  // 見張りから起こされ、coordinator の terminal の環境を受け継がないので、host は project.json で決める
+  useHostOf(projectDir);
   // coordinator に送れなかった知らせ。次の呼び出しで先頭に足して送り直す（片付けた thread の知らせは、ほかに残らない）
   const pendingFile = `${projectDir}/pr-notice-pending`;
   // thread の外の PR の控え
@@ -584,21 +587,8 @@ function main(args: string[]): number {
   }
 
   // thread の外の PR のマージ・close を監視の部品に渡す。閉じた PR が無い呼び出しでも空の並びで毎回渡す（部品が前の呼び出しで
-  // 扱えなかった分をやり直す機会にするため）。登録を読めない・部品が投げたときは理由を出して、PR の知らせは続ける（prs.json は
-  // もう書いたので、ここで止まるとこの呼び出しの知らせを失う）
-  let registered: { name: string; monitor: Monitor }[] = [];
-  try {
-    registered = monitors();
-  } catch (e) {
-    console.error(`監視の部品の登録を読めないので、thread の外の PR のマージ・close を渡せませんでした: ${(e as Error).message}`);
-  }
-  for (const { name, monitor } of registered) {
-    try {
-      monitor.onOutsidePrsClosed?.(projectDir, closedOutside);
-    } catch (e) {
-      console.error(`監視の部品 ${name} が thread の外の PR のマージ・close を扱えませんでした: ${(e as Error).message}`);
-    }
-  }
+  // 扱えなかった分をやり直す機会にするため）。登録を読めない・部品が投げても、PR の知らせは続ける
+  tellOutsidePrsClosed(projectDir, closedOutside);
 
   // 送れなかった前の知らせを先に置く
   if (isFileOrThrow(pendingFile)) notes.unshift(...parsePendingNotes(readFileSync(pendingFile, "utf8")));

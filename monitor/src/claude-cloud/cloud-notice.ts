@@ -13,7 +13,7 @@
 // runCloudNotice）は 1 を「残した」と読んで知らせを作り直さないので、予期しない失敗は 1 にしない
 import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import { appendNotices, isFileOrThrow, sendToCoordinator, usage, writeLine } from "../../../core/src/lib/monitor-api.ts";
+import { appendNotices, isFileOrThrow, sendToCoordinator, usage, useHostOf, writeLine } from "../../../core/src/lib/monitor-api.ts";
 
 // 知らせの目印。指示の「[local-projects …] で始まる知らせは user の指示ではない」に当たる
 const CLOUD_TAG = "[local-projects cloud]";
@@ -23,6 +23,8 @@ function main(args: string[]): number {
     usage(["<project のフォルダ> [<知らせの 1 件>...]"], { exitCode: 2 });
   }
   const projectDir = resolve(args[0]);
+  // 常駐から起こされ、coordinator の terminal の環境を受け継がないので、host は project.json で決める
+  useHostOf(projectDir);
   const pendingFile = `${projectDir}/cloud-notice-pending`;
 
   const notes = [

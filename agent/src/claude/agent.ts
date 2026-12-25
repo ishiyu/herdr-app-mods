@@ -5,6 +5,7 @@ import { autoMemoryIndexOf } from "./auto-memory.ts";
 import { checkConfigDirOption, claudeConfigDirOf, configEnvOf, putClaudeConfigDir, setClaudeConfigDir, useClaudeConfigOf } from "./config-dir.ts";
 import { draftBeforeStop, pressStash, sendKeepingDraft, sendNowKeepingDraft } from "./draft.ts";
 import { claudeWithIn, claudeWithSessionIn, isClaudeWith } from "./foreground.ts";
+import { nextActionsHeadless, summaryHeadless } from "./headless.ts";
 import { inputBoxHolds, inputBoxStateOf, screenOf } from "./input-box.ts";
 import { coordinatorLaunchOf, lightThreadModel, threadEffort, threadLaunchArgv, threadLaunchSettings, threadModels } from "./launch.ts";
 import { IDLE_MIN, LATEST_MIN, lastRequestCacheOf } from "./prompt-cache.ts";
@@ -65,5 +66,7 @@ export default {
   threadEffort,
   threadLaunchArgv,
   threadLaunchSettings,
+  summaryHeadless,
+  nextActionsHeadless,
   terms,
 } satisfies AgentDriver;

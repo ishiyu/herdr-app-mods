@@ -25,3 +25,55 @@ export function monitors(): { name: string; monitor: Monitor }[] {
   loaded ??= loadAllRegistered<Monitor>("monitor/monitors.json").map(({ name, impl }) => ({ name, monitor: impl }));
   return loaded;
 }
+
+// open が、登録の順に部品の常駐を起動する。登録を読めない・部品が投げた・起動しない・起動できないときも coordinator は開く
+// （その部品の知らせが届かないだけ）ので、理由を stderr に出して進む。load は単体テストが登録の誤りと投げる部品を渡すため
+export function startMonitorDaemons(
+  projectDir: string,
+  coordinatorPid: string,
+  runChild: (argv: string[]) => boolean,
+  load: () => { name: string; monitor: Monitor }[] = monitors,
+): void {
+  let registered: { name: string; monitor: Monitor }[];
+  try {
+    registered = load();
+  } catch (e) {
+    console.error(`監視の部品の登録を読めないので、監視の常駐を起動しません: ${(e as Error).message}`);
+    return;
+  }
+  for (const { name, monitor } of registered) {
+    if (monitor.daemon === undefined) continue;
+    let daemon: MonitorDaemon;
+    try {
+      daemon = monitor.daemon(projectDir, coordinatorPid);
+    } catch (e) {
+      console.error(`監視の部品 ${name} の常駐を決められないので、起動しません: ${(e as Error).message}`);
+      continue;
+    }
+    if ("skip" in daemon) console.error(daemon.skip);
+    else if (!runChild(daemon.argv)) console.error(daemon.failed);
+  }
+}
+
+// pr-watch が、thread の外の PR のマージ・close を登録の順に部品に渡す。登録を読めない・部品が投げたときは理由を stderr に出して
+// 進む（pr-watch は prs.json を書いた後なので、ここで止まるとその呼び出しの PR の知らせを失う）。load は startMonitorDaemons と同じ
+export function tellOutsidePrsClosed(
+  projectDir: string,
+  closed: OutsidePrClosed[],
+  load: () => { name: string; monitor: Monitor }[] = monitors,
+): void {
+  let registered: { name: string; monitor: Monitor }[];
+  try {
+    registered = load();
+  } catch (e) {
+    console.error(`監視の部品の登録を読めないので、thread の外の PR のマージ・close を渡せませんでした: ${(e as Error).message}`);
+    return;
+  }
+  for (const { name, monitor } of registered) {
+    try {
+      monitor.onOutsidePrsClosed?.(projectDir, closed);
+    } catch (e) {
+      console.error(`監視の部品 ${name} が thread の外の PR のマージ・close を扱えませんでした: ${(e as Error).message}`);
+    }
+  }
+}
