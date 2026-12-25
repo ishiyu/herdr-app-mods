@@ -140,6 +140,11 @@
 	font-family: var(--sans), "Hiragino Sans";
 }
 
+/* 「質問 N」の太さを行の「質問」（700）とそろえる。span の strong が太さを持つので、span に当てる */
+.sf-region[data-surface='plugin.local-projects.list'] [data-role='local-projects.head-questions'] .sf-t-error {
+	font-weight: 700;
+}
+
 /* 詳細の画面の「← 一覧」（Herdr 11・高さ 20・左右の余白 6・角の丸み 4） */
 .sf-region[data-surface='plugin.local-projects.list'] .sf-button[data-role='local-projects.back'] {
 	font-size: 13.75px !important;

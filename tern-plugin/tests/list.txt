@@ -19,12 +19,13 @@ expect-node "[data-id='main.header'][data-role='local-projects.head']"
 expect-node "[data-id='main.header.questions'][data-role='local-projects.head-questions']"
 plugins expect "Threads · demo"
 plugins expect "質問 1"
-# 見出しと行の字の大きさは role で list.css に渡す。行の右端は model · 文脈の量（経過時間は日が進むと変わるので見ない）
+# 見出しと行の字の大きさは role で list.css に渡す。行の右端は model · 文脈の量 · 経過時間（make-fixture.sh が t002 の報告を
+# 流す時点の 3 時間 30 分前にする）
 expect-node "[data-id='main.h1'][data-role='local-projects.group']"
 expect-node "[data-id='main.umbrella'][data-role='local-projects.umbrella']"
 expect-node "[data-id='main.g1.t002'] [data-role='local-projects.row-head'] [data-role='local-projects.row-meta']"
 expect-node "[data-id='main.g1.t002'] [data-role='local-projects.row-note']"
-plugins expect "opus · 1.2k"
+plugins expect "opus · 1.2k · 3h"
 shot list-open
 type "4"
 plugins expect "報告済みの thread"
