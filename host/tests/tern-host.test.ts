@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { HostDriver } from "../../core/src/lib/host.ts";
 import host from "../src/tern/host.ts";
 
 const { HOST_SESSION_LABEL, detect, hostFindCommand, hostGet, hostName, hostScreen, hostSelf, hostStatus, hostStopCommand, hostWait } = host;
@@ -294,18 +295,20 @@ test("tern を起動できなければ投げる", () => {
 
 test("まだ作っていない操作は、関数の名前と理由つきで投げる（hostTerminals は reject）", async () => {
   const notYet = (name: string) => ({ message: `Tern の host では ${name} をまだ作っていません（#15 の子の issue で足します）` });
-  assert.throws(() => host.hostKeys("7", "enter"), notYet("hostKeys"));
-  assert.throws(() => host.hostSend("7", "本文"), notYet("hostSend"));
-  assert.throws(() => host.hostLaunch("/w", "s", ["claude"]), notYet("hostLaunch"));
-  assert.throws(() => host.hostFind("s"), notYet("hostFind"));
-  assert.throws(() => host.hostRunChild("/w", ["watch"]), notYet("hostRunChild"));
-  assert.throws(() => host.hostEvents(() => {}), notYet("hostEvents"));
-  assert.throws(() => host.hostAttach("7"), notYet("hostAttach"));
-  assert.throws(() => host.hostKill("7"), notYet("hostKill"));
-  assert.throws(() => host.hostKillQuietly("7", "3"), notYet("hostKillQuietly"));
-  assert.throws(() => host.hostRemoveCaptured("7"), notYet("hostRemoveCaptured"));
-  assert.throws(() => host.hostShowReport("7"), notYet("hostShowReport"));
-  await assert.rejects(host.hostTerminals(["7"], 1000), notYet("hostTerminals"));
+  // 中核は約束の型（HostDriver）の引数で呼ぶ
+  const driver: HostDriver = host;
+  assert.throws(() => driver.hostKeys("7", "enter"), notYet("hostKeys"));
+  assert.throws(() => driver.hostSend("7", "本文"), notYet("hostSend"));
+  assert.throws(() => driver.hostLaunch("/w", "s", ["claude"]), notYet("hostLaunch"));
+  assert.throws(() => driver.hostFind("s"), notYet("hostFind"));
+  assert.throws(() => driver.hostRunChild("/w", ["watch"]), notYet("hostRunChild"));
+  assert.throws(() => driver.hostEvents(() => {}), notYet("hostEvents"));
+  assert.throws(() => driver.hostAttach("7"), notYet("hostAttach"));
+  assert.throws(() => driver.hostKill("7"), notYet("hostKill"));
+  assert.throws(() => driver.hostKillQuietly("7", "3"), notYet("hostKillQuietly"));
+  assert.throws(() => driver.hostRemoveCaptured("7"), notYet("hostRemoveCaptured"));
+  assert.throws(() => driver.hostShowReport("7"), notYet("hostShowReport"));
+  await assert.rejects(driver.hostTerminals(["7"], 1000), notYet("hostTerminals"));
   // 任意の操作は持たない（中核が理由を出す）
   assert.equal("hostOpenList" in host, false);
   assert.equal("hostOpenOverview" in host, false);
