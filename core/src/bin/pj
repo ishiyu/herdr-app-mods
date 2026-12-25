@@ -50,31 +50,7 @@ case "$COMMAND" in
     ;;
   attach)
     [[ $# -eq 2 && -f "$1/project.json" && "$2" =~ ^t[0-9]+$ ]] || usage
-    THREAD_FILE="$1/threads/$2/thread.json"
-    if [[ ! -f "$THREAD_FILE" ]]; then
-      echo "thread $2 がありません（${THREAD_FILE} が無い）" >&2
-      exit 1
-    fi
-    TERMINAL="$(jq -r '.terminal // ""' "$THREAD_FILE")"
-    if [[ -z "$TERMINAL" ]]; then
-      echo "thread $2 の thread.json に terminal がありません（起動しきれなかった thread です）" >&2
-      exit 1
-    fi
-    # shellcheck source=SCRIPTDIR/_lib.sh
-    source "$BIN/_lib.sh"
-    if got="$(host_get "$TERMINAL")"; then
-      state="$(jq -r '.state' <<<"$got")"
-    elif [[ $? -eq 3 ]]; then
-      state=gone
-    else
-      echo "thread $2 の terminal（${TERMINAL}）の様子を host から読めませんでした" >&2
-      exit 1
-    fi
-    if [[ "$state" != live ]]; then
-      echo "thread $2 の terminal（${TERMINAL}）は動いていません（止まった thread は ${BIN}/message で再開できます）" >&2
-      exit 1
-    fi
-    host_attach "$TERMINAL"
+    exec bun "$BIN/attach.ts" "$(cd "$1" && pwd)" "$2"
     ;;
   *)
     usage

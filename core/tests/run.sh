@@ -10122,20 +10122,35 @@ test_pj_attach_fails_without_thread_or_live_terminal() {
   not_logged '"attach"'
 }
 
-# pj ls・pj attach は terminal の様子と開き方を host（pj ls は lib/host.ts、pj attach は bin/_host.sh）から取り、hc を直接呼ばない。
-# hc の行の読み替え（lib/host.ts）は host の hc の実装の一部なので除く
+# pj ls・pj attach は terminal の様子と開き方を host（lib/host.ts）から取り、hc を直接呼ばない
 test_pj_does_not_call_hc_directly() {
   local found
-  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/thread-files.ts" "$BIN/thread-listing.ts" "$BIN/status.ts" || true)"
+  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/attach.ts" "$BIN/thread-files.ts" "$BIN/thread-listing.ts" "$BIN/status.ts" || true)"
   eq "" "$found" "pj の hc の直接の呼び出し"
 }
 
-# TS のコマンドと lib は hc を lib/host.ts からだけ起動する。別の host で動かすときに、host.ts と同じ形の実装を足せば済むように
-test_ts_calls_hc_only_through_host() {
-  local found
+# 中核は hc を知らない。hc 版の実装は中核の外（host/src/herdr/）に置き、中核は host/hosts.json の登録から読み込む。
+# 別の host で動かすときに、中核を変えずに実装を足せば済むように。見るのは起動するコマンドの名前（"hc" だけの文字列と、
+# bash の hc のコマンド）と hc の環境変数で、利用者向けの文とコメントの行は数えない
+test_core_does_not_know_hc() {
+  local found file ts_files=() bash_files=()
+  # bash 3.2 に ** が無いので find で集める
+  while IFS= read -r file; do ts_files+=("$file"); done < <(find "$BIN" -maxdepth 1 -name '*.ts' -type f; find "$BIN/../lib" -name '*.ts' -type f)
+  [[ " ${ts_files[*]} " == *" $BIN/../lib/host.ts "* && " ${ts_files[*]} " == *" $BIN/../lib/agent/claude-code/draft.ts "* ]] ||
+    ng "検査する TS のファイルに lib/host.ts・lib/agent/claude-code/draft.ts が無い: ${ts_files[*]}"
   # 引用符の種類（" ' `）に依らず、hc という名前だけの文字列を探す
-  found="$(grep -lE "[\"'\`]hc[\"'\`]" "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -v '/lib/host\.ts$' || true)"
-  eq "" "$found" "hc を直接起動する TS"
+  found="$(grep -nE "[\"'\`]hc[\"'\`]|HC_TERMINAL_ID" "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "hc を知っている中核の TS"
+  # _*.sh はコマンドが source する部品で shebang を持たないので、shebang を見ずに足す
+  for file in "$BIN"/*; do
+    [[ -f "$file" && "${file##*/}" != _*.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" ]] && bash_files+=("$file")
+  done
+  bash_files+=("$BIN"/_*.sh)
+  for file in pj open _lib.sh; do
+    [[ " ${bash_files[*]} " == *" $BIN/$file "* ]] || ng "検査する bash のファイルに $file が無い: ${bash_files[*]}"
+  done
+  found="$(grep -nE '(^|[^[:alnum:]_.-])hc ' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
+  eq "" "$found" "hc のコマンドを起動する中核の bash"
 }
 
 # TS のコマンドと lib の直下は、thread と coordinator の中で動く agent（Claude Code）の知識を lib/agent/ の下に任せ、入口の
@@ -10166,7 +10181,7 @@ test_ts_calls_claude_code_only_through_agent() {
     [[ -f "$file" && "${file##*/}" != _*.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" && "${file##*/}" != turn-stopped ]] && bash_files+=("$file")
   done
   bash_files+=("$BIN"/_*.sh)
-  for name in open pj answer _lib.sh _host.sh; do
+  for name in open pj answer _lib.sh; do
     [[ " ${bash_files[*]} " == *" $BIN/$name "* ]] || ng "検査する bash のファイルに $name が無い: ${bash_files[*]}"
   done
   found="$(grep -nE 'claude|CLAUDE_' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
