@@ -25,7 +25,7 @@ repo の `.local/local-projects/<名前>/` を 1 つの project とし、user �
 |---|---|
 | [core/src](core/src/) | 中核。`bin/` のスクリプト（入口の `pj`、`open` など）、prompt、雛形、plugin、一覧の判定（`state.js`、`answer.js`、`question-view.js`、`umbrella-model.js`） |
 | [core/tests](core/tests/) | 中核のテスト（`run.sh` と、`bun test` で流す単体テスト） |
-| [host](host/) | coordinator・thread を動かす terminal の側（host）の実装。hc 版は `src/herdr/`、Tern 版（読み取りだけ）は `src/tern/`。`pj open` が開いた terminal から `hosts.json` の実装を選んで project.json に記録し、ほかのコマンドはその記録で選ぶ（[host](docs/reference/host.md)）。テストは `tests/`（`bun test host/tests`） |
+| [host](host/) | coordinator・thread を動かす terminal の側（host）の実装。hc 版は `src/herdr/`、Tern 版（読み取りだけ）は `src/tern/`。`pj open` が開いた terminal から `hosts.json` の実装を選んで project.json に記録し、ほかのコマンドはその記録で選ぶ。実装は中核の `core/src/lib/host-api.ts` だけを実行時に使う（[host](docs/reference/host.md)）。テストは `tests/`（`bun test host/tests`） |
 | [agent](agent/) | coordinator・thread として動く agent の実装。Claude Code 版は `src/claude/`。中核は `agents.json` の先頭の実装を読み込み、実装は中核の `core/src/lib/agent-api.ts` だけを実行時に使う（置き場の説明は [中核と hc・Herdr アプリの境目](docs/reference/host.md)）。テストは `tests/`（`bun test agent/tests`） |
 | [tui](tui/) | terminal の中で動く一覧（[thread の一覧](docs/reference/list.md) の「local projects の一覧を terminal で開く（tui）」） |
 | [herdr-mod](herdr-mod/) | Herdr アプリの一覧の mod（`src/`）と、Herdr の画面を開く処理（`src/bin/`）と、mod を置くスクリプト（`install.sh`） |
