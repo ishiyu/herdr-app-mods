@@ -319,6 +319,11 @@ test("hostKeys は tern send keys でキーをそのまま押し、失敗した�
   assert.deepEqual(hostKeys("7", "ctrl+s"), { ok: false, code: 3 });
 });
 
+// tern send は人の打鍵を待たないので、中核の送る関数が入力欄の変化を見て待つ
+test("sendWaitsForTyping は false", () => {
+  assert.equal(host.sendWaitsForTyping, false);
+});
+
 test("hostStatus は tern agents --json の 1 回で読み、waiting_input を blocked にする（退避中のブロックも）", () => {
   putAgents([
     { pane: 3, state: "working" },

@@ -2,7 +2,7 @@
 // ほかの中核のファイルからは型だけを読む（core/tests/run.sh の test_core_has_no_agent_implementation）。中核の部品のファイルを
 // 動かしたり名前を変えたりしたときに、直す所がこのファイルだけになり、agent の実装が黙って壊れないようにするため。
 // lib/agent/agent.ts はここを import も re-export もしない。agent.ts が実装を読み込む途中で、実装がここを読むので循環する
-export { hostGet, hostKeys, hostScreen, hostSend, hostStatus } from "./host.ts";
+export { hostGet, hostKeys, hostScreen } from "./host.ts";
 export { sleepSeconds } from "./sleep.ts";
 export { isFileOrThrow, readProjectConfig } from "./project-config.ts";
 export { isDirectory, isReachableFile, visibleNames } from "./fs-glob.ts";

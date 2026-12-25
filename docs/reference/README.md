@@ -28,7 +28,7 @@ repo の `.local/local-projects/<name>/` を 1 つの project とし、user と�
 | [cloud-watch.md](cloud-watch.md) | クラウドのセッションの知らせの常駐 |
 | [list.md](list.md) | thread の一覧（Herdr の一覧の mod と terminal の一覧（TUI）） |
 | [pj.md](pj.md) | 入口 `pj` のサブコマンド |
-| [host.md](host.md) | 中核と hc・Herdr アプリの境目、coordinator からの送信の印 |
+| [host.md](host.md) | 中核と hc・Herdr アプリの境目、書きかけの待ちと許可待ちの断り、coordinator からの送信の印 |
 | [rules.md](rules.md) | 「自律的にやってよいこと」「確認すること」のファイル |
 | [launch-settings.md](launch-settings.md) | coordinator と thread の起動の設定（auto-memory・connector・アカウント・model・テレメトリ・skill の一覧・MCP・Chrome・常駐の thread・Artifact） |
 

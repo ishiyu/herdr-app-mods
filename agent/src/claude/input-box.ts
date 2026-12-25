@@ -66,6 +66,6 @@ export function inputBoxStateOf(terminal: string): InputBoxState {
   const screen = screenOf(terminal);
   const box = screen === null ? null : inputBoxOf(screen);
   if (screen === null || box === null) return { kind: "unreadable" };
-  if (inputBoxStashed(screen)) return { kind: "stashed" };
+  if (inputBoxStashed(screen)) return { kind: "stashed", box };
   return inputBoxIsEmpty(box) ? { kind: "empty" } : { kind: "filled", box };
 }

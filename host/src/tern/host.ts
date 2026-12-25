@@ -210,6 +210,9 @@ function hostWait(terminal: string, seconds: number): { ok: true } | HostFailure
   return code === 0 ? { ok: true } : { ok: false, code };
 }
 
+// tern send は人の打鍵を待たず、入力欄の今の中身の後ろに足す。人の書きかけの待ちは中核の送る関数がする
+const sendWaitsForTyping = false;
+
 function hostKeys(terminal: string, key: string): HostDone {
   const { code } = tern(["send", terminal, "keys", key], "ignore");
   return code === 0 ? { ok: true } : { ok: false, code };
@@ -238,6 +241,7 @@ export default {
   hostGet,
   hostStatus,
   hostScreen,
+  sendWaitsForTyping,
   hostKeys,
   hostSend,
   hostWait,

@@ -8,7 +8,7 @@ Claude Code の mod には依存せず、起動と連絡は `hc` だけで行う
 
 ## local projects と hc の境目
 
-中核（`core/`）は hc・Tern を知らない。`bin/` のコマンドは hc を直接呼ばず、`core/src/lib/host.ts` の `host*` だけを使う（bash の `pj` は `pj attach` の本体を `bin/attach.ts` に渡す）。`core/src/lib/host.ts` は host の約束の型（`HostDriver`）と、使う実装を選んで呼ぶ薄い関数だけを持つ。実装は中核の外の `host/src/<名前>/host.ts` に置き（hc 版は `host/src/herdr/host.ts`、Tern 版は `host/src/tern/host.ts`）、`host/hosts.json` に名前と実装のパス（`host/` からの相対）を並べる（hc 版が先）。別の terminal で動かすときは、`HostDriver` の形の実装を足して登録する。実装が中核を実行時に import するのは `core/src/lib/host-api.ts` だけで、ほかの中核のファイルからは `import type` で型だけを読む。`hc events --json` の行の読み替え（`host/src/herdr/host.ts` の `hostEvents`）は hc 版の実装の一部で、`pj ls --watch` の本体は hc の行の形を知らない。hc 版の実装の単体テストは `host/tests/`（`bun test host/tests`）、型の検査は `pnpm -C host typecheck`。中核の bin のテスト（`core/tests/run.sh`）は、登録の先頭の hc 版を通して偽の hc（`core/tests/stubs/hc`）で流す。Claude Code の画面や会話の記録の読み方は agent の実装の `agent/src/claude/`（`foreground.ts`・`input-box.ts`・`draft.ts`・`transcript.ts`）にあり、host には入れない。
+中核（`core/`）は hc・Tern を知らない。`bin/` のコマンドは hc を直接呼ばず、`core/src/lib/host.ts` の `host*` だけを使う（bash の `pj` は `pj attach` の本体を `bin/attach.ts` に渡す）。`core/src/lib/host.ts` は host の約束の型（`HostDriver`）と、使う実装を選んで呼ぶ薄い関数だけを持つ。実装は中核の外の `host/src/<名前>/host.ts` に置き（hc 版は `host/src/herdr/host.ts`、Tern 版は `host/src/tern/host.ts`）、`host/hosts.json` に名前と実装のパス（`host/` からの相対）を並べる（hc 版が先）。別の terminal で動かすときは、`HostDriver` の形の実装を足して登録する。実装が中核を実行時に import するのは `core/src/lib/host-api.ts` だけで、ほかの中核のファイルからは `import type` で型だけを読む。`hc events --json` の行の読み替え（`host/src/herdr/host.ts` の `hostEvents`）は hc 版の実装の一部で、`pj ls --watch` の本体は hc の行の形を知らない。hc 版の実装の単体テストは `host/tests/`（`bun test host/tests`）、型の検査は `pnpm -C host typecheck`。中核の bin のテスト（`core/tests/run.sh`）は、登録の先頭の hc 版を通して偽の hc（`core/tests/stubs/hc`）で流す。Claude Code の画面や会話の記録の読み方と退避のキーは agent の実装の `agent/src/claude/`（`foreground.ts`・`input-box.ts`・`draft.ts`・`transcript.ts`）にあり、host には入れない。
 
 使う実装はプロセスごとに選ぶ。各実装の `detect()` は、このプロセスがその host の terminal の中で動いているかを環境変数だけで答える（hc 版は `HC_TERMINAL_ID`、Tern 版は `TERN_PANE` が空でないか）。
 
@@ -25,6 +25,14 @@ thread と coordinator の中で動く agent（Claude Code）も、host と同�
 thread を片付けで止めるとき（`bin/cleanup`）は `hostKillQuietly` で止める。hc の実装は、その 1 回の `hc kill` の `HC_TERMINAL_ID` を coordinator の terminal にして、親（coordinator）が止めた扱いにし、hc の `exited` の知らせを coordinator に出させない。
 
 利用者向けの文の host の名前と、止める・探すコマンドの案内は、host の実装が返す（`hostName`・`hostStopCommand`・`hostFindCommand`）。
+
+## 書きかけの待ちと許可待ちの断り
+
+相手の agent の入力欄に人の書きかけがあるときの待ちと退避、許可の確認などで止まっている（`blocked`）相手に送らないことは、host によらず中核の送る関数（`core/src/lib/agent/draft-send.ts`。`sendKeepingDraft`・`sendNowKeepingDraft`・`draftBeforeStop` として `core/src/lib/agent/agent.ts` から出す）がする。agent の実装からは入力欄の読み方（`inputBoxStateOf`）と退避のキーの名前（`stashKey`。Claude Code では `ctrl+s`）だけを受ける。
+
+- 送る前に `hostStatus` を読み、`blocked` なら本文もキーも送らずに失敗する。書きかけが変わらなくなるまで待った後にもう一度読む。hc の `send` も `blocked` の相手には送らないが、それに頼らない
+- host の約束の `sendWaitsForTyping` は、host の送信・キーが人の打鍵の途切れを待つかの答え（hc 版は待つ、Tern 版は待たない）。待つ host では、書きかけが置かれたままのとき（入力欄が `DRAFT_WAIT_SEC` 秒変わらない）だけ退避してから送り、退避が既にある・入力欄が見えないときは待たずに host の送信の待ちに任せる。待たない host では、そのときも入力欄が `DRAFT_WAIT_SEC` 秒変わらなくなるまで待ってから、退避せずに送る。どちらも `DRAFT_GIVE_UP_SEC` 秒を過ぎたら退避せずに送る
+- 一覧の回答欄から送る `sendNowKeepingDraft` は、人が相手の入力欄で打っていないと分かっているので、どの host でも待たない
 
 ## 送り手の印
 
