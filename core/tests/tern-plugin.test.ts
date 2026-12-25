@@ -107,6 +107,23 @@ test("host.luau のタブの tone は、中核のタブの色（tabColorOf）を
   assert.deepEqual(tones, Object.fromEntries(TABS.map((tab) => [tab, toneOf[tabColorOf(tab)]])));
 });
 
+// host.luau の GROUP_TONE は herdr-mod/src/main.js の COLOR（見出しの印の色）を Tern の tone に置き換えた写しなので、見出しを
+// 足したり色を変えたりしたときに片方だけ直すと、Herdr アプリの一覧と Tern の一覧で見出しの色の意味がずれる。
+// main.js は herdr を import するので読み込まず、文から取り出す
+test("host.luau の見出しの tone は、Herdr アプリの一覧の mod の見出しの色（COLOR）を Tern の色に置き換えたもの", () => {
+  const { code } = read("host.luau");
+  const body = /^local GROUP_TONE\b[^=]*=\s*\{([^}]*)\}/m.exec(code)?.[1];
+  assert.ok(body !== undefined, "host.luau に GROUP_TONE が無い");
+  const tones = Object.fromEntries([...body.matchAll(/\["([^"]+)"\]\s*=\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]));
+  const mod = readFileSync(`${DIR}../herdr-mod/src/main.js`, "utf8");
+  const color = /^const COLOR = \{([^}]*)\};/m.exec(mod)?.[1];
+  assert.ok(color !== undefined, "herdr-mod/src/main.js に COLOR が無い");
+  const colors = [...color.matchAll(/"([^"]+)":\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]);
+  assert.ok(colors.length > 0, "COLOR の項目を読めない");
+  const toneOf: Record<string, string> = { blocked: "error", working: "warning", idle: "info", done: "success", dim: "muted" };
+  assert.deepEqual(tones, Object.fromEntries(colors.map(([group, name]) => [group, toneOf[name]])));
+});
+
 // manifest の styles は window 全体に効く（Tern は範囲を絞らない）ので、範囲を絞らない規則は Tern の画面やほかのブロックの見た目を変える
 const REGION = ".sf-region[data-surface='plugin.local-projects.list']";
 

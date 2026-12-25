@@ -40,4 +40,9 @@ function onOutsidePrsClosed(projectDir: string, closed: OutsidePrClosed[]): void
   );
 }
 
-export default { daemon, onOutsidePrsClosed } satisfies Monitor;
+// coordinator の prompt の {monitor_lines} の行に差し込む、クラウドのセッションの知らせの受け方（中核の prompt にクラウドのセッションの
+// 知識を置かないため）
+const coordinatorPromptLine =
+  "- この project が呼んだクラウドのセッション（claude.ai の自動実装など。呼んだときに `cloud-sessions.jsonl` に記録されたもの）の着手・draft PR で終わった・止まった・期限を過ぎた（呼んでから着手が見えない・長くたっても終わらない・running のラベルが外れたのに終わりが見えない）を、見張りが `[local-projects cloud]` で始まる 1 行で知らせる。見張りは GitHub のラベルと PR を読む（読む先の設定によっては Workers から受ける）ので、coordinator は結果を待つための `sleep` や、gh で PR・ラベルを繰り返し見るループを書かない。呼んだら知らせを待つだけでよい。gh で issue・PR の状態を確かめるのは、知らせにそう書かれたもの（期限を過ぎた知らせ）だけ";
+
+export default { daemon, onOutsidePrsClosed, coordinatorPromptLine } satisfies Monitor;

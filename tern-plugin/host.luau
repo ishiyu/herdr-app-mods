@@ -14,6 +14,22 @@ local TABS = { "要対応", "作業中", "待ち", "対応完了" }
 -- Tern の theme の状態の色に置き換えた写し（blocked → error、working → warning、ansi2 → success）。Luau は state.js を
 -- 読めない。Tern の theme に Herdr と同じ色は無いので、作業中・待ちは Herdr の黄に対して琥珀色になる（#187）
 local TAB_TONE: { [string]: string } = { ["要対応"] = "error", ["作業中"] = "warning", ["待ち"] = "warning", ["対応完了"] = "success" }
+-- 見出しの印の色（Tern の span の tone）。Herdr アプリの一覧の mod（herdr-mod/src/main.js）の COLOR を、意味の同じ Tern の
+-- theme の色に置き換えた写し（blocked → error、working → warning、idle → info、done → success、dim → muted）。
+-- 表に無い見出しは muted にする（#194）
+local GROUP_TONE: { [string]: string } = {
+	["許可待ち"] = "error",
+	["エラー"] = "error",
+	["あなた待ち"] = "error",
+	["行き詰まり"] = "error",
+	["作業中"] = "warning",
+	["待機中"] = "warning",
+	["未報告"] = "info",
+	["報告済み"] = "success",
+	["停止"] = "muted",
+}
+-- 行の右端の経過時間を進める間隔（Herdr アプリの一覧の mod の cx.timer.every(30000, …) と同じ）
+local CLOCK_MS = 30000
 -- pj ls --watch が終わったときにつなぎ直すまでの待ち（TUI の RETRY_MS と同じ）
 local RETRY_MS = 2000
 -- pj answer の待ちの上限（TUI の ANSWER_TIMEOUT_MS と同じ。hc send は coordinator の入力欄に人の書きかけがあると最大 60 秒待つ）
@@ -27,6 +43,11 @@ type Choice = { key: string, name: string }
 type Thread = {
 	id: string,
 	title: string?,
+	model: string?,
+	startedAt: string?,
+	-- thread が動いている terminal の番地。止まった thread には無い
+	terminal: string?,
+	report: { at: string?, contextTokens: number? }?,
 	tab: string,
 	group: string,
 	summary: string,
@@ -55,6 +76,8 @@ type State = {
 	listError: string?,
 	child: Child?,
 	retry: TimerHandle?,
+	-- 経過時間を進めるための、次の描き直しのタイマー
+	clock: TimerHandle?,
 	-- unmount の後。再読み込みでは pane が残るので、pane の有無だけでは起こし直しを止められない
 	closed: boolean,
 	tab: string,
@@ -98,6 +121,72 @@ end
 local function lastLineOf(text: string): string
 	local trimmed = string.match(text, "^%s*(.-)%s*$") or ""
 	return string.match(trimmed, "([^\n]*)$") or ""
+end
+
+-- 中核の core/src/state.js の contextLabel の写し（文脈の量。上限は会話の記録に無いので使用率にはしない）
+local function contextLabel(tokens: number?): string
+	if tokens == nil then
+		return ""
+	end
+	if tokens >= 100000 then
+		return `{math.round(tokens / 1000)}k`
+	end
+	if tokens >= 1000 then
+		return `{math.round(tokens / 100) / 10}k`
+	end
+	return tostring(tokens)
+end
+
+-- 中核の core/src/state.js の age の写し。中核はミリ秒を受け取るが、os.time() が秒なので秒で受け取る
+local function age(seconds: number): string
+	local m = seconds // 60
+	if m < 1 then
+		return "<1m"
+	end
+	if m < 60 then
+		return `{m}m`
+	end
+	local h = m // 60
+	return if h < 24 then `{h}h` else `{h // 24}d`
+end
+
+-- 中核が書く UTC の時刻（YYYY-MM-DDTHH:MM:SSZ）の通算秒。形が合わなければ nil。os.time(表) は表を手元の時刻（JST）として
+-- 読むので使わず、年月日から 1970-01-01 からの日数を数える（グレゴリオ暦の 400 年の周期で数える方法）
+local function utcSecondsOf(stamp: string): number?
+	local y, mo, d, h, mi, s = string.match(stamp, "^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)Z$")
+	if y == nil then
+		return nil
+	end
+	local year = tonumber(y) :: number
+	local month = tonumber(mo) :: number
+	if month <= 2 then
+		year -= 1
+	end
+	local era = year // 400
+	local yoe = year - era * 400
+	local doy = (153 * ((month + 9) % 12) + 2) // 5 + (tonumber(d) :: number) - 1
+	local days = era * 146097 + yoe * 365 + yoe // 4 - yoe // 100 + doy - 719468
+	return days * 86400 + (tonumber(h) :: number) * 3600 + (tonumber(mi) :: number) * 60 + (tonumber(s) :: number)
+end
+
+-- 行の右端の「model · 文脈の量 · 経過時間」（Herdr アプリの一覧の mod と同じ）。経過時間は最後の報告か、無ければ起動からで、
+-- 止まった thread にも出す。空の項目は飛ばす
+local function metaOf(t: Thread, now: number): string
+	local parts: { string } = {}
+	if t.model and t.model ~= "" then
+		table.insert(parts, t.model)
+	end
+	local report = t.report
+	local context = contextLabel(if report then report.contextTokens else nil)
+	if context ~= "" then
+		table.insert(parts, context)
+	end
+	local stamp = (if report then report.at else nil) or t.startedAt
+	local since = if stamp then utcSecondsOf(stamp) else nil
+	if since then
+		table.insert(parts, age(now - since))
+	end
+	return table.concat(parts, " · ")
 end
 
 local function charsOf(text: string): { string }
@@ -312,6 +401,18 @@ local function startList(state: State, cx: BlockCx, project: string)
 	})
 end
 
+-- 行の右端の経過時間が進むよう、CLOCK_MS ごとに描き直す。tern.timer は 1 回きりなので、発火するたびに張り直す
+local function startClock(state: State, cx: BlockCx)
+	state.clock = tern.timer(CLOCK_MS, function()
+		state.clock = nil
+		if gone(state, cx) then
+			return
+		end
+		cx:render()
+		startClock(state, cx)
+	end)
+end
+
 local function submit(state: State, row: Thread, draft: Draft, cx: BlockCx)
 	local id = row.id
 	local value = draft.text
@@ -476,8 +577,21 @@ local function keyed(node: Node, key: string): Node
 	return node
 end
 
--- 選んだタブの行。並べ替え・絞り込みはせず、pj ls の順のまま並べ、見出し（group）が変わるところに「<見出し> <件数>」を置く
-local function rowNodes(rows: { Thread }, current: Thread?): { Node }
+-- 字の大きさ・太さは role で list.css に渡す（Herdr アプリの一覧の mod の強弱に合わせる。#194）
+local function roled(node: Node, role: string): Node
+	local p: { [string]: any } = node.p or {}
+	p.role = role
+	node.p = p
+	return node
+end
+
+-- 題名の色。Herdr アプリの一覧の mod と同じく、terminal の無い（止まった）thread は控えめにする
+local function titleSpan(t: Thread): Span
+	return ui.span(" " .. (t.title or ""), if t.terminal then nil else "muted")
+end
+
+-- 選んだタブの行。並べ替え・絞り込みはせず、pj ls の順のまま並べ、見出し（group）が変わるところに「● <見出し> <件数>」を置く
+local function rowNodes(rows: { Thread }, current: Thread?, now: number): { Node }
 	local out: { Node } = {}
 	local group: string? = nil
 	local list: { Node } = {}
@@ -502,25 +616,34 @@ local function rowNodes(rows: { Thread }, current: Thread?): { Node }
 					count += 1
 				end
 			end
-			table.insert(out, keyed(ui.text({ ui.span(`{t.group} {count}`, "muted strong") }), `h{n}`))
+			local mark = ui.span("●", GROUP_TONE[t.group] or "muted")
+			table.insert(out, keyed(roled(ui.text({ mark, ui.span(` {t.group} {count}`, "dim") }), "local-projects.group"), `h{n}`))
 		end
-		-- 行は 2 行に揃え、はみ出す分は切る（全文は詳細の画面で読む）。「質問」は題名が切られても残るよう題名の前に置く
-		local label: { Span } = { ui.span(t.id, "mono muted") }
+		-- 行は 2 行に揃え、はみ出す分は切る（全文は詳細の画面で読む）。「質問」は題名が切られても残るよう題名の前に置き、
+		-- 右端の model・文脈の量・経過時間は題名を切ってでも残す
+		local label: { Span } = { ui.span(t.id, "dim") }
 		if t.questionText then
 			table.insert(label, ui.span(" 質問", "error strong"))
 		elseif t.questionPending then
 			-- 報告から coordinator が質問を書くまでの行。まだ答えるものが無いので、質問の error でなく目立たない色にする
 			table.insert(label, ui.span(" 質問を準備中", "muted strong"))
 		end
-		table.insert(label, ui.span(" " .. (t.title or "")))
+		table.insert(label, titleSpan(t))
 		local note = if t.questionText then (t.question or "") else t.summary
 		table.insert(list, ui.node("item", {
 			key = t.id,
 			actions = { click = "row=" .. t.id },
 		}, {
 			ui.lines({
-				ui.node("text", { truncate = "end", spans = label }),
-				ui.node("text", { truncate = "end", spans = { ui.span(note, if t.questionText then "" else "muted") } }),
+				roled(ui.row({
+					ui.node("text", { truncate = "end", role = "local-projects.row-title", spans = label }),
+					ui.node("text", { role = "local-projects.row-meta", spans = { ui.span(metaOf(t, now), "dim") } }),
+				}), "local-projects.row-head"),
+				ui.node("text", {
+					truncate = "end",
+					role = "local-projects.row-note",
+					spans = { ui.span(note, if t.questionText then nil else "muted") },
+				}),
 			}),
 		}))
 	end
@@ -551,6 +674,7 @@ local block: BlockDef<State> = {
 			listError = nil,
 			child = nil,
 			retry = nil,
+			clock = nil,
 			closed = false,
 			tab = TABS[1],
 			selected = nil,
@@ -560,6 +684,7 @@ local block: BlockDef<State> = {
 		}
 		if state.project then
 			startList(state, cx, state.project)
+			startClock(state, cx)
 		end
 		return state
 	end,
@@ -570,6 +695,9 @@ local block: BlockDef<State> = {
 		end
 		if state.retry then
 			state.retry:cancel()
+		end
+		if state.clock then
+			state.clock:cancel()
 		end
 	end,
 	title = function(state)
@@ -585,8 +713,40 @@ local block: BlockDef<State> = {
 		end
 		local listing = state.listing
 		local main: { Node } = {}
+		if listing then
+			-- 一番上の行（Herdr アプリの一覧の mod と同じ）。方針の欄は pj ls --json に無いので出さない
+			local questions = 0
+			for _, t in listing.threads do
+				if t.questionText then
+					questions += 1
+				end
+			end
+			local project = state.project :: string
+			local head: { Node } = {
+				ui.node("text", {
+					key = "name",
+					role = "local-projects.head-name",
+					truncate = "end",
+					spans = { ui.span(`Threads · {string.match(project, "([^/]+)$") or project}`, "dim") },
+				}),
+			}
+			if questions > 0 then
+				table.insert(head, ui.node("text", {
+					key = "questions",
+					role = "local-projects.head-questions",
+					actions = { click = "questions" },
+					spans = { ui.span(`質問 {questions}`, "error strong") },
+				}))
+			end
+			table.insert(head, ui.node("text", {
+				key = "total",
+				role = "local-projects.head-total",
+				spans = { ui.span(tostring(#listing.threads), "dim") },
+			}))
+			table.insert(main, keyed(roled(ui.row(head), "local-projects.head"), "header"))
+		end
 		if listing and listing.umbrella ~= "" then
-			table.insert(main, keyed(ui.text({ ui.span(listing.umbrella, "muted") }), "umbrella"))
+			table.insert(main, keyed(roled(ui.text({ ui.span(listing.umbrella, "muted") }), "local-projects.umbrella"), "umbrella"))
 		end
 		if state.listError then
 			table.insert(main, keyed(ui.text({ ui.span(state.listError, "error") }), "error"))
@@ -600,10 +760,10 @@ local block: BlockDef<State> = {
 		if opened then
 			-- 詳細の画面: タブと行の代わりに、開いている thread の質問の本文と、下に回答欄を出す
 			table.insert(main, keyed(ui.row({
-				ui.button("← 一覧", { key = "back", size = "sm", actions = { click = "back" } }),
+				ui.button("← 一覧", { key = "back", size = "sm", role = "local-projects.back", actions = { click = "back" } }),
 				ui.node("text", {
 					truncate = "end",
-					spans = { ui.span(opened.id, "mono muted"), ui.span(" " .. (opened.title or "")) },
+					spans = { ui.span(opened.id, "dim"), titleSpan(opened) },
 				}),
 			}), "head"))
 			if opened.questionText == nil then
@@ -619,6 +779,7 @@ local block: BlockDef<State> = {
 					table.insert(buttons, ui.button(`{choice.key}: {choice.name}`, {
 						key = "choice-" .. choice.key,
 						size = "sm",
+						role = "local-projects.choice",
 						actions = { click = "choice=" .. choice.key },
 						disabled = sending,
 					}))
@@ -662,7 +823,8 @@ local block: BlockDef<State> = {
 				local text = if #listing.threads == 0 then "thread はまだありません" else `{state.tab}の thread はありません`
 				table.insert(main, keyed(ui.text({ ui.span(text, "muted") }), "empty"))
 			else
-				for _, node in rowNodes(rows, currentOf(rows, state.selected)) do
+				local current = currentOf(rows, state.selected)
+				for _, node in rowNodes(rows, current, os.time()) do
 					table.insert(main, node)
 				end
 			end
@@ -702,6 +864,10 @@ local block: BlockDef<State> = {
 				openAnswer(state, row, cx)
 			end
 		elseif ev.ev == "action" and ev.act == "back" then
+			backToList(state, cx)
+		elseif ev.ev == "action" and ev.act == "questions" then
+			-- 一番上の行の「質問 N」: 質問のある thread が入る要対応のタブ（TABS の 1 番目）の一覧の画面に戻す
+			switchTab(state, 1)
 			backToList(state, cx)
 		elseif ev.ev == "action" and ev.act == "choice" then
 			if opened and opened.questionText and not isSending(state) then

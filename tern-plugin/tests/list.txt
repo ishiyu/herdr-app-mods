@@ -1,4 +1,5 @@
-# 一覧を開く（質問を準備中の印も確かめる）・タブを切り替える・行を押す・Enter で詳細の画面へ・Esc と「← 一覧」で一覧の画面へ・選択肢の記号とボタンで回答欄に「A。」を入れる。
+# 一覧を開く（質問を準備中の印も確かめる）・タブを切り替える・一番上の行の「質問 N」で要対応のタブへ・行を押す・Enter で詳細の画面へ・Esc と「← 一覧」で一覧の画面へ・
+# 選択肢の記号とボタンで回答欄に「A。」を入れる。
 # repo の中（直下など）を作業フォルダにして流す（シナリオのシェルはそこで始まり、git で repo の場所を知る）:
 #   tern plugin test <repo>/tern-plugin <repo>/tern-plugin/tests/list.txt --out <フォルダ>
 # 使い捨ての project は make-fixture.sh が、headless の Tern の使い捨ての TMPDIR に作る
@@ -17,13 +18,31 @@ expect-node "[data-id='main.tabs.tab1'][data-tone='error'][data-role='local-proj
 expect-node "[data-id='main.tabs.tab2'][data-tone='warning'][data-role='local-projects.tab-empty']"
 expect-node "[data-id='main.tabs.tab3'][data-tone='warning'][data-role='local-projects.tab-empty']"
 expect-node "[data-id='main.tabs.tab4'][data-tone='success'][data-role='local-projects.tab']"
+# 一番上の行: project のフォルダの名前・質問のある thread の数（fixture では t002 の 1 本）・行の数
+expect-node "[data-id='main.header'][data-role='local-projects.head']"
+expect-node "[data-id='main.header.questions'][data-role='local-projects.head-questions']"
+plugins expect "Threads · demo"
+plugins expect "質問 1"
+# 見出しと行の字の大きさは role で list.css に渡す。行の右端は model · 文脈の量 · 経過時間（make-fixture.sh が t002 の報告を
+# 流す時点の 3 時間 30 分前にする）
+expect-node "[data-id='main.h1'][data-role='local-projects.group']"
+expect-node "[data-id='main.umbrella'][data-role='local-projects.umbrella']"
+expect-node "[data-id='main.g1.t002'] [data-role='local-projects.row-head'] [data-role='local-projects.row-meta']"
+expect-node "[data-id='main.g1.t002'] [data-role='local-projects.row-note']"
+plugins expect "opus · 1.2k · 3h"
 shot list-open
 type "4"
 plugins expect "報告済みの thread"
 # 選んだタブが移っても tone は変わらない
 expect-node "[data-id='main.tabs.tab1'][data-tone='error'][data-role='local-projects.tab']"
 expect-node "[data-id='main.tabs.tab4'][data-tone='success'][data-role='local-projects.tab-on']"
+plugins expect "opus · 52.3k"
 shot tab-switched
+# 一番上の行の「質問 N」を押すと、要対応のタブの一覧の画面に戻る
+click "[data-id='main.header.questions']"
+expect-node "[data-id='main.tabs.tab1'][data-role='local-projects.tab-on']"
+type "4"
+expect-node "[data-id='main.tabs.tab4'][data-role='local-projects.tab-on']"
 # 質問の無い行は押すと選ぶだけで、一覧の画面に残る
 click "[data-id='main.g1.t001']"
 expect-node "[data-id='main.g1.t001'].sel"
@@ -38,9 +57,12 @@ key Escape
 expect-node "[data-id='main.tabs']"
 # Enter で詳細の画面を開き、回答欄へ。詳細の画面にはタブが無く、「← 一覧」と質問の本文がある
 key Enter
-expect-node "[data-id='main.head.back']"
+expect-node "[data-id='main.head.back'][data-role='local-projects.back']"
 expect-node "[data-id='dock.answer'].focused"
 plugins expect "一覧をどこに置くかを決めたい"
+# 詳細の画面にも一番上の行を出す。選択肢のボタンの大きさは role で list.css に渡す
+expect-node "[data-id='main.header.questions']"
+expect-node "[data-id='dock.choices.choice-A'][data-role='local-projects.choice']"
 shot detail
 # 空のまま Enter で送ると pj answer を呼ばずに断る
 key Enter
@@ -62,6 +84,13 @@ shot choice
 # 「← 一覧」で一覧の画面に戻り、同じ thread を開き直すと書きかけが戻る
 click "[data-id='main.head.back']"
 expect-node "[data-id='main.tabs']"
+key Enter
+expect-node "[data-id='dock.answer'].focused"
+plugins expect "A。補足"
+# 詳細の画面で一番上の行の「質問 N」を押しても、要対応のタブの一覧の画面に戻る
+click "[data-id='main.header.questions']"
+expect-node "[data-id='main.tabs.tab1'][data-role='local-projects.tab-on']"
+# ブロックを作り直したのではなく、同じ状態のまま戻した（回答欄の書きかけが残っている）
 key Enter
 expect-node "[data-id='dock.answer'].focused"
 plugins expect "A。補足"

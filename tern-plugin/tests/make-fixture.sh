@@ -30,8 +30,11 @@ thread() {
 }
 
 thread t001 "報告済みの thread" '{"status":"done","summary":"終わりました","at":"2026-12-05T00:30:00Z","contextTokens":52300}'
-thread t002 "質問のある thread" '{"status":"needs-you","summary":"聞きたい","at":"2026-12-05T00:40:00Z","contextTokens":1200}'
-printf 'needs-you 2026-12-05T00:40:00Z\n' > "$project/threads/t002/report-current"
+# t002 の報告は流す時点の 3 時間 30 分前にし、list.txt が行の右端の経過時間を「3h」と確かめる（固定の日付だと日が進むと変わる。
+# 時刻を手元の時刻（JST）として読む誤りがあると 3h にならない）。date の -v は macOS、-d は GNU
+recent=$(date -u -v-210M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '210 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+thread t002 "質問のある thread" "{\"status\":\"needs-you\",\"summary\":\"聞きたい\",\"at\":\"$recent\",\"contextTokens\":1200}"
+printf 'needs-you %s\n' "$recent" > "$project/threads/t002/report-current"
 cat > "$project/threads/t002/question.md" <<'EOF'
 # t002 の質問: どちらにするか
 
