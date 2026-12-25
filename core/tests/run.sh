@@ -10109,6 +10109,22 @@ test_ts_calls_claude_code_only_through_agent() {
   # 画面の入力欄の読み方・書きかけの退避のキー・前面のプログラムが claude かの判定
   found="$(grep -nE '"ctrl\+s"|❯|[!=]== "claude"' "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "agent の層の外にある Claude Code の画面とキーの知識"
+  # thread と coordinator の起動の引数・--settings・hook の登録
+  found="$(grep -nE "[\"'\`]claude[\"'\`]|\"--settings\"|\"--resume\"|\"--session-id\"|\"--continue\"|--append-system-prompt|UserPromptSubmit|SessionStart|PINNED_OPUS|UNUSED_TOOLS|ANTHROPIC_|\"--effort\"|--plugin-dir|disableClaudeAiConnectors|autoMemoryEnabled|promptSuggestionEnabled" "$BIN"/*.ts "$BIN"/../lib/*.ts |
+    grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' |
+    # cleanup.ts（要約）と next-actions.ts は、local projects の道具が Claude Code を 1 回だけ呼ぶ claude -p（と plugin list）。
+    # thread を別の agent で動かしても Claude Code のまま使うので、agent の層に入れない
+    grep -vE '^[^:]*/(cleanup|next-actions)\.ts:' || true)"
+  eq "" "$found" "agent の層の外にある Claude Code の起動と hook の登録の知識"
+  # bash の入口と部品。turn-stopped は Claude Code の Stop の hook の入口で、CLAUDE_PROJECT_DIR を読む。動いている claude の
+  # --settings にパスが入っているので、層の下に動かせない
+  local file bash_files=()
+  for file in "$BIN"/* "$BIN"/_*.sh; do
+    [[ -f "$file" && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" && "${file##*/}" != turn-stopped ]] && bash_files+=("$file")
+  done
+  ((${#bash_files[@]} >= 2)) || ng "bash のファイルが見つからない: ${bash_files[*]}"
+  found="$(grep -nE 'claude|CLAUDE_' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
+  eq "" "$found" "agent の層の外にある Claude Code の知識（bash）"
 }
 
 # --- TS のコマンドの共通の部品（lib/cli.ts の usage・reject と、lib/project-config.ts の isFileOrThrow）
