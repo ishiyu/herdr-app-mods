@@ -4,10 +4,15 @@
 // message が回答済みにする）。複数行は Claude Code が貼り付けた文として包むので、1 行でなければ送らない。
 // 入口は拡張子の無い answer（薄い bash。mod の exec の PATH に bun が無いため）で、この本体を bun で起こす。
 //
+// --value の形は回答欄の文をそのまま受け、一覧と同じ answerLine（answer.js）で 1 行に組む。answer.js を使えない Tern のプラグイン
+// （Luau）のための形で、一覧（mod・TUI）は組んだ 1 行を渡すいまの形を使う。
+//
 // usage: answer <project のフォルダ> <thread の id> <送る 1 行>
+//        answer <project のフォルダ> <thread の id> --value <回答欄の文>
 // 終了コード 0 で送った。送らなかったときは理由と対応を stderr に出して 1 を返す（一覧がそのまま出す）
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { answerLine } from "../answer.js";
 import { isClaudeWith, sendNowKeepingDraft } from "../lib/claude-terminal.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
@@ -15,20 +20,23 @@ import { hostSendUnsigned } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 
-const USAGE = ["<project のフォルダ> <thread の id> <送る 1 行>"];
+const USAGE = ["<project のフォルダ> <thread の id> <送る 1 行>", "<project のフォルダ> <thread の id> --value <回答欄の文>"];
 
 function main(args: string[]): void {
-  if (args.length !== 3 || !isFileOrThrow(`${args[0]}/project.json`)) usage(USAGE, { exitCode: 1 });
+  const byValue = args[2] === "--value";
+  if (args.length !== (byValue ? 4 : 3) || !isFileOrThrow(`${args[0]}/project.json`)) usage(USAGE, { exitCode: 1 });
   // bash の cd "$1" && pwd と同じく symlink を解かない。coordinator の起動引数の prompt のパスと比べるため
   const projectDir = resolve(args[0]);
   const threadId = args[1];
-  const line = args[2];
   const dir = `${projectDir}/threads/${threadId}`;
   if (!/^t[0-9]+$/.test(threadId) || !isFileOrThrow(`${dir}/thread.json`)) {
     reject(`thread ${threadId} がありません（${dir}/thread.json が無い）`);
   }
+  // 回答欄の文の改行は answerLine が「 / 」でつなぐので、--value の文には 1 行の確かめを掛けない
+  const line = byValue ? answerLine(threadId, args[3]) : args[2];
+  if (line === null) reject("回答欄の文が空なので、送っていません");
   const prefix = `${threadId} は `;
-  if (!line.startsWith(prefix) || line.length === prefix.length || line.includes("\n")) {
+  if (!byValue && (!line.startsWith(prefix) || line.length === prefix.length || line.includes("\n"))) {
     reject(`送る文は「${threadId} は …」の 1 行にしてください`);
   }
   // 回答済み・片付け済みの質問への答えを送ると、coordinator は済んだ件を thread に送り直す

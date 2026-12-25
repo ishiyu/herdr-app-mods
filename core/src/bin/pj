@@ -11,6 +11,8 @@
 #        pj message <project のフォルダ> <id> ...       thread に追加の依頼・回答を送る
 #        pj report <status> ...                         thread が報告する
 #        pj answer <project のフォルダ> <id> <1 行>     一覧の回答欄の答えを coordinator に送る
+#        pj answer <project のフォルダ> <id> --value <回答欄の文>
+#                                                       回答欄の文から、一覧と同じ 1 行を組んで送る
 #        pj ls <project のフォルダ> [--json]            thread の一覧を出す。--json なら一覧のタブの判定まで済ませた JSON
 #        pj ls <project のフォルダ> --json --watch       一覧の JSON を 1 行に詰めて、変わるたびに 1 行出し続ける
 #        pj status <project のフォルダ> [--peek]        thread の状況（前回から終わったもの・あなた待ち・取り込み待ちの PR など）を出す
