@@ -25,7 +25,7 @@ Tern で使う形では、coordinator と thread が Tern の terminal で動き
 | Tern 版の host の読み取りと、開いた環境から host を選ぶこと | #156（#164 の後） | 未着手 |
 | Tern で thread を起動し、止め、タブから外して動かす | #157 | 未着手 |
 | Tern の thread へ送る | #158 | 未着手 |
-| 一覧の変化を Tern のイベントから受ける | #159 | 未着手 |
+| 一覧の変化を Tern のイベントから受ける | #159 | main に入っている（Tern で開いた project の一覧を `pj ls --watch` が Tern の events から受ける。`pj ls` は project.json の host で選ぶ） |
 | thread の終了と許可待ちを coordinator に知らせる | #160 | 未着手 |
 | Tern で `pj open` すると coordinator と一覧が並び、一覧から thread の画面を開く | #161 | 未着手 |
 | umbrella の進み具合の図（`/pj:overview`） | 扱う issue は無い | Herdr の描画を使うので、Tern では開かない形になる予定（#15 の本文の「分かっている差」） |
