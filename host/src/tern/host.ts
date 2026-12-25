@@ -33,9 +33,10 @@ function hostStopCommand(terminal: string): string {
   return `tern close ${terminal}`;
 }
 
-// 退避中のブロックはタブ名が読めないので、印ではなく会話の id そのもので探させる（起動のコマンドの文字列に入っている）
+// 退避中のブロックはタブ名が読めないので、印ではなく会話の id そのもので探させる（起動のコマンドの文字列に入っている）。
+// tern ls --json は整形された複数行の JSON で、grep では止めるのに要るブロックの番号が出ないので、jq で番号だけを出す
 function hostFindCommand(session: string): string {
-  return `tern ls --json | grep -F '${session}'`;
+  return `tern ls --json | jq -r '.sessions[] | (.tabs[].blocks[], .parked[]) | select((.command // "") | contains("${session}")) | .id'`;
 }
 
 // Tern の CLI は PATH に無いことが多い（/Applications/Tern.app/Contents/MacOS/tern）。Tern の pane の中では TERN_EXE に入っている
@@ -182,7 +183,7 @@ function hostWait(terminal: string, seconds: number): { ok: true } | HostFailure
 
 // ls の失敗の理由（tern の stderr か ternArray の文）は stderr に流れているので、返す文はそこを指す
 function lsFailed(code: number): string {
-  return `Tern の一覧（tern ls --json）を読めませんでした（終了コード ${code}。理由は上の tern の出力）`;
+  return `Tern の一覧（tern ls --json）を読めませんでした（終了コード ${code}。理由は上の出力）`;
 }
 
 // thread は coordinator と同じセッションに置き、すぐタブから外す（park）。coordinator のセッションは、呼び出し元の TERN_PANE

@@ -348,8 +348,11 @@ test("hostName・hostStopCommand・hostFindCommand は Tern の名前と、Tern 
   assert.equal(hostName(), "tern");
   assert.equal(HOST_SESSION_LABEL, "thread.session");
   assert.equal(hostStopCommand("7"), "tern close 7");
-  // 退避中のブロックはタブ名が ls に出ないので、起動のコマンドにも入る会話の id そのもので探させる
-  assert.equal(hostFindCommand("s-1"), "tern ls --json | grep -F 's-1'");
+  // 退避中のブロックはタブ名が ls に出ないので、起動のコマンドにも入る会話の id そのもので探させ、止めるのに要る番号を出す
+  assert.equal(
+    hostFindCommand("s-1"),
+    `tern ls --json | jq -r '.sessions[] | (.tabs[].blocks[], .parked[]) | select((.command // "") | contains("s-1")) | .id'`,
+  );
 });
 
 test("hostGet は 0 でない終了コードで終わって live のまま残ったブロック（exited が null でない）を finished にし、process を読まない", () => {
@@ -456,7 +459,7 @@ test("hostLaunch は ls にその pane が無い・ls を読めないとき、ne
     }),
     "",
   );
-  assert.deepEqual(got, { ok: false, output: "Tern の一覧（tern ls --json）を読めませんでした（終了コード 6。理由は上の tern の出力）" });
+  assert.deepEqual(got, { ok: false, output: "Tern の一覧（tern ls --json）を読めませんでした（終了コード 6。理由は上の出力）" });
   assert.deepEqual(calls(), [
     ["ls", "--json"],
     ["ls", "--json"],
@@ -582,7 +585,7 @@ test("hostRemoveCaptured は ls が失敗したら、その終了コードと理
   assert.deepEqual(hostRemoveCaptured("7"), {
     ok: false,
     code: 6,
-    output: "Tern の一覧（tern ls --json）を読めませんでした（終了コード 6。理由は上の tern の出力）",
+    output: "Tern の一覧（tern ls --json）を読めませんでした（終了コード 6。理由は上の出力）",
   });
   assert.deepEqual(calls(), [["ls", "--json"]]);
 });

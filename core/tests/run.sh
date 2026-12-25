@@ -428,6 +428,10 @@ test_open_in_tern_pane_records_tern_host() {
     kill -0 "$watcher" 2>/dev/null || break
     /bin/sleep 0.1
   done
+  if kill -0 "$watcher" 2>/dev/null; then
+    kill "$watcher"
+    ng "見張りが coordinator の居ない後も自分で終わらない"
+  fi
   [[ "$err" == *"この host（tern）では thread の一覧を開きません"* ]] || ng "一覧を開かない理由が出ていない: $err"
   [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
   not_logged '["hc",'

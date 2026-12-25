@@ -22,8 +22,8 @@ Tern で使う形では、coordinator と thread が Tern の terminal で動き
 |---|---|---|
 | host の実装を中核の外に出し、中核は登録ファイルから読み込む | #163 | main に入っている（hc 版は `host/src/herdr/`） |
 | hc に頼っていた約束（送り手の印、止めた thread の知らせなど）を中核の持ち物にする | #164（#163 の後） | main に入っている（送り手の印は中核が包み、止める・一覧を開くは host の操作） |
-| Tern 版の host の読み取りと、開いた環境から host を選ぶこと | #156（#164 の後） | 未着手 |
-| Tern で thread を起動し、止め、タブから外して動かす | #157 | 未着手 |
+| Tern 版の host の読み取りと、開いた環境から host を選ぶこと | #156（#164 の後） | main に入っている（`host/src/tern/`） |
+| Tern で thread を起動し、止め、タブから外して動かす | #157 | main に入っている（thread は coordinator のセッションに起動してすぐタブから外す。見張りはブロックを作らずに裏のプロセスで動く）。報告の印を terminal に付ける操作（`hostShowReport`）が Tern 版に無いので、thread の入力の hook と `report` は理由を出して失敗する（報告は `status.json` に残る） |
 | Tern の thread へ送る | #158 | 未着手 |
 | 一覧の変化を Tern のイベントから受ける | #159 | 未着手 |
 | thread の終了と許可待ちを coordinator に知らせる | #160 | 未着手 |
