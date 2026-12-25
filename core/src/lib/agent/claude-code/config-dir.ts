@@ -8,7 +8,12 @@ import { readProjectConfig } from "../../project-config.ts";
 // このプロセスの claude の設定フォルダ。会話の記録・skill・auto-memory の索引をここから引く。project が設定フォルダを持つときは、
 // 呼び出すコマンドが先に useClaudeConfigOf（open は setClaudeConfigDir）で環境に入れておく
 export function configDirInUse(): string {
-  return process.env.CLAUDE_CONFIG_DIR || `${process.env.HOME}/.claude`;
+  return process.env.CLAUDE_CONFIG_DIR || defaultConfigDir();
+}
+
+// 既定のアカウントの設定フォルダ（CLAUDE_CONFIG_DIR が無いときに Claude Code が使う）
+function defaultConfigDir(): string {
+  return `${process.env.HOME}/.claude`;
 }
 
 // project.json の claudeConfigDir（bin/open の --config-dir が書く）。欄が無ければ空で、既定のアカウントを表す。
@@ -36,7 +41,7 @@ export function setClaudeConfigDir(dir: string): void {
 // 受け付けなければ、user に見せる理由を返す
 export function checkConfigDirOption(value: string): { dir: string } | { reason: string } {
   if (value === "default") return { dir: "" };
-  const home = `${process.env.HOME}/.claude`;
+  const home = defaultConfigDir();
   if (!value.startsWith("/") || !isDirectory(value)) {
     return {
       reason: `--config-dir には、ある Claude の設定フォルダを絶対パスで渡してください: ${value}（まだ無ければ CLAUDE_CONFIG_DIR=<パス> claude auth login でログインすると作られます）`,
