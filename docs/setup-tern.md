@@ -14,12 +14,12 @@ Tern で使う形では、coordinator と thread が Tern の terminal で動き
 
 - 中核の `pj ls <project のフォルダ> --json` が、質問の選択肢（`choices`）まで含めた一覧を出し、`pj answer <project のフォルダ> <id> --value <回答欄の文>` が回答欄の文から coordinator に送る 1 行を組む（#154、main に入っている）。Tern のプラグインが、判定の写しを持たずに一覧を描いて答えを送るための形
 - Herdr（hc）で開いた project の一覧は、hc の terminal の外からも `pj ls` で読める（`HC_TERMINAL_ID` の無い環境で確かめた）。terminal の一覧（TUI）も `pj ls` と `pj attach` だけを使うので、Tern の terminal で TUI を動かせば、hc で動いている project の一覧を見られる見込み（Tern の中では確かめていない）。thread は hc で動いたままで、Herdr と hc が要る
+- Tern のプラグイン（`tern-plugin/`）で、hc で動いている project の thread の一覧を Tern のブロックに出し、質問に回答欄から答えを送れる（#165）。入れ方と使い方は下の「一覧のプラグイン（tern-plugin）」。coordinator と thread は hc で動いたままで、答えは `pj answer` が hc で coordinator に送る
 
 ## まだできないこと
 
 | できないこと | 入る issue | いまの状態 |
 |---|---|---|
-| Tern のプラグインで thread の一覧を出し、回答欄から答えを送る | #165（#32 のプラグイン。置き場は `tern-plugin/`） | 実装中（main に無い） |
 | host の実装を中核の外に出し、中核は登録ファイルから読み込む | #163 | 未着手 |
 | hc に頼っていた約束（送り手の印、止めた thread の知らせなど）を中核の持ち物にする | #164（#163 の後） | 未着手 |
 | Tern 版の host の読み取りと、開いた環境から host を選ぶこと | #156（#164 の後） | 未着手 |
@@ -36,16 +36,27 @@ Tern で使う形では、coordinator と thread が Tern の terminal で動き
 ## 入れる手順（いまの分）
 
 Tern だけで動かす手順はまだ無い。
-いま入れられるのは、Herdr の形と共通の部分だけになる。
+いま入れられるのは、Herdr の形と共通の部分と、一覧のプラグインになる（project を開き、coordinator と thread を動かすのは Herdr と hc のまま）。
 
 1. [Herdr で local projects を使う](setup-herdr.md) の「要るもの」のうち、node、Bun、pnpm、`jq`、`git`、`gh`、Claude Code を入れる。版は repo の直下の `package.json` の `devEngines` で決まる
 2. 同じ文書の「入れる手順」の 1（repo を置く）、2（入口の `pj`）、4（決まりのファイル）をする
-3. Tern を入れる。Tern の版は、#15 の実機の確かめが 1.0.4 で、#32 の試しが 1.0.2
+3. Tern を入れる。Tern の版は、#15 の実機の確かめと #165 のプラグインの確かめが 1.0.4 で、#32 の試しが 1.0.2
+4. 一覧のプラグインを入れる（下の「一覧のプラグイン（tern-plugin）」の「入れ方」）
 
-Tern のプラグインの入れ方は、#165 が入った後にこの文書へ足す。
-#32 の本文で決めた入れ方は、main の checkout の `tern-plugin/` を `tern plugin link <repo の main の checkout>/tern-plugin` で link する形で、パレットのコマンドでフォーカスしている pane の隣に一覧のブロックを開く。
+## 一覧のプラグイン（tern-plugin）
+
+[tern-plugin](../tern-plugin/) は、local projects の一覧を Tern の中に出すプラグイン（Luau）。1 つのブロックに、umbrella・4 つのタブ（要対応・作業中・待ち・対応完了）と件数・選んだタブの thread の行・選んだ thread の質問（`question.md` の Markdown）を縦に並べ、質問のある thread では下に回答欄（選択肢のボタンと文の入力欄）を出す。Luau は中核の `state.js`・`answer.js` を使えないので、中核が判定まで済ませた `pj ls <project> --json --watch` をそのまま描き（並べ替え・絞り込みをしない。見出しは `group` が変わるところに置く）、答えは回答欄の文をそのまま `pj answer <project> <id> --value <文>` に渡す（送る 1 行は中核が組む）。呼ぶのはこの 2 つだけで、hc・Herdr・Tern の CLI と thread のファイル・`project.json` の中身には触らない。`pj` は repo の `core/src/bin/pj` を、link した元のフォルダ（`tern.plugin.dir`）からの相対パスで呼ぶ。回答欄の先頭に選択肢の記号を入れる処理だけは `answer.js` の `withChoice` を `host.luau` に写してある（写しがずれても下書きの見た目が変わるだけで、送る 1 行は変わらない）。
+
+- 入れ方: `tern plugin link <この repo の main の checkout>/tern-plugin`。`tern plugin list` にエラーなく `local-projects` が出ることを確かめる。link はフォルダをそのまま使うので、main を pull すれば daemon がプラグインを読み直す
+- 開き方: project のフォルダ（`.local/local-projects/<名前>/` とその中）を作業フォルダにしたシェルにフォーカスを置き、パレットで「local projects の一覧を開く」を選ぶ。その pane の隣に一覧のブロックが開く。ブロックは作業フォルダから親へたどり、`project.json` のあるフォルダを project とする。見つからなければ、どのフォルダからたどったかをブロックに出す。パレットの「New … block」の行は出さない
+- 一覧のキー: `↑↓`（`j` `k`）で行、`←→`（`h` `l`・`Tab`）か `1`〜`4` でタブ、`Enter` で質問のある行なら回答欄へ（質問の無い行では何もしない。一覧の行から thread の画面を開く操作は #161）。選択肢の記号（`A`〜`Z`、小文字も可。ただし小文字の `h` `j` `k` `l` は行とタブを動かす）か選択肢のボタンで、回答欄の先頭に `A。` を入れて回答欄へ移る（先頭に別の記号があれば置き換え、補足は残す）。タブと行はクリックでも選べる
+- 回答欄のキー: 文字の入力・貼り付け・`Backspace`・`←→`・`Home` `End`（今の行の頭と末尾）、`Enter` で送る、`Shift+Enter` で改行、`Esc` で一覧へ戻る（TUI と違い、Tern のチャットの入力欄に合わせて Enter で送る）。送っている間は回答欄を打てず「送信中…」を出す（待ちの上限は 150 秒）。送れたら回答欄を空にして「<id> への答えを coordinator に送りました」を、送れなければ文を残して `pj answer` の理由を一覧の上に出す。回答欄が空なら送らない
+- `pj ls` が終わったら: stderr の最後の行を出して 2 秒後につなぎ直す（TUI と同じ）。ブロックを閉じると、そのブロックが起こした `pj ls` を止める。選んでいる行と回答欄の書きかけは、再読み込みと daemon の再起動の後には戻さない
+- 外し方: `tern plugin unlink local-projects`
+- テスト: 起こすプログラムと manifest の形は `bun test core/tests/tern-plugin.test.ts`（CI でも流れる）。画面と操作は Tern の中でしか確かめられないので、repo の中を作業フォルダにして `tern plugin test tern-plugin tern-plugin/tests/<シナリオ>.txt --out <フォルダ>` を手元で流す（daemon に入れず、headless の Tern で開いて PNG を撮る。使い捨ての project は `tern-plugin/tests/make-fixture.sh` が作る）。`list.txt` は一覧を開く・タブを切り替える・選択肢で回答欄に入れる、`outside.txt` は project の外から開く、`send.txt` は送れなかった理由を出す
 
 ## 確かめ方（いまの分）
 
 - `pj ls <project のフォルダ> --json` が、質問のある thread に `choices` を出す
 - Tern の版は `tern --version` で見る
+- `tern plugin list` に `local-projects` がエラーなく出る

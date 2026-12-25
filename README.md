@@ -27,6 +27,7 @@ repo の `.local/local-projects/<名前>/` を 1 つの project とし、user �
 | [core/tests](core/tests/) | 中核のテスト（`run.sh` と、`bun test` で流す単体テスト） |
 | [tui](tui/) | terminal の中で動く一覧（[thread の一覧](docs/reference/list.md) の「local projects の一覧を terminal で開く（tui）」） |
 | [herdr-mod](herdr-mod/) | Herdr アプリの一覧の mod（`src/`）と、Herdr の画面を開く処理（`src/bin/`）と、mod を置くスクリプト（`install.sh`） |
+| [tern-plugin](tern-plugin/) | Tern の中で thread の一覧を出し、回答欄から答えを送るプラグイン（[Tern で local projects を使う](docs/setup-tern.md) の「一覧のプラグイン（tern-plugin）」） |
 | [docs](docs/) | 導入方法と、仕組みの細部（[docs/reference](docs/reference/README.md)） |
 
 ## 仕組みの細部

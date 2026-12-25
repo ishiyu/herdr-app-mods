@@ -1,0 +1,27 @@
+# 一覧を開く・タブを切り替える・選択肢のボタンで回答欄に「A。」を入れる。
+# repo の中（直下など）を作業フォルダにして流す（シナリオのシェルはそこで始まり、git で repo の場所を知る）:
+#   tern plugin test <repo>/tern-plugin <repo>/tern-plugin/tests/list.txt --out <フォルダ>
+# 使い捨ての project は make-fixture.sh が、headless の Tern の使い捨ての TMPDIR に作る
+ready
+run "bash \"$(git rev-parse --show-toplevel)/tern-plugin/tests/make-fixture.sh\" \"$TMPDIR/demo\" && cd \"$TMPDIR/demo/threads\""
+palette "local projects の一覧を開く"
+key Enter
+plugins expect "t002 の質問"
+shot list-open
+type "4"
+plugins expect "報告済みの thread"
+shot tab-switched
+type "1"
+plugins expect "t002 の質問"
+# Enter で回答欄へ。空のまま Enter で送ると pj answer を呼ばずに断る
+key Enter
+key Enter
+plugins expect "回答欄が空です"
+key Escape
+# 一覧で選択肢の記号（小文字でよい）を押すと回答欄の先頭に入り、続けて補足を打てる。ボタンは先頭の記号を置き換え、補足を残す
+type "b"
+type "補足"
+plugins expect "B。補足"
+click "[data-id='dock.choices.choice-A']"
+plugins expect "A。補足"
+shot choice
