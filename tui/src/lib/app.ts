@@ -1,5 +1,5 @@
 // 一覧の画面（Screen）と、中核の pj とのやり取り。一覧と thread の状態は `pj ls --json --watch` を子のプロセスとして 1 本流して受け
-// （変わったときだけ 1 行届く）、thread の画面は `pj attach`、回答欄の答えは `pj answer` で扱う。hc・Herdr・Tern と thread の
+// （変わったときだけ 1 行届く）、thread の画面は `pj attach`（開く）・`pj hide`（隠す）、回答欄の答えは `pj answer` で扱う。hc・Herdr・Tern と thread の
 // ファイル・project.json には直接触らない。Ink には触らない（端末を子に渡す suspendTerminal は main.ts から受け取る）ので、
 // node のテストから偽の pj で動かせる
 
@@ -124,7 +124,22 @@ export class App {
       });
       if (!result.ok) this.screen.say(result.error);
       this.emit();
+      return;
     }
+    if (action.type === "hide") {
+      const result = await this.hide(action.id);
+      if (!result.ok) this.screen.say(result.error);
+      this.emit();
+    }
+  }
+
+  // thread の画面を隠す。画面を切り替えるだけですぐ終わるので、端末は渡さずに失敗の理由を出す stderr だけを受ける
+  hide(id: string): Promise<AttachResult> {
+    return new Promise((resolve) => {
+      execFile(this.pj, ["hide", this.project, id], (err, _stdout, stderr) => {
+        resolve(err === null ? { ok: true } : { ok: false, error: lastLineOf(stderr) || `pj hide が終了コード ${err.code} で終わりました` });
+      });
+    });
   }
 
   // thread の画面を開き、user が離れるまで待つ。stdin・stdout は端末をそのまま渡し、失敗の理由を出す stderr だけを受ける

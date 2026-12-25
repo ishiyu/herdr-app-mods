@@ -231,6 +231,35 @@ test("一覧: 質問の無い行で Enter を押すと、thread の画面を開�
   assert.equal(s.detail!.id, "t002");
 });
 
+test("一覧: x を押すと、選んでいる行の thread の画面を隠す action を返す。行の無いタブでは何も返さない", () => {
+  const s = screen();
+  s.key("4", key(), NOW);
+  text(s);
+  assert.deepEqual(s.key("x", key(), NOW), { type: "hide", id: "t001" });
+  s.key("1", key(), NOW);
+  assert.deepEqual(s.key("x", key(), NOW), { type: "hide", id: "t002" });
+  assert.equal(s.detail, null, "x では詳細を開かない");
+  s.key("3", key(), NOW);
+  assert.equal(s.key("x", key(), NOW), null);
+});
+
+test("詳細の画面: x は thread の画面を隠す action を返さない（質問の画面では選択肢・回答欄の文字として扱う）", () => {
+  const s = screen();
+  text(s);
+  s.key("", key({ return: true }), NOW);
+  assert.equal(s.detail!.id, "t002");
+  assert.equal(s.key("x", key(), NOW), null);
+  assert.equal(s.detail!.focus, "answer");
+  assert.equal(s.key("x", key(), NOW), null);
+  assert.equal(s.editor.value, "xx");
+});
+
+test("一覧: 画面の下のキーの案内に x（thread の画面を隠す）がある", () => {
+  const s = screen();
+  const { lines } = text(s, 120, 24);
+  assert.ok(lines.some((l) => l.includes("x thread の画面を隠す")), JSON.stringify(lines));
+});
+
 test("一覧: thread の画面を開けなかった理由を一言で出す", () => {
   const s = screen();
   s.say("thread t001 の terminal（a1）は動いていません", NOW);
