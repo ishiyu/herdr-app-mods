@@ -1,0 +1,13 @@
+schema = 1
+id = "local-projects"
+name = "local projects"
+version = "0.1.0"
+description = "local projects の thread の一覧（pj ls --json --watch）を描き、質問に回答欄から答えを送る（pj answer --value）"
+host = "host.luau"
+window = "window.luau"
+
+# 開き方はパレットのコマンド（window.luau の open）1 つにする。そのコマンドがフォーカスしている pane の作業フォルダを渡す
+[[blocks]]
+id = "list"
+title = "local projects"
+palette = false

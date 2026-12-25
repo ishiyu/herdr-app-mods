@@ -1,0 +1,9 @@
+# project の外の作業フォルダから開くと、ブロックに理由（どのフォルダからたどったか）が出る。
+#   tern plugin test <repo>/tern-plugin <repo>/tern-plugin/tests/outside.txt --out <フォルダ>
+# headless の Tern の使い捨ての TMPDIR から親へは project.json が無い
+ready
+run "cd \"$TMPDIR\""
+palette "local projects の一覧を開く"
+key Enter
+plugins expect "が見つかりません"
+shot outside

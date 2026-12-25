@@ -1,0 +1,17 @@
+# 回答欄から送り、pj answer が断った理由（stderr の最後の行）が出て、回答欄の文が残る。
+# fixture の project には coordinator が無いので、pj answer は coordinator に触らずに断る。
+#   tern plugin test <repo>/tern-plugin <repo>/tern-plugin/tests/send.txt --out <フォルダ>
+# headless の Tern では、ライトとダークの 2 回のうち片方で pj answer の終わりの知らせが届かず、「送信中…」のまま 20 秒で
+# 落ちることがある（pj answer は 0.1 秒かからずに終わる。#32 の試しで pj ls --watch の次の行が届かなかったのと同じ形で、
+# 原因は切り分けていない）。送信は実機の Tern でも確かめる（#165 の人間タスク）
+ready
+run "bash \"$(git rev-parse --show-toplevel)/tern-plugin/tests/make-fixture.sh\" \"$TMPDIR/demo\" && cd \"$TMPDIR/demo/threads\""
+palette "local projects の一覧を開く"
+key Enter
+plugins expect "t002 の質問"
+key Enter
+type "日本語の答え"
+key Enter
+plugins expect "coordinator が記録にありません"
+plugins expect "日本語の答え"
+shot send-failed
