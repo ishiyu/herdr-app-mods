@@ -35,3 +35,9 @@ export function scratchpadOf(paths: string[], session: string): { path: string }
   }
   return null;
 }
+
+// 送り先に写さずに指すと読めなくなる、Claude の一時フォルダ（<一時フォルダ>/claude-<uid>/<作業フォルダの名前>/。片付けで消える）を
+// 指す行か。relay が送る本文の行を見る
+export function pointsToClaudeScratch(line: string, uid: number): boolean {
+  return line.includes(`/claude-${uid}/-`);
+}

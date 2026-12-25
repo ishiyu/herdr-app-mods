@@ -111,7 +111,7 @@ test("最初のメッセージの後に API への送信が会話の記録に入
     "--append-system-prompt-file",
     `${dir}/system-prompt.md`,
   ]);
-  assert.deepEqual(run.slice(run.indexOf("--settings") + 2), ["--plugin-dir", join(HERE, "..", "src", "defer-artifact"), "--session-id", SESSION, "README を直す\n2 行目"]);
+  assert.deepEqual(run.slice(run.indexOf("--settings") + 2), ["--plugin-dir", join(HERE, "..", "..", "agent", "src", "claude", "defer-artifact"), "--session-id", SESSION, "README を直す\n2 行目"]);
   // キーの並びは jq -nc と同じ。threadConnectors が false の project では connector を切る
   assert.deepEqual(Object.keys(JSON.parse(run[run.indexOf("--settings") + 1])), [
     "permissions",
