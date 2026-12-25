@@ -10121,7 +10121,7 @@ test_ts_calls_claude_code_only_through_agent() {
   # shebang を見ずに足す
   local file name bash_files=()
   for file in "$BIN"/*; do
-    [[ -f "$file" && "$file" != *.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" && "${file##*/}" != turn-stopped ]] && bash_files+=("$file")
+    [[ -f "$file" && "${file##*/}" != _*.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" && "${file##*/}" != turn-stopped ]] && bash_files+=("$file")
   done
   bash_files+=("$BIN"/_*.sh)
   for name in open pj answer _lib.sh _host.sh; do
