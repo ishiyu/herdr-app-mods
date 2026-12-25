@@ -45,7 +45,7 @@ type Args = { project: string; title: string; brief: string; model: string; chro
 
 function parseArgs(args: string[]): Args {
   if (args.length < 3 || !isFileOrThrow(`${args[0]}/project.json`) || args[1] === "") usage(USAGE);
-  // symlink を解かない。isClaudeWith などが起動引数の prompt のパスを比べるので、呼び出し側が渡したパスのまま使う
+  // symlink を解かない。isAgentWith などが起動引数の prompt のパスを比べるので、呼び出し側が渡したパスのまま使う
   const parsed: Args = { project: resolve(args[0]), title: args[1], brief: args[2], model: "opus", chrome: false, lean: false, repos: [], handoffFrom: "" };
   for (let i = 3; i < args.length; i++) {
     const value = args[i + 1];

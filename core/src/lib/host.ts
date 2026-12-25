@@ -88,7 +88,7 @@ export function hostKeys(terminal: string, key: string): HostDone {
   return done(hc(["keys", terminal, key], "ignore").code);
 }
 
-// 本文を貼り付けて Enter を押す。人の書きかけがあれば、最後の打鍵から DRAFT_WAIT_SEC 秒（claude-terminal.ts）まで待つ。
+// 本文を貼り付けて Enter を押す。人の書きかけがあれば、最後の打鍵から DRAFT_WAIT_SEC 秒（agent/claude-code/draft.ts）まで待つ。
 // 許可の確認などで止まっている（blocked）相手には送らずに失敗する。wait を渡すと、送ったターンが終わるのをその秒数まで待つ
 export function hostSend(terminal: string, text: string, wait?: number): HostDone {
   const args = wait === undefined ? ["send", terminal, text] : ["send", "--wait", "--timeout", String(wait), terminal, text];

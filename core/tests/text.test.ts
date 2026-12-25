@@ -1,5 +1,5 @@
 // bash の [[:space:]] とそろえた空白だけの判定（src/lib/text.ts）。describe が空の説明を拒む判定と、render-prompt.ts が決まりの
-// ファイルの空行を詰める判定が使う。末尾の空白を除く trimEndSpaces は claude-terminal.ts が退避の印の行に使い、先頭の空白を除く
+// ファイルの空行を詰める判定が使う。末尾の空白を除く trimEndSpaces は agent/claude-code/input-box.ts が退避の印の行に使い、先頭の空白を除く
 // trimStartSpaces は cloud-watch-config.ts が設定の行と値に使う
 import { test } from "node:test";
 import assert from "node:assert/strict";
