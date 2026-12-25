@@ -41,7 +41,7 @@ export type HostDriver = {
   hostScreen(terminal: string): { ok: true; screen: string } | HostFailure;
   // キーを押す。人が打っている途中なら、少し途切れるのを待ってから押す
   hostKeys(terminal: string, key: string): HostDone;
-  // 本文を貼り付けて Enter を押す。人の書きかけがあれば、最後の打鍵から DRAFT_WAIT_SEC 秒（agent/claude-code/draft.ts）まで待つ。
+  // 本文を貼り付けて Enter を押す。人の書きかけがあれば、最後の打鍵から DRAFT_WAIT_SEC 秒（agent/src/claude/draft.ts）まで待つ。
   // 許可の確認などで止まっている（blocked）相手には送らずに失敗する。wait を渡すと、送ったターンが終わるのをその秒数まで待つ
   hostSend(terminal: string, text: string, wait?: number): HostDone;
   // agent が作業を終えるか止まるまで、<秒> を上限に待つ

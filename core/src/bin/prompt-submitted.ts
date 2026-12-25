@@ -1,4 +1,4 @@
-// thread の claude の UserPromptSubmit の hook（lib/agent/claude-code/launch.ts の threadLaunchSettings が --settings に組み立てる）。入力を受けた時点で前の報告は済んだ
+// thread の claude の UserPromptSubmit の hook（agent/src/claude/launch.ts の threadLaunchSettings が --settings に組み立てる）。入力を受けた時点で前の報告は済んだ
 // ことになるので、報告の印（report-current。lib/report-mark.ts の clearCurrentReport）を消す。消さないと、user が thread の画面に直接
 // 答えて、thread が報告せずにターンを終えたとき、一覧が前の報告の見出しと要約を出したままになり、cleanup も done の後の続きの依頼に
 // 気づかない。
@@ -21,7 +21,7 @@
 // 報告しているか（作業中に送られた入力が順番待ちのまま、前の依頼の報告をしているか）を見分け、印を置かない。消した後に書くと、
 // 間に動いた report が古い大きさで見て印を置き、続きの入力に気づかないまま残す。
 //
-// 入力（本文・入力の id・会話の記録のパス）の読み方は agent/claude-code/hook-input.ts の readPromptSubmittedInput。hook はその入力を
+// 入力（本文・入力の id・会話の記録のパス）の読み方は agent/src/claude/hook-input.ts の readPromptSubmittedInput。hook はその入力を
 // 記録に書く前に動く（2.1.355 で実測）。stdout は claude への入力に足されるので、何も出さない。
 // 入口は拡張子の無い prompt-submitted（launchThread が hook の command にパスを名前で書く）で、import されたら動く。中身はこの
 // ファイルにあるので、直すと動いている thread にも次の入力から効く
@@ -32,7 +32,7 @@ import { clearCurrentReport, INPUT_ID_FILE, INPUT_SIZE_FILE, writeLine } from ".
 
 function main(): number {
   const { dir, prompt, promptId, transcript } = readPromptSubmittedInput();
-  // 人の入力に数えない入力（agent/claude-code/transcript.ts の fromHuman）では印を消さない
+  // 人の入力に数えない入力（agent/src/claude/transcript.ts の fromHuman）では印を消さない
   if (!fromHuman(prompt)) return 0;
   // id と大きさを書けなくても（ディスクの空きが無いなど）印とラベルは消し、最後に失敗で終わる。ここで止めると、続きの作業を終えた
   // thread が報告済みに見え、cleanup の消せる側に入る

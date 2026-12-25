@@ -14,7 +14,7 @@ export const CURRENT_REPORT_FILE = "report-current";
 // cleanup は、これがあれば入力で印が消える版の hook が動いた thread とみて、terminal が無くても印で続きの依頼を見分ける
 export const INPUT_ID_FILE = "input-id";
 // thread が最後に受けた入力の時点の会話の記録の大きさ（バイト数）を書くファイル（prompt-submitted が書く）。report が、その入力が
-// 会話の記録に渡ったかを見る（agent/claude-code/transcript.ts の humanInputAfter）。作業中に送った入力は、hook が送った時点で動き、記録には実行中の
+// 会話の記録に渡ったかを見る（agent/src/claude/transcript.ts の humanInputAfter）。作業中に送った入力は、hook が送った時点で動き、記録には実行中の
 // ツールの結果の後ろに queued_command の attachment として渡る（Claude Code 2.1.355 で実測）。渡る前に報告すると、印が
 // 続きの入力より後に付く。入力は届いた順に渡るので、最後の入力の分だけを持てば足りる
 export const INPUT_SIZE_FILE = "input-transcript-size";

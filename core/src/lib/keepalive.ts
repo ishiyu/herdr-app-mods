@@ -1,6 +1,6 @@
 // 見張り（bin/watch）が coordinator の、補助（bin/thread-keepalive）が報告した thread の prompt cache を、切れる前に延ばすときの
 // 共通の決まり。延ばす時間帯の設定、送ってよい時刻の幅、延ばした・延ばさなかったことの記録。cache の寿命の前提と、最後の要求の
-// cache の寿命は agent の層（agent/claude-code/prompt-cache.ts）
+// cache の寿命は agent の層（agent/src/claude/prompt-cache.ts）
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { IDLE_MIN, LATEST_MIN } from "./agent/agent.ts";
 import { localStampWithOffset } from "./clock.ts";

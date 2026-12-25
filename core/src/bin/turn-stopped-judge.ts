@@ -10,9 +10,9 @@
 // 付け直すのは done だけ。needs-you・blocked・waiting に付け直すと、user が答えた後に thread が文だけで聞き返したとき、
 // 古い質問の要約を出し直す。
 //
-// 返事だけのターンかの判定（人の入力の見分け、返事が記録に書かれるまでの待ち）は agent/claude-code/turn-judge.ts の judgeStoppedTurn。
+// 返事だけのターンかの判定（人の入力の見分け、返事が記録に書かれるまでの待ち）は agent/src/claude/turn-judge.ts の judgeStoppedTurn。
 // 延ばす入力を人の入力に数えると、続きの作業で印が消えたままの done の thread が、延ばす入力に「.」だけを返したターンで done に戻る。
-// 入力（会話の記録のパス・ターンの最後の返事の文・ターンの入力の id）の読み方は agent/claude-code/hook-input.ts の readTurnStoppedInput。
+// 入力（会話の記録のパス・ターンの最後の返事の文・ターンの入力の id）の読み方は agent/src/claude/hook-input.ts の readTurnStoppedInput。
 // hook の本体（bin/turn-stopped）が入力を受けてすぐ終え、後ろのプロセスでこれを動かす。失敗（0 でない終了と stderr）は hook の本体が
 // thread のフォルダの turn-stopped.log に残す
 import { readFileSync } from "node:fs";
