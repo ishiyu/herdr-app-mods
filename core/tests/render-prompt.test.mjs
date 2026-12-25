@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentTerms } from "../src/lib/agent/agent.ts";
-import { expandPartMarks, renderPrompt, rulesSectionsOf } from "../src/bin/render-prompt.ts";
+import { expandPartMarks, monitorPromptLines, renderPrompt, rulesSectionsOf } from "../src/bin/render-prompt.ts";
+import { usableMonitors } from "../src/lib/monitor.ts";
 
 const PROMPTS = fileURLToPath(new URL("../src/prompts/", import.meta.url));
 
@@ -282,6 +283,18 @@ test("監視の部品の登録を読めなければ、理由を stderr に 1 行
   };
   assert.equal(expandPartMarks("a\n{monitor_lines}\nb", fakeTerms, throwing), "a\nb");
   assert.deepEqual(errors, ["監視の部品の登録を読めないので、coordinator の prompt に部品の知らせの受け方を書きません: 登録ファイル x を読めません"]);
+});
+
+test("監視の部品の 1 つを読み込めなくても、読めた部品の行を {monitor_lines} の行に入れ、読めない部品の名前と理由を stderr に出す", (t) => {
+  const errors = [];
+  t.mock.method(console, "error", (line) => errors.push(line));
+  const loader = () =>
+    usableMonitors(() => [
+      { name: "broken", error: "壊れた部品" },
+      { name: "ok", impl: { coordinatorPromptLine: "- ok の知らせ" } },
+    ]);
+  assert.equal(expandPartMarks("a\n{monitor_lines}\nb", fakeTerms, () => monitorPromptLines(loader)), "a\n- ok の知らせ\nb");
+  assert.deepEqual(errors, ["監視の部品 broken を読み込めないので使いません: 壊れた部品"]);
 });
 
 // 登録した監視の部品（claude-cloud）が返す行が、coordinator の prompt の {monitor_lines} の行に入る

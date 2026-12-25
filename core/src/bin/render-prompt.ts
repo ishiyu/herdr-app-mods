@@ -6,7 +6,7 @@
 // 決まりの節、{repo_memory_index} は project を置いた repo の agent のメモの索引のパス。写す物・索引が無ければその行ごと書かない
 import { readFileSync } from "node:fs";
 import { type AgentTerms, agentTerms, repoMemoryIndexOf } from "../lib/agent/agent.ts";
-import { monitors } from "../lib/monitor.ts";
+import { monitors, type RegisteredMonitor } from "../lib/monitor.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
 import { repoCheckoutOf } from "../lib/repo-checkout.ts";
 import { isBlank } from "../lib/text.ts";
@@ -45,9 +45,9 @@ const PART_MARK = /\{agent:([A-Za-z]+)(?::([^{}]+))?\}/g;
 const ONLY_PART_MARK = /^\{agent:[A-Za-z]+(?::[^{}]+)?\}$/;
 const MONITOR_LINES = "{monitor_lines}";
 
-// 登録した監視の部品のうち、coordinator の prompt に行を返す部品の行を、登録の順に
-function monitorPromptLines(): string[] {
-  return monitors().flatMap(({ monitor }) => (monitor.coordinatorPromptLine === undefined ? [] : [monitor.coordinatorPromptLine]));
+// 登録した監視の部品のうち、coordinator の prompt に行を返す部品の行を、登録の順に。load は単体テストが偽の登録を渡すため
+export function monitorPromptLines(load: () => RegisteredMonitor[] = monitors): string[] {
+  return load().flatMap(({ monitor }) => (monitor.coordinatorPromptLine === undefined ? [] : [monitor.coordinatorPromptLine]));
 }
 
 // 印 1 つの値。表に無いキー、文字列の値への引数、関数の値に引数なしは、雛形と実装のずれなので投げる（open・start の時点で止める）
