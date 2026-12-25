@@ -94,3 +94,29 @@ test("plugin.toml の id が Tern の manifest の形に合い、ブロック li
   // window.luau が開くブロックの kind は <plugin の id>.<block の id>
   assert.match(read("window.luau").code, /cx:new_block\("local-projects\.list",/);
 });
+
+// manifest の styles は window 全体に効く（Tern は範囲を絞らない）ので、範囲を絞らない規則は Tern の画面やほかのブロックの見た目を変える
+const REGION = ".sf-region[data-surface='plugin.local-projects.list']";
+
+test("plugin.toml の styles が挙げるファイルがあり、どの規則のセレクタも一覧のブロックの region で始まる", () => {
+  const toml = readFileSync(`${DIR}plugin.toml`, "utf8");
+  const [top] = toml.split(/^\[\[blocks\]\]$/m);
+  const list = /^styles\s*=\s*\[([^\]]*)\]/m.exec(top)?.[1];
+  assert.ok(list !== undefined, "plugin.toml の最上位に styles が無い");
+  const files = [...list.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(files, ["list.css"]);
+  for (const file of files) {
+    assert.ok(existsSync(`${DIR}${file}`), file);
+    const css = readFileSync(`${DIR}${file}`, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    // { の前がセレクタ、} までが宣言。@media などで入れ子にしても、中の規則のセレクタを読む。@import などの文は次の規則の
+    // セレクタの頭に付くので、@ で始まるものとして落とす
+    const selectors = [...css.matchAll(/([^{}]*)\{[^{}]*\}/g)].map((m) => m[1].trim());
+    assert.ok(selectors.length > 0, `${file} に規則が無い`);
+    for (const selector of selectors) {
+      assert.doesNotMatch(selector, /^@/, `${file} の「${selector}」`);
+      for (const part of selector.split(",")) {
+        assert.ok(part.trim().startsWith(REGION), `${file} の「${part.trim()}」が ${REGION} で始まらない`);
+      }
+    }
+  }
+});

@@ -435,18 +435,20 @@ local function rowNodes(rows: { Thread }, current: Thread?): { Node }
 			end
 			table.insert(out, keyed(ui.text({ ui.span(`{t.group} {count}`, "muted strong") }), `h{n}`))
 		end
-		local label: { Span } = { ui.span(t.id, "mono muted"), ui.span(" " .. (t.title or "")) }
+		-- 行は 2 行に揃え、はみ出す分は切る。「質問」は題名が切られても残るよう題名の前に置く
+		local label: { Span } = { ui.span(t.id, "mono muted") }
 		if t.questionText then
-			table.insert(label, ui.span("  質問", "error strong"))
+			table.insert(label, ui.span(" 質問", "error strong"))
 		end
+		table.insert(label, ui.span(" " .. (t.title or "")))
 		local note = if t.questionText then (t.question or "") else t.summary
 		table.insert(list, ui.node("item", {
 			key = t.id,
 			actions = { click = "row=" .. t.id },
 		}, {
 			ui.lines({
-				ui.text(label),
-				ui.text({ ui.span(note, if t.questionText then "" else "muted") }),
+				ui.node("text", { truncate = "end", spans = label }),
+				ui.node("text", { truncate = "end", spans = { ui.span(note, if t.questionText then "" else "muted") } }),
 			}),
 		}))
 	end
@@ -563,12 +565,14 @@ local block: BlockDef<State> = {
 			if #buttons > 0 then
 				table.insert(dock, keyed(ui.row(buttons), "choices"))
 			end
+			-- 空でも 3 行の高さで見せる（list.css の .sf-ed-scroll の min-height）。打った行に合わせて 12 行まで伸びる
 			table.insert(dock, ui.node("editor", {
 				key = "answer",
 				text = text,
 				cursor = utf16Of(text, cursor),
 				readonly = sending,
-				maxLines = 8,
+				variant = "field",
+				maxLines = 12,
 				placeholder = if state.focus == "answer"
 					then "答えを書く（Enter で送る、Shift+Enter で改行、Esc で一覧へ）"
 					else "Enter か選択肢の記号で回答欄へ",
