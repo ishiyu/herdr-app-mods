@@ -90,6 +90,9 @@ plugins expect "A。補足"
 # 詳細の画面で一番上の行の「質問 N」を押しても、要対応のタブの一覧の画面に戻る
 click "[data-id='main.header.questions']"
 expect-node "[data-id='main.tabs.tab1'][data-role='local-projects.tab-on']"
+# タブに戻ると選ぶ行は先頭（質問を準備中の t004。質問が無いので Enter で詳細の画面を開かない）になるので、t002 へ移る
+key Down
+expect-node "[data-id='main.g1.t002'].sel"
 # ブロックを作り直したのではなく、同じ状態のまま戻した（回答欄の書きかけが残っている）
 key Enter
 expect-node "[data-id='dock.answer'].focused"
