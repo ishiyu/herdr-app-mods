@@ -38,6 +38,9 @@ type Send =
 	{ kind: "sending", id: string }
 	| { kind: "sent", id: string }
 	| { kind: "failed", id: string, reason: string }
+-- 出している画面（Herdr の一覧の mod と同じく同じブロックの中で切り替える）。詳細の画面だけが、開いている thread と、
+-- 回答欄にフォーカスがあるか（answering）を持つ。一覧の画面には回答欄が無い
+type Screen = { kind: "list" } | { kind: "detail", id: string, answering: boolean }
 type State = {
 	-- project を探し始めたフォルダ（引数の作業フォルダ、無ければ cx.cwd）
 	start: string?,
@@ -50,7 +53,7 @@ type State = {
 	closed: boolean,
 	tab: string,
 	selected: string?,
-	focus: "list" | "answer",
+	screen: Screen,
 	draft: Draft?,
 	send: Send?,
 }
@@ -175,14 +178,33 @@ local function currentOf(rows: { Thread }, selected: string?): (Thread?, number)
 	return rows[1], 1
 end
 
+local function threadOf(listing: Listing, id: string): Thread?
+	for _, t in listing.threads do
+		if t.id == id then
+			return t
+		end
+	end
+	return nil
+end
+
+-- 詳細の画面で開いている thread。タブで絞らず、一覧全体から id で探す
+local function openedOf(state: State): Thread?
+	local screen = state.screen
+	if screen.kind ~= "detail" or state.listing == nil then
+		return nil
+	end
+	return threadOf(state.listing, screen.id)
+end
+
 local function isSending(state: State): boolean
 	return state.send ~= nil and state.send.kind == "sending"
 end
 
--- 回答欄に打っているときの、その thread の下書き。一覧にフォーカスがあるときは nil
-local function answeringOf(state: State, row: Thread?): Draft?
+-- 詳細の画面の回答欄に打っているときの、その thread の下書き。回答欄にフォーカスが無いときは nil
+local function answeringOf(state: State, opened: Thread): Draft?
+	local screen = state.screen
 	local draft = state.draft
-	if state.focus == "answer" and row and row.questionText and draft and draft.id == row.id then
+	if screen.kind == "detail" and screen.answering and opened.questionText and draft and draft.id == opened.id then
 		return draft
 	end
 	return nil
@@ -196,24 +218,32 @@ end
 local function switchTab(state: State, index: number)
 	state.tab = TABS[(index - 1) % #TABS + 1]
 	state.selected = nil
-	state.focus = "list"
 end
 
--- 回答欄にフォーカスを移す。別の thread の下書きがあれば空の回答欄にする（回答欄は 1 つ）
-local function enterAnswer(state: State, row: Thread, cx: BlockCx)
+-- その thread の詳細の画面を開き、回答欄にフォーカスを移す。別の thread の下書きがあれば空の回答欄にする（回答欄は 1 つ）。
+-- 同じ thread の書きかけは残っているので、開き直すと戻る
+local function openAnswer(state: State, row: Thread, cx: BlockCx)
 	if state.draft == nil or (state.draft :: Draft).id ~= row.id then
 		state.draft = { id = row.id, text = "", cursor = 0 }
 	end
-	state.focus = "answer"
+	state.selected = row.id
+	state.screen = { kind = "detail", id = row.id, answering = true }
 	cx:frame({ { "focus", ANSWER_FIELD } })
 end
 
--- 選択肢の記号を回答欄の先頭に入れ、補足を続けて打てるよう回答欄へ移る（TUI・Herdr の一覧の mod と同じ）
+-- 選択肢の記号を回答欄の先頭に入れ、補足を続けて打てるよう詳細の画面の回答欄へ移る（TUI・Herdr の一覧の mod と同じ）
 local function choose(state: State, row: Thread, key: string, cx: BlockCx)
 	local text = withChoice(draftTextOf(state, row), key)
 	state.draft = { id = row.id, text = text, cursor = #charsOf(text) }
-	state.focus = "answer"
+	state.selected = row.id
+	state.screen = { kind = "detail", id = row.id, answering = true }
 	cx:frame({ { "focus", ANSWER_FIELD } })
+end
+
+-- 一覧の画面に戻る。回答欄の書きかけ（draft）は残す
+local function backToList(state: State, cx: BlockCx)
+	state.screen = { kind = "list" }
+	cx:frame({ { "focus", tern.json.null } })
 end
 
 local function insert(draft: Draft, text: string)
@@ -229,7 +259,19 @@ local function startList(state: State, cx: BlockCx, project: string)
 			if gone(state, cx) then
 				return
 			end
-			state.listing = tern.json.decode(line)
+			local listing: Listing = tern.json.decode(line)
+			state.listing = listing
+			local screen = state.screen
+			if screen.kind == "detail" then
+				local opened = threadOf(listing, screen.id)
+				if opened == nil then
+					-- 片付けなどで一覧から消えた thread の詳細は出せないので、一覧の画面に戻す（Herdr の一覧の mod と同じ）
+					state.screen = { kind = "list" }
+				elseif opened.questionText == nil then
+					-- 回答欄は描かれなくなる。次の質問が来ても、Enter で回答欄へ移るまで書きかけを送らない
+					screen.answering = false
+				end
+			end
 			state.listError = nil
 			cx:render()
 		end,
@@ -289,8 +331,10 @@ local function submit(state: State, row: Thread, draft: Draft, cx: BlockCx)
 				end
 				state.send = { kind = "failed", id = id, reason = reason }
 			end
-			-- 送っている間は読み取り専用にしたので、打ち直せるよう回答欄にフォーカスを戻す（日本語の変換は、フォーカスのある欄に出る）
-			if state.focus == "answer" then
+			-- 送っている間は読み取り専用にしたので、打ち直せるよう回答欄にフォーカスを戻す（日本語の変換は、フォーカスのある欄に出る）。
+			-- 送れた後も詳細の画面に残る
+			local screen = state.screen
+			if screen.kind == "detail" and screen.answering then
 				cx:frame({ { "focus", ANSWER_FIELD } })
 			end
 			cx:render()
@@ -301,8 +345,7 @@ end
 -- 回答欄にフォーカスがあるときのキー（TUI は Enter が改行で Ctrl+S が送るだが、Tern のチャットの入力欄に合わせて Enter で送る）
 local function answerKey(state: State, row: Thread, draft: Draft, key: Key, cx: BlockCx): boolean
 	if key.name == "escape" then
-		state.focus = "list"
-		cx:frame({ { "focus", tern.json.null } })
+		backToList(state, cx)
 		return true
 	end
 	if isSending(state) then
@@ -351,7 +394,22 @@ local function answerKey(state: State, row: Thread, draft: Draft, key: Key, cx: 
 	return true
 end
 
--- 一覧にフォーカスがあるときのキー（TUI の一覧と同じ所は揃える。thread の画面を開くのは #161）
+-- 詳細の画面で回答欄にフォーカスが無いとき（回答済みになった後など）のキー
+local function detailKey(state: State, opened: Thread, key: Key, cx: BlockCx): boolean
+	if key.ctrl or key.meta or key.alt then
+		return false
+	end
+	if key.name == "escape" then
+		backToList(state, cx)
+	elseif key.name == "enter" and opened.questionText then
+		openAnswer(state, opened, cx)
+	else
+		return false
+	end
+	return true
+end
+
+-- 一覧の画面のキー（TUI の一覧と同じ所は揃える。thread の画面を開くのは #161）
 local function listKey(state: State, rows: { Thread }, row: Thread?, at: number, key: Key, cx: BlockCx): boolean
 	if key.ctrl or key.meta or key.alt then
 		return false
@@ -374,7 +432,7 @@ local function listKey(state: State, rows: { Thread }, row: Thread?, at: number,
 		if row == nil or row.questionText == nil then
 			return false
 		end
-		enterAnswer(state, row, cx)
+		openAnswer(state, row, cx)
 	elseif row and row.choices and not isSending(state) and string.match(text, "^%a$") then
 		-- h・j・k・l は行とタブを動かすので、小文字のそれらは上で取る（大文字なら選択肢になる）
 		local upper = string.upper(text)
@@ -435,7 +493,7 @@ local function rowNodes(rows: { Thread }, current: Thread?): { Node }
 			end
 			table.insert(out, keyed(ui.text({ ui.span(`{t.group} {count}`, "muted strong") }), `h{n}`))
 		end
-		-- 行は 2 行に揃え、はみ出す分は切る。「質問」は題名が切られても残るよう題名の前に置く
+		-- 行は 2 行に揃え、はみ出す分は切る（全文は詳細の画面で読む）。「質問」は題名が切られても残るよう題名の前に置く
 		local label: { Span } = { ui.span(t.id, "mono muted") }
 		if t.questionText then
 			table.insert(label, ui.span(" 質問", "error strong"))
@@ -482,7 +540,7 @@ local block: BlockDef<State> = {
 			closed = false,
 			tab = TABS[1],
 			selected = nil,
-			focus = "list",
+			screen = { kind = "list" },
 			draft = nil,
 			send = nil,
 		}
@@ -512,8 +570,6 @@ local block: BlockDef<State> = {
 			return { main = ui.col({ keyed(ui.text({ ui.span(reason, "error") }), "missing") }) }
 		end
 		local listing = state.listing
-		local rows = rowsOf(state)
-		local current = currentOf(rows, state.selected)
 		local main: { Node } = {}
 		if listing and listing.umbrella ~= "" then
 			table.insert(main, keyed(ui.text({ ui.span(listing.umbrella, "muted") }), "umbrella"))
@@ -525,59 +581,72 @@ local block: BlockDef<State> = {
 		if sendLine then
 			table.insert(main, keyed(sendLine, "result"))
 		end
-		local tabs: { Node } = {}
-		for i, name in TABS do
-			local count = if listing then listing.tabs[name] else 0
-			local tone = if name == state.tab then "accent" elseif count > 0 then "neutral" else "muted"
-			table.insert(tabs, badge(`{name}({count})`, tone, `tab{i}`, `tab={i}`))
-		end
-		table.insert(main, keyed(ui.row(tabs), "tabs"))
-		if listing == nil then
-			table.insert(main, keyed(ui.text({ ui.span("pj ls の最初の一覧を待っています", "muted") }), "empty"))
-		elseif #rows == 0 then
-			local text = if #listing.threads == 0 then "thread はまだありません" else `{state.tab}の thread はありません`
-			table.insert(main, keyed(ui.text({ ui.span(text, "muted") }), "empty"))
-		else
-			for _, node in rowNodes(rows, current) do
-				table.insert(main, node)
-			end
-		end
 		local view: BlockView = {}
-		if current and current.questionText then
-			-- question.md は thread が書く文なので、shell のコードブロックに Run を出さない
-			table.insert(main, keyed(ui.card({ ui.span(`{current.id} の質問`, "strong") }, {
-				ui.md(current.questionText, { run = false }),
-			}), "question"))
-			local sending = isSending(state)
-			local buttons: { Node } = {}
-			for _, choice in current.choices or {} do
-				table.insert(buttons, ui.button(`{choice.key}: {choice.name}`, {
-					key = "choice-" .. choice.key,
-					size = "sm",
-					actions = { click = "choice=" .. choice.key },
-					disabled = sending,
+		local opened = openedOf(state)
+		if opened then
+			-- 詳細の画面: タブと行の代わりに、開いている thread の質問の本文と、下に回答欄を出す
+			table.insert(main, keyed(ui.row({
+				ui.button("← 一覧", { key = "back", size = "sm", actions = { click = "back" } }),
+				ui.node("text", {
+					truncate = "end",
+					spans = { ui.span(opened.id, "mono muted"), ui.span(" " .. (opened.title or "")) },
+				}),
+			}), "head"))
+			if opened.questionText == nil then
+				table.insert(main, keyed(ui.text({
+					ui.span(`質問は回答済みになりました（threads/{opened.id}/questions/ に残っています）`, "muted"),
+				}), "answered"))
+			else
+				-- question.md は thread が書く文なので、shell のコードブロックに Run を出さない
+				table.insert(main, keyed(ui.md(opened.questionText, { run = false }), "question"))
+				local sending = isSending(state)
+				local buttons: { Node } = {}
+				for _, choice in opened.choices or {} do
+					table.insert(buttons, ui.button(`{choice.key}: {choice.name}`, {
+						key = "choice-" .. choice.key,
+						size = "sm",
+						actions = { click = "choice=" .. choice.key },
+						disabled = sending,
+					}))
+				end
+				local draft = state.draft
+				local text = draftTextOf(state, opened)
+				local cursor = if draft and draft.id == opened.id then draft.cursor else 0
+				local dock: { Node } = {}
+				if #buttons > 0 then
+					table.insert(dock, keyed(ui.row(buttons), "choices"))
+				end
+				-- 空でも 3 行の高さで見せる（list.css の .sf-ed-scroll の min-height）。打った行に合わせて 12 行まで伸びる
+				table.insert(dock, ui.node("editor", {
+					key = "answer",
+					text = text,
+					cursor = utf16Of(text, cursor),
+					readonly = sending,
+					variant = "field",
+					maxLines = 12,
+					placeholder = "答えを書く（Enter で送る、Shift+Enter で改行、Esc で一覧へ）",
 				}))
+				view.dock = ui.col(dock)
 			end
-			local draft = state.draft
-			local text = draftTextOf(state, current)
-			local cursor = if draft and draft.id == current.id then draft.cursor else 0
-			local dock: { Node } = {}
-			if #buttons > 0 then
-				table.insert(dock, keyed(ui.row(buttons), "choices"))
+		else
+			local rows = rowsOf(state)
+			local tabs: { Node } = {}
+			for i, name in TABS do
+				local count = if listing then listing.tabs[name] else 0
+				local tone = if name == state.tab then "accent" elseif count > 0 then "neutral" else "muted"
+				table.insert(tabs, badge(`{name}({count})`, tone, `tab{i}`, `tab={i}`))
 			end
-			-- 空でも 3 行の高さで見せる（list.css の .sf-ed-scroll の min-height）。打った行に合わせて 12 行まで伸びる
-			table.insert(dock, ui.node("editor", {
-				key = "answer",
-				text = text,
-				cursor = utf16Of(text, cursor),
-				readonly = sending,
-				variant = "field",
-				maxLines = 12,
-				placeholder = if state.focus == "answer"
-					then "答えを書く（Enter で送る、Shift+Enter で改行、Esc で一覧へ）"
-					else "Enter か選択肢の記号で回答欄へ",
-			}))
-			view.dock = ui.col(dock)
+			table.insert(main, keyed(ui.row(tabs), "tabs"))
+			if listing == nil then
+				table.insert(main, keyed(ui.text({ ui.span("pj ls の最初の一覧を待っています", "muted") }), "empty"))
+			elseif #rows == 0 then
+				local text = if #listing.threads == 0 then "thread はまだありません" else `{state.tab}の thread はありません`
+				table.insert(main, keyed(ui.text({ ui.span(text, "muted") }), "empty"))
+			else
+				for _, node in rowNodes(rows, currentOf(rows, state.selected)) do
+					table.insert(main, node)
+				end
+			end
 		end
 		view.main = ui.col(main)
 		return view
@@ -586,28 +655,38 @@ local block: BlockDef<State> = {
 		if state.listing == nil then
 			return false
 		end
+		local opened = openedOf(state)
+		if opened then
+			local draft = answeringOf(state, opened)
+			if draft then
+				return answerKey(state, opened, draft, key, cx)
+			end
+			return detailKey(state, opened, key, cx)
+		end
 		local rows = rowsOf(state)
 		local row, at = currentOf(rows, state.selected)
-		local draft = answeringOf(state, row)
-		if row and draft then
-			return answerKey(state, row, draft, key, cx)
-		end
 		return listKey(state, rows, row, at, key, cx)
 	end,
 	event = function(state, ev, cx)
-		local row = currentOf(rowsOf(state), state.selected)
+		local opened = openedOf(state)
 		if ev.ev == "focus" and ev.id == ANSWER_FIELD then
-			if row and row.questionText then
-				enterAnswer(state, row, cx)
+			if opened and opened.questionText then
+				openAnswer(state, opened, cx)
 			end
 		elseif ev.ev == "action" and ev.act == "tab" then
 			switchTab(state, tonumber(ev.value) :: number)
 		elseif ev.ev == "action" and ev.act == "row" then
+			-- 質問のある行は詳細を開く。質問の無い行は選ぶだけ（thread の画面を開く操作は #161）
 			state.selected = ev.value
-			state.focus = "list"
+			local row = if state.listing then threadOf(state.listing, ev.value) else nil
+			if row and row.questionText then
+				openAnswer(state, row, cx)
+			end
+		elseif ev.ev == "action" and ev.act == "back" then
+			backToList(state, cx)
 		elseif ev.ev == "action" and ev.act == "choice" then
-			if row and row.questionText and not isSending(state) then
-				choose(state, row, ev.value, cx)
+			if opened and opened.questionText and not isSending(state) then
+				choose(state, opened, ev.value, cx)
 			end
 		end
 	end,
