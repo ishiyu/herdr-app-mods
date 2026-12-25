@@ -9,7 +9,7 @@
 // usage: projects <自分の project のフォルダ>
 import { readFileSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
-import { isClaudeWith } from "../lib/claude-terminal.ts";
+import { isAgentWith } from "../lib/agent/agent.ts";
 import { usage } from "../lib/cli.ts";
 import { findProjects, ghqRoots } from "../lib/find-projects.ts";
 import { isReachableFile, visibleNames } from "../lib/fs-glob.ts";
@@ -70,7 +70,7 @@ function recentTitles(dir: string): string[] {
 // terminal の前面で、この project の prompt を渡された claude が動いているか。hc から読めなかったときは
 // 「動いていない」に数える
 function coordinatorAlive(terminal: string, dir: string): boolean {
-  return isClaudeWith(terminal, `${dir}/coordinator-prompt.md`) === "running";
+  return isAgentWith(terminal, `${dir}/coordinator-prompt.md`) === "running";
 }
 
 function coordinatorOf(config: JsonObject | null, dir: string): string {

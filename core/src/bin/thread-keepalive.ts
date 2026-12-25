@@ -30,8 +30,17 @@
 // 終了コード: 全部決められた 0、決められない thread があった 1、usage 2
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { contextTokensOf, IDLE_MIN, lastApiCallEpoch, lastRequestCacheOf, LATEST_MIN, transcriptOf, useAgentConfigOf } from "../lib/agent/agent.ts";
-import { claudeWithIn, inputBoxIsEmpty, inputBoxOf, inputBoxStashed, screenOf } from "../lib/claude-terminal.ts";
+import {
+  agentWithIn,
+  contextTokensOf,
+  IDLE_MIN,
+  inputBoxStateOf,
+  lastApiCallEpoch,
+  lastRequestCacheOf,
+  LATEST_MIN,
+  transcriptOf,
+  useAgentConfigOf,
+} from "../lib/agent/agent.ts";
 import { usage } from "../lib/cli.ts";
 import { parseUtcStamp } from "../lib/clock.ts";
 import { HOST_NAME, hostGet, hostSend, hostSendUnsigned } from "../lib/host.ts";
@@ -150,18 +159,17 @@ function keepThreadWarm(projectDir: string, dir: string, hours: KeepaliveHours, 
   try {
     parsed = JSON.parse(got.json);
   } catch {
-    // isClaudeWith と同じく、読めない JSON は前面で claude が動いている terminal とはみなさない
+    // isAgentWith と同じく、読めない JSON は前面で agent が動いている terminal とはみなさない
     parsed = null;
   }
-  if (!claudeWithIn(parsed, `${dir}/system-prompt.md`)) return decided("skipped", "not-running");
+  if (!agentWithIn(parsed, `${dir}/system-prompt.md`)) return decided("skipped", "not-running");
   const hcState = jqField(jqField(parsed, "status"), "state");
   const terminalState = hcState === null || hcState === false ? "unknown" : jqRaw(hcState);
   if (terminalState !== "idle" && terminalState !== "done") return waiting(terminalState);
-  const screen = screenOf(terminal);
-  const box = screen === null ? null : inputBoxOf(screen);
-  if (screen === null || box === null) return waiting("screen");
-  if (inputBoxStashed(screen)) return waiting("stashed");
-  if (!inputBoxIsEmpty(box)) return waiting("draft");
+  const input = inputBoxStateOf(terminal);
+  if (input.kind === "unreadable") return waiting("screen");
+  if (input.kind === "stashed") return waiting("stashed");
+  if (input.kind === "filled") return waiting("draft");
   if (!hostSend(terminal, KEEPALIVE_TEXT).ok) return waiting("send-failed");
   decided("sent", "-");
 }

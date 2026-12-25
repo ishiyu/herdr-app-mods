@@ -2840,10 +2840,10 @@ claude_screen() { # <入力欄の本文> [入力欄の上の行]
 count_logged() { # <記録の 1 行に含まれる断片>
   grep -cF -- "$1" "$STUB_LOG"
 }
-# 入力欄が変わらなくなってから退避するまでに読む回数（変わらなくなった回を含む）。値は report が使う claude-terminal.ts から読む
+# 入力欄が変わらなくなってから退避するまでに読む回数（変わらなくなった回を含む）。値は report が使う agent/claude-code/draft.ts から読む
 reads_until_left_alone() {
   bun -e 'const { DRAFT_WAIT_SEC, DRAFT_POLL_SEC } = await import(process.argv[1]); console.log(DRAFT_WAIT_SEC / DRAFT_POLL_SEC + 1)' \
-    "$BIN/../lib/claude-terminal.ts"
+    "$BIN/../lib/agent/claude-code/draft.ts"
 }
 
 # hc send は入力欄の今の中身の後ろに貼り付けて Enter を押すので、user の書きかけと報告が 1 つの入力で送られていた。
@@ -2929,7 +2929,7 @@ test_send_gives_up_waiting_on_endless_changes() {
   logged '["hc","send","t100","[thread t001 done] 直した'"$(detail_note)"'"]'
   local expected
   expected="$(bun -e 'const { DRAFT_GIVE_UP_SEC, DRAFT_POLL_SEC } = await import(process.argv[1]); console.log(DRAFT_GIVE_UP_SEC / DRAFT_POLL_SEC + 1)' \
-    "$BIN/../lib/claude-terminal.ts")"
+    "$BIN/../lib/agent/claude-code/draft.ts")"
   eq "$expected" "$(count_logged '["hc","read","t100"')" "入力欄を読んだ回数"
 }
 
@@ -10096,6 +10096,9 @@ test_ts_calls_claude_code_only_through_agent() {
   # 会話の記録・設定フォルダ・hook の入力の知識
   found="$(grep -nE 'CLAUDE_CONFIG_DIR|CLAUDE_PROJECT_DIR|CLAUDE_CODE_TMPDIR|transcript_path|last_assistant_message|prompt_id|api-request|task-notification|agent-message|skillOverrides' "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "agent の層の外にある Claude Code の知識"
+  # 画面の入力欄の読み方・書きかけの退避のキー・前面のプログラムが claude かの判定
+  found="$(grep -nE '"ctrl\+s"|❯|[!=]== "claude"' "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "agent の層の外にある Claude Code の画面とキーの知識"
 }
 
 # --- TS のコマンドの共通の部品（lib/cli.ts の usage・reject と、lib/project-config.ts の isFileOrThrow）

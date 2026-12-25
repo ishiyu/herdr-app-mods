@@ -16,9 +16,8 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { agentConfigDirOf, checkAgentConfigDirOption, setAgentConfigDir, withKeptSkills } from "../lib/agent/agent.ts";
+import { agentConfigDirOf, checkAgentConfigDirOption, isAgentWith, setAgentConfigDir, withKeptSkills } from "../lib/agent/agent.ts";
 import { spawnFailure } from "../lib/child-process.ts";
-import { isClaudeWith } from "../lib/claude-terminal.ts";
 import { usage, reject } from "../lib/cli.ts";
 import { cloudHubConfigFile, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
 import { isDirectory } from "../lib/fs-glob.ts";
@@ -139,7 +138,7 @@ function main(args: string[]): void {
   if (isFileOrThrow(configFile)) {
     const recorded = jqRawOrEmpty(jqField(readProjectConfig(configFile).coordinator, "terminal"));
     if (recorded !== "" && recorded !== ownTerminal) {
-      const running = isClaudeWith(recorded, `${projectDir}/coordinator-prompt.md`);
+      const running = isAgentWith(recorded, `${projectDir}/coordinator-prompt.md`);
       if (running === "running") {
         reject(
           `project ${a.name} の coordinator が terminal ${recorded} で動いているので、開いていません（2 つ目を開くと、報告や知らせが新しい方にしか届かなくなります）。続けるなら terminal ${recorded} に移ってください。この terminal で開くなら、terminal ${recorded} の coordinator を /pj:exit で終えてから、open をもう一度実行してください`,

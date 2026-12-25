@@ -15,7 +15,7 @@
 // 終了コード: 送った・送るものが無い 0、送れずに残した 1
 import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
+import { isAgentWith, sendKeepingDraft } from "../lib/agent/agent.ts";
 import { usage } from "../lib/cli.ts";
 import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
 import { visibleNames } from "../lib/fs-glob.ts";
@@ -69,7 +69,7 @@ function main(args: string[]): number {
 
   hostSendUnsigned();
   const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
-  const ready = coordinator !== "" && isClaudeWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running";
+  const ready = coordinator !== "" && isAgentWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running";
   let failed = false;
   for (const file of files) {
     const dir = file.slice(0, file.lastIndexOf("/"));

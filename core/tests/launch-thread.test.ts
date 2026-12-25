@@ -8,15 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  inputBoxHolds,
-  launchThread,
-  type LaunchOptions,
-  shellWord,
-  terminalsOfSession,
-  threadEffort,
-  withoutSpaces,
-} from "../src/lib/launch-thread.ts";
+import { launchThread, type LaunchOptions, shellWord, terminalsOfSession, threadEffort } from "../src/lib/launch-thread.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = join(HERE, "..", "src", "bin");
@@ -211,19 +203,6 @@ test("terminalsOfSession は、印の付いた terminal のうち前面で会話
   assert.deepEqual(terminalsOfSession(SESSION), ["t1"]);
   writeFileSync(join(state, "ls-fails"), "");
   assert.equal(terminalsOfSession(SESSION), null);
-});
-
-test("withoutSpaces は IFS の 4 字と NBSP だけを除く", () => {
-  assert.equal(withoutSpaces(" a\tb\nc\rd\u00a0e\u3000f"), "abcde\u3000f");
-});
-
-test("inputBoxHolds は、空白を除いた入力欄の中身が本文の末尾と一致するかで見る", () => {
-  assert.equal(inputBoxHolds(claudeScreen("2 行目"), "README を直す\n2 行目"), true);
-  assert.equal(inputBoxHolds(claudeScreen("直す\n  2 行\n  目"), "README を直す\n2 行目"), true);
-  assert.equal(inputBoxHolds(claudeScreen("別の書きかけ"), "README を直す\n2 行目"), false);
-  // 空の入力欄は、どの本文の末尾とも一致するとみなさない
-  assert.equal(inputBoxHolds(claudeScreen(""), "README を直す"), false);
-  assert.equal(inputBoxHolds("入力欄の無い画面", "README を直す"), false);
 });
 
 test("shellWord は、シェルが 1 語として読んで元のパスに戻る文字列を返す", () => {

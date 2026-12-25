@@ -25,3 +25,11 @@ export { rememberThreadSkillNames, threadSkillNamesSeenFile, withKeptSkills, wit
 export { IDLE_MIN, LATEST_MIN, lastRequestCacheOf } from "./claude-code/prompt-cache.ts";
 export { autoMemoryIndexOf } from "./claude-code/auto-memory.ts";
 export { scratchpadOf } from "./claude-code/scratchpad.ts";
+export {
+  claudeWithIn as agentWithIn,
+  claudeWithSessionIn as agentWithSessionIn,
+  isClaudeWith as isAgentWith,
+  type ClaudeWith as AgentWith,
+} from "./claude-code/foreground.ts";
+export { inputBoxHolds, inputBoxStateOf, screenOf } from "./claude-code/input-box.ts";
+export { draftBeforeStop, pressStash, sendKeepingDraft, sendNowKeepingDraft } from "./claude-code/draft.ts";
