@@ -20,7 +20,7 @@ push していないコミット（先頭のコミットから辿れて、手元
 結果の行に捨てたブランチと先頭の SHA を出す（gc までは `git branch <ブランチ> <SHA>` で戻せる）。
 消すのは記録した worktree とローカルブランチ、thread の terminal、thread の claude の一時フォルダ（Claude Code が `/tmp/claude-<uid>/<作業フォルダ>/<会話の id>/` に作る scratchpad など。セッションが終わっても数日残るため。場所が確かでないときは理由を出して残す）で、thread のフォルダは `threads/.deleted/` へ移す。
 移した後に報告の写し（`reports/`）を減らす。
-中身が後の写しか `report.md` にそのまま含まれる写しを消し、それでも 2 つ以上残れば `claude -p`（haiku・ツールなし）に `summary.md`（頼まれたこと・決めたこと・結果とコミット・未確認の点や残したこと）を書かせてから、最後の写しのほかを消す。
+中身が後の写しか `report.md` にそのまま含まれる写しを消し、それでも 2 つ以上残れば project の coordinator の agent（`project.json` の `agent`。無ければ `agent/agents.json` の先頭）の「要約を 1 回作る」操作で、Claude Code では `claude -p`（haiku・ツールなし。`agent/src/claude/headless.ts`）に `summary.md`（頼まれたこと・決めたこと・結果とコミット・未確認の点や残したこと）を書かせてから、最後の写しのほかを消す。要約の操作を持たない agent では `summary.md` を作らずに写しを残し、結果の行に「この agent（<名前>）は要約を作れない」を出す。
 要約に失敗したら写しは残して片付けは続ける。
 `--merged` を付けると、マージ後の片付けをする（user が PR のマージを伝えたとき・`/pj:merged` を打ったときに coordinator が呼ぶ）。
 判定は上と同じで、違うのは、一覧の承認を省いてその場で消すこと、取り込み済みを確かめた worktree が 1 つも無い thread（`worktrees.txt` が無い・記録した worktree がもう無い・未マージで push 済みの worktree だけ）を消さないこと、残す理由が merge queue 中の PR だけの thread は、その PR を thread の `prs.json` に「マージされたら片付ける」印つきで書き、見張りがマージを確かめたら `--pr-merged <id>`（渡した thread だけを同じ判定で消す）で消すこと。
