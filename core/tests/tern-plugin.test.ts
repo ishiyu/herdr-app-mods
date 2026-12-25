@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { TABS, tabColorOf } from "../src/state.js";
 
 const DIR = fileURLToPath(new URL("../../tern-plugin/", import.meta.url));
 const LUAU = ["host.luau", "window.luau"];
@@ -93,6 +94,17 @@ test("plugin.toml の id が Tern の manifest の形に合い、ブロック li
   assert.match(list[0], /^palette\s*=\s*false$/m);
   // window.luau が開くブロックの kind は <plugin の id>.<block の id>
   assert.match(read("window.luau").code, /cx:new_block\("local-projects\.list",/);
+});
+
+// host.luau の TAB_TONE は state.js の TAB_COLOR を Tern の tone に置き換えた写しなので、タブの色を変えたときに片方だけ直すと
+// Herdr アプリの一覧と Tern の一覧で色の意味がずれる
+test("host.luau のタブの tone は、中核のタブの色（tabColorOf）を Tern の状態の色に置き換えたもの", () => {
+  const { code } = read("host.luau");
+  const body = /^local TAB_TONE\b[^=]*=\s*\{([^}]*)\}/m.exec(code)?.[1];
+  assert.ok(body !== undefined, "host.luau に TAB_TONE が無い");
+  const tones = Object.fromEntries([...body.matchAll(/\["([^"]+)"\]\s*=\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]));
+  const toneOf: Record<string, string> = { blocked: "error", working: "warning", ansi2: "success" };
+  assert.deepEqual(tones, Object.fromEntries(TABS.map((tab) => [tab, toneOf[tabColorOf(tab)]])));
 });
 
 // manifest の styles は window 全体に効く（Tern は範囲を絞らない）ので、範囲を絞らない規則は Tern の画面やほかのブロックの見た目を変える

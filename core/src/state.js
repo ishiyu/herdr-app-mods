@@ -109,7 +109,9 @@ export const TABS = ["要対応", "作業中", "待ち", "対応完了"];
 
 // タブの色（theme() の色の名前）。user の希望（要対応 = オレンジ、作業中と待ち = 黄、対応完了 = 緑）に近いものを選ぶ。
 // theme にオレンジは無く、いちばん近いのが blocked（暗い theme で珊瑚色、paper で赤）。
-// done は青なので、緑には端末の緑（ansi2）を使う。どれも明暗の theme ごとに読める値が入っている
+// done は青なので、緑には端末の緑（ansi2）を使う。どれも明暗の theme ごとに読める値が入っている。
+// Tern のプラグインは state.js を読めないので、tern-plugin/host.luau の TAB_TONE に Tern の tone で写しがある
+// （core/tests/tern-plugin.test.ts が揃っているかを確かめる）
 /** @type {Record<Tab, TabColor>} */
 const TAB_COLOR = { "要対応": "blocked", "作業中": "working", "待ち": "working", "対応完了": "ansi2" };
 
