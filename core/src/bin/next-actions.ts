@@ -1,27 +1,22 @@
 // project の umbrella の配下で次に取れるアクションを、plugin devflow の skill /next-actions で 1 回集める。coordinator が
-// 作業の区切りと user に聞かれたときに呼ぶ。project を置いた checkout で claude -p を非対話で動かし、
+// 作業の区切りと user に聞かれたときに呼ぶ。project の coordinator の agent の「次の一手を 1 回回す」操作で、project を置いた
+// checkout で非対話で動かし（Claude Code では claude -p。agent/src/claude/headless.ts）、
 // 報告の全文を <project>/next-actions.md に書いて、AFK と HITL の行を stdout に返す。GitHub と追跡されているファイルは
 // 書き換えない（走査が台帳の写し .local/devflow/ を更新するだけ）。
 // 失敗したとき（走査が ERROR= で止まったとき・走査が回らなかったときを含む）は前の next-actions.md を残す。
 // 入口は拡張子の無い next-actions（open が書く許可の規則 Bash(<bin>/next-actions *) がパスを名前で指すため）で、import されたら動く。
 //
 // usage: next-actions <project のフォルダ>
-import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
-import { resolve } from "node:path";
-import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
+import { join, resolve } from "node:path";
+import { headlessAgentOf, nextActionsOpOf } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { otelResourceAttributes } from "../lib/otel.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
-import { spawnWithTimeout } from "../lib/spawn-with-timeout.ts";
 
 // 1 回の実行の打ち切り（秒）。local-projects の実測で 1〜2 分
 const TIMEOUT = 600;
-// 費用を抑えるため Haiku で回す。分類は devflow の走査のスクリプトが決め、モデルはそれを報告の形に並べるだけなので足りる
-const MODEL = "haiku";
-const DEVFLOW_ID = "devflow@agent-plugins";
 
 const SCHEMA = `{
   "type": "object",
@@ -63,11 +58,6 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// 先頭の n 文字（UTF-16 の単位でなく文字で数え、サロゲートのペアを割らない）
-function head(text: string, n: number): string {
-  return [...text].slice(0, n).join("");
-}
-
 // project.json の umbrella を、jq -r '.umbrella // empty' と同じ文字にする
 function umbrellaOf(projectDir: string): string {
   const config: unknown = JSON.parse(readFileSync(`${projectDir}/project.json`, "utf8"));
@@ -77,34 +67,7 @@ function umbrellaOf(projectDir: string): string {
   return typeof umbrella === "string" ? umbrella : JSON.stringify(umbrella);
 }
 
-// plugin devflow の走査のスクリプトの場所を、claude plugin list --json の出力から選ぶ。
-// 登録は版の違うものが並ぶのがふつう。Claude Code は repo の settings.local.json で有効にした plugin について、
-// 下のフォルダで会話を起動するたびに、そのフォルダを projectPath にした local の登録をそのときの版で足し、
-// plugin list は cwd に関係なく全部を返す。Claude Code 2.1.328 の実測では、読み込まれるのは起動したフォルダに
-// 当てはまる登録（scope が user か、projectPath がそのフォルダかその親）のうち配列で先に来るものなので、
-// claude -p を起動する repoRoot について同じ規則で選ぶ（docs に記述が無く、版で変わりうる）。
-// 返すのは選んだ installPath（無ければ空）と devflow@agent-plugins の登録の数。形が違えば投げる
-function pickDevflow(output: string, repoRoot: string): { installPath: string; registered: number } {
-  const list: unknown = JSON.parse(output);
-  if (!Array.isArray(list)) throw new Error("配列でない");
-  const all = list.filter((entry: unknown) => {
-    // jq の .id と同じく、null は読み飛ばし、オブジェクトでない要素は読めないとする
-    if (entry === null) return false;
-    if (!isObject(entry)) throw new Error("登録がオブジェクトでない");
-    return entry.id === DEVFLOW_ID;
-  }) as Record<string, unknown>[];
-  const loaded = all.filter((entry) => {
-    const path = entry.projectPath;
-    return entry.scope === "user" || (typeof path === "string" && (repoRoot === path || repoRoot.startsWith(`${path}/`)));
-  });
-  const installPath = loaded.length === 0 ? "" : loaded[0].installPath;
-  if (typeof installPath !== "string" || (installPath !== "" && !installPath.startsWith("/"))) {
-    throw new Error("installPath が絶対パスでない");
-  }
-  return { installPath, registered: all.length };
-}
-
-// claude -p の結果の structured_output が決めた形か
+// 次の一手の結果が決めた形か
 function isStructuredOutput(value: unknown): value is StructuredOutput {
   return (
     isObject(value) &&
@@ -141,6 +104,8 @@ function section(actions: Action[], mode: Action["mode"], label: string): string
 async function main(args: string[]): Promise<void> {
   if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ>"]);
   const projectDir = resolve(args[0]);
+  const op = nextActionsOpOf(headlessAgentOf(projectDir));
+  if ("reason" in op) reject(op.reason);
   // project は open が <repo>/.local/local-projects/<name> に作る
   const repoRoot = resolve(projectDir, "../../..");
   const report = `${projectDir}/next-actions.md`;
@@ -153,42 +118,6 @@ async function main(args: string[]): Promise<void> {
     reject(`project.json の umbrella（${umbrella}）を読めません（owner/repo#番号 の形で書きます）`);
   }
   const number = umbrellaMatch[1];
-
-  // plugin devflow（ishiyu/agent-plugins の devflow@agent-plugins）の走査のスクリプトの場所は、入れた版で変わるので
-  // claude plugin list --json の installPath で引く（1 秒弱。claude -p の 1〜3 分に比べて小さい）。
-  // 実行中の印を取る前なので、待つ間にシグナルで止まっても消すものは無い
-  const listed = spawnSync("claude", ["plugin", "list", "--json"], {
-    stdio: ["ignore", "pipe", "inherit"],
-    encoding: "utf8",
-    maxBuffer: CHILD_MAX_BUFFER,
-  });
-  const listFailure = spawnFailure(listed);
-  if (listFailure !== null) {
-    reject(`claude plugin list --json が失敗しました（plugin devflow の場所を引けません）: ${listFailure}`);
-  }
-  let devflow: { installPath: string; registered: number };
-  try {
-    devflow = pickDevflow(listed.stdout, repoRoot);
-  } catch (e) {
-    reject(`claude plugin list --json の devflow@agent-plugins を読めません: ${head((e as Error).message, 300)}`);
-  }
-  const devflowRoot = devflow.installPath;
-  if (devflowRoot === "") {
-    if (devflow.registered === 0) {
-      reject("plugin devflow（devflow@agent-plugins）が入っていません（claude plugin install devflow@agent-plugins で入れます）");
-    }
-    reject(
-      `plugin devflow（devflow@agent-plugins）は入っていますが、${repoRoot} で読み込まれる登録（scope が user か、この repo を含むフォルダの local の登録）がありません（claude plugin install devflow@agent-plugins で user に入れます）`,
-    );
-  }
-  const scan = `${devflowRoot}/scripts/scan.sh`;
-  if (!isFileOrThrow(scan)) reject(`devflow@agent-plugins の走査のスクリプト（${scan}）がありません`);
-  // plugin devflow は既定で無効なので、project を置いた repo の設定に頼らずここで有効にする。
-  // テレメトリの属性は、この実行の費用を coordinator・thread の会話と分けて引けるように付ける
-  const settings = JSON.stringify({
-    enabledPlugins: { [DEVFLOW_ID]: true },
-    env: { OTEL_RESOURCE_ATTRIBUTES: otelResourceAttributes(projectDir, "local_projects.role=next-actions") },
-  });
 
   // 同時に 2 つは回さない。打ち切りの時間を過ぎて残った印は、途中で止まった実行の残りとみなして消す
   // （変更から、打ち切りの時間に 1 分を足した 11 分を過ぎたもの）
@@ -204,120 +133,49 @@ async function main(args: string[]): Promise<void> {
     // 取れない理由を問わず実行中として断る
     reject(`ほかの next-actions が実行中です（${lock}）。終わってから回してください`);
   }
-  // 走査の成否は、走査のスクリプトが環境変数 DEVFLOW_SCAN_RESULT のファイルに書く（model を通らない）。
-  // claude -p は走査が止まっても成功し、model は判定を出さずに報告を返すので、model の出力では成否を見分けない
-  let scanResult: string | undefined;
-  // 終わるとき（成功・失敗・シグナル）に印と成否のファイルを消す。process.exit も exit を通る
+  // agent の実装が一時のファイル（Claude Code では走査の成否のファイル）を置くフォルダ
+  let scratchDir: string | undefined;
+  // 終わるとき（成功・失敗・シグナル）に印と一時フォルダを消す。process.exit も exit を通る
   process.on("exit", () => {
     try {
       rmdirSync(lock);
     } catch (e) {
       console.error(`next-actions: ${(e as Error).message}`);
     }
-    if (scanResult !== undefined) rmSync(scanResult, { force: true });
+    if (scratchDir !== undefined) rmSync(scratchDir, { recursive: true, force: true });
   });
-  // シグナルで止められたら、後始末をしてシェルと同じく 128 + シグナルの番号で終わる。子の claude は止めない
+  // シグナルで止められたら、後始末をしてシェルと同じく 128 + シグナルの番号で終わる。agent の子のプロセスは止めない
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     process.on(signal, () => process.exit(128 + constants.signals[signal]));
   }
-  // TMPDIR に、本人だけが読み書きできる空のファイルを作る
-  scanResult = `${tmpdir()}/tmp.${randomBytes(8).toString("hex")}`;
-  writeFileSync(scanResult, "", { flag: "wx", mode: 0o600 });
+  scratchDir = mkdtempSync(join(tmpdir(), "tmp."));
 
-  // user の CLAUDE.md や hook がセッションの始めに振り返りなどを求めても、この実行ではしない
+  // user の CLAUDE.md や hook がセッションの始めに振り返りなどを求めても、この実行ではしない。
+  // 走査（scan.sh）の打ち方は agent の許可の形によるので、agent の実装が 2 行目の後ろに足す
   const instruction = `このセッションは local projects の bin/next-actions が非対話で起動した、${umbrella} についての読み取り専用の実行です。
 セッション開始のプロトコル（/retrospective・session-goal）は行いません。/next-actions の手順どおりに判定し、GitHub と repo の追跡されているファイルは書き換えません。走査が台帳の写し（.local/devflow/）を更新するのは構いません。
-scan.sh は \`bash ${scan} <番号>\` の形で、cd・パイプ・リダイレクトを付けず、環境変数を前に置かずに 1 コマンドで実行してください。
 最後に、AFK と HITL の欄に出した行を actions に 1 行ずつ入れ、/next-actions の報告の全文を report に入れて返してください。`;
 
-  // 読み取りに要るツールだけを許し、ほかは聞かずに断る（dontAsk）。MCP は読まない（数百のツールの説明で context が膨らむ）。
-  // セッションを残さない（振り返りの対象にしない）。
-  // gh は許さない。判定の材料（issue の本文・PR の状態）は走査が GitHub で確かめて写しに置き、skill はそれを Read で読む。
-  // 走査は skill の frontmatter の allowed-tools と同じく bash <絶対パス> の形で許す。許可では版のフォルダ（installPath の
-  // 最後の段）を * にする。上の版の選び方が Claude Code の版で変わり、model が skill の ${CLAUDE_PLUGIN_ROOT}（実際に
-  // 読み込まれた版）で scan.sh を組んでも、許可に当たるようにするため。末尾は :* でなく「空白と *」にする
-  // （Claude Code 2.1.328 の実測で、:* の形では途中の * が当たらなかった）
-  // DEVFLOW_SCAN_RESULT は claude -p の起動の環境に置く（走査まで届く）。model がコマンドの前に置くと許可の形に当たらない。
-  // PWD も作業フォルダにそろえる（cd してから起動したときと同じ環境にする）
-  const versionsDir = devflowRoot.slice(0, devflowRoot.lastIndexOf("/"));
-  const ran = await spawnWithTimeout(
-    "claude",
-    [
-      "-p",
-      `/next-actions ${number}`,
-      "--model",
-      MODEL,
-      "--output-format",
-      "json",
-      "--json-schema",
-      SCHEMA,
-      "--append-system-prompt",
-      instruction,
-      "--no-session-persistence",
-      "--strict-mcp-config",
-      "--settings",
-      settings,
-      "--exclude-dynamic-system-prompt-sections",
-      "--permission-mode",
-      "dontAsk",
-      "--tools",
-      "Bash",
-      "Read",
-      "Grep",
-      "Glob",
-      "Skill",
-      "--allowedTools",
-      `Bash(bash ${versionsDir}/*/scripts/scan.sh *)`,
-      "Read",
-      "Grep",
-      "Glob",
-      "Skill",
-    ],
-    { cwd: repoRoot, env: { ...process.env, DEVFLOW_SCAN_RESULT: scanResult, PWD: repoRoot }, timeoutSec: TIMEOUT },
-  );
-
-  if (ran.timedOut) reject(`claude -p が ${TIMEOUT / 60} 分で終わらないので打ち切りました`);
-  // 末尾の改行を落として扱う
-  const output = ran.stdout.replace(/\n+$/, "");
-  let result: unknown;
-  try {
-    result = JSON.parse(output);
-  } catch {
-    result = undefined;
-  }
-  if (!isObject(result)) reject(`claude -p が失敗しました（exit ${ran.code}）: ${head(output, 200)}`);
-  if (ran.code !== 0 || result.is_error === true) {
-    const subtype = result.subtype;
-    const reason = subtype === undefined || subtype === null || subtype === false ? `exit ${ran.code}` : String(subtype);
-    const message = typeof result.result === "string" ? head(result.result, 200) : "";
-    reject(`claude -p が失敗しました（${reason}）: ${message}`);
-  }
-  // 走査が止まっても、model が走査を呼ばなくても（許可で断られたときを含む）、skill は報告を返して claude -p は成功する。
-  // actions が空でも「やることが無い」とは限らないので、走査が書いた成否で見分ける
-  const [scanStatus = "", scanError = ""] = readFileSync(scanResult, "utf8").split("\n");
-  switch (scanStatus) {
-    case "RESULT=ok":
-      break;
-    case "RESULT=error":
-      reject(`走査（scan.sh）が止まりました: ${head(scanError, 300)}`);
-    case "":
-      reject("走査（scan.sh）が回りませんでした（model が走査を呼ばなかったか、許可で断られた）");
-    default:
-      reject(`走査（scan.sh）の成否を読めません: ${head(scanStatus, 200)}`);
-  }
-  const structured = result.structured_output;
-  if (!isStructuredOutput(structured)) reject("claude -p の結果が決めた形（actions と report）になっていません");
+  // テレメトリの属性は、この実行の費用を coordinator・thread の会話と分けて引けるように付ける
+  const ran = await op.run({
+    checkout: repoRoot,
+    issue: number,
+    instruction,
+    schema: SCHEMA,
+    timeoutSec: TIMEOUT,
+    otelAttributes: otelResourceAttributes(projectDir, "local_projects.role=next-actions"),
+    scratch: join(scratchDir, "run"),
+  });
+  if (!ran.ok) reject(ran.reason);
+  const structured = ran.structured;
+  if (!isStructuredOutput(structured)) reject("次の一手の結果が決めた形（actions と report）になっていません");
 
   // 時刻は UTC の秒までの YYYY-MM-DD HH:MM:SS UTC
   const iso = new Date().toISOString();
   const at = `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
-  const cost = result.total_cost_usd;
   // 費用は jq の .total_cost_usd * 1000 | round / 1000 と同じ値と書き方
-  const costText = typeof cost === "number" ? `（$${jqRound(cost * 1000) / 1000}）` : "";
-  writeFileSync(
-    report,
-    `# /next-actions ${umbrella}\n\n${at} に bin/next-actions が ${MODEL} で実行${costText}。\n\n${structured.report}\n`,
-  );
+  const costText = ran.costUsd === null ? "" : `（$${jqRound(ran.costUsd * 1000) / 1000}）`;
+  writeFileSync(report, `# /next-actions ${umbrella}\n\n${at} に bin/next-actions が ${op.model} で実行${costText}。\n\n${structured.report}\n`);
 
   console.log(section(structured.actions, "AFK", "AFK（投げれば回る）"));
   console.log(section(structured.actions, "HITL", "HITL（人が座る）"));

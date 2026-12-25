@@ -4,7 +4,8 @@
 // 実装は AgentDriver の形の default の export を持つ（実装の側で satisfies AgentDriver を付ける。読み込みは文字列のパスなので、
 // 登録と実装の対応は型の検査に入らない）。境界を渡る型の正本はこのファイルで、実装は import type で読む。
 // 実装が実行時に使う中核の部品は lib/agent-api.ts が渡す。このファイルは agent-api.ts を import しない（循環する）
-import { loadRegistered } from "../registry.ts";
+import { readProjectConfig } from "../project-config.ts";
+import { loadRegistered, registeredEntries } from "../registry.ts";
 
 // 会話の記録の、先頭から <バイト数> より後ろ（tail -c +<バイト数 + 1> と同じくバイトで数える）で、最初のメッセージのターンが
 // どこまで進んだか。記録を読めなければ null。
@@ -50,6 +51,30 @@ export type InputBoxState = { kind: "unreadable" } | { kind: "stashed" } | { kin
 //   judged     最後の人の入力の後にツールを使ったか（used。人の入力が無ければ null）と、その入力の id（human）
 // 記録を読めなければ投げる
 export type StoppedTurn = { kind: "passed" } | { kind: "unwritten" } | { kind: "judged"; used: boolean | null; human: unknown };
+
+// 画面なしで 1 回動かす操作（要約・次の一手）の失敗。reason は呼び出し側がそのまま文に埋める理由の文。実装が投げてよいのは
+// 予期しない失敗（起動できないなど）だけ
+export type HeadlessFailure = { ok: false; reason: string };
+
+// 要約を 1 回作る。input を入力の文、systemPrompt を system prompt として、cwd で動かし、timeoutSec 秒で打ち切る。
+// scratch: 実装がこのパスに続く名前のファイル（<scratch>.in など）を作ってよい。呼び出し側が終わるとき（シグナルを含む）に消す
+export type SummaryRequest = { cwd: string; input: string; systemPrompt: string; timeoutSec: number; scratch: string };
+// text は要約の文、elapsedSec はかかった秒数、costUsd は費用（分からなければ null）
+export type SummaryDone = { ok: true; text: string; elapsedSec: number; costUsd: number | null };
+
+// 次の一手を 1 回回す。checkout は project を置いた checkout、issue は umbrella の issue 番号、instruction は追加の指示の文、
+// schema は結果の形（JSON schema の文）、otelAttributes はテレメトリの属性。scratch は SummaryRequest と同じ
+export type NextActionsRequest = {
+  checkout: string;
+  issue: string;
+  instruction: string;
+  schema: string;
+  timeoutSec: number;
+  otelAttributes: string;
+  scratch: string;
+};
+// structured は schema の形の結果。形は呼び出し側が確かめる
+export type NextActionsDone = { ok: true; structured: unknown; costUsd: number | null };
 
 // 各関数の意味は、いまは実装が 1 つだけなので、その実装の同じ働きの関数の説明に書いてある。2 つ目の実装を足すときに、agent によらない語でここへ移す
 export type AgentDriver = {
@@ -127,9 +152,45 @@ export type AgentDriver = {
     message: string;
   }): string[];
   threadLaunchSettings(o: { bin: string; allowedCommands: string[]; otelAttributes: string; connectorsOff: boolean }): Record<string, unknown>;
+  // 画面なしで 1 回動かす操作。持たない agent もある（持たなければ呼び出し側は要約を作らない・next-actions を断る）。
+  // model は一覧・summary.md・next-actions.md に出す名前
+  summaryHeadless?: { model: string; run(o: SummaryRequest): Promise<SummaryDone | HeadlessFailure> };
+  nextActionsHeadless?: { model: string; run(o: NextActionsRequest): Promise<NextActionsDone | HeadlessFailure> };
 };
 
 const driver = loadRegistered<AgentDriver>("agent/agents.json");
+
+// 画面なしの操作を頼む agent。name は理由の文に出す登録の名前
+export type HeadlessAgent = { name: string; driver: AgentDriver };
+
+// project の coordinator の agent（<projectDir>/project.json の agent。欄が無ければ登録の先頭）。thread を別の agent で
+// 動かしても、要約と次の一手は coordinator の agent で回すため。上の driver（起動時に読む先頭）とは別に読む。
+// 登録に無い名前は loadRegistered がそのまま投げる（ほかの実装に倒さない）。空の文字列・文字列でない値も投げる
+export function headlessAgentOf(projectDir: string): HeadlessAgent {
+  const path = `${projectDir}/project.json`;
+  const name: unknown = readProjectConfig(path).agent;
+  if (name === undefined) {
+    return { name: registeredEntries("agent/agents.json")[0].name, driver: loadRegistered<AgentDriver>("agent/agents.json") };
+  }
+  if (typeof name !== "string" || name === "") {
+    throw new Error(`${path} の agent が空でない文字列ではありません: ${JSON.stringify(name)}`);
+  }
+  return { name, driver: loadRegistered<AgentDriver>("agent/agents.json", name) };
+}
+
+export type SummaryOp = NonNullable<AgentDriver["summaryHeadless"]>;
+export type NextActionsOp = NonNullable<AgentDriver["nextActionsHeadless"]>;
+
+// agent の要約の操作。持たなければ、呼び出し側がそのまま文に埋める理由。持たないときの文をここ 1 か所にし、一覧・結果の行・
+// summary.md の model の名前を同じ操作から取るため
+export function summaryOpOf(agent: HeadlessAgent): SummaryOp | HeadlessFailure {
+  return agent.driver.summaryHeadless ?? { ok: false, reason: `この agent（${agent.name}）は要約を作れない` };
+}
+
+// agent の次の一手の操作。持たなければ、呼び出し側がそのまま文に埋める理由
+export function nextActionsOpOf(agent: HeadlessAgent): NextActionsOp | HeadlessFailure {
+  return agent.driver.nextActionsHeadless ?? { ok: false, reason: `この agent（${agent.name}）では next-actions を使えません` };
+}
 
 export const MISSING_TRANSCRIPT = driver.MISSING_TRANSCRIPT;
 export const IDLE_MIN = driver.IDLE_MIN;
