@@ -143,7 +143,7 @@ test("done の thread の prs.json に OPEN の PR があれば取り込み待�
   const merging = section(out, "取り込み待ちの PR");
   assert.equal(merging[0], "## 取り込み待ちの PR（2）");
   assert.deepEqual(merging.slice(1, 3), ["- t001 停止 取り込み待ち", `  PR: #50 CI SUCCESS（${label(recorded)} に記録）。main との差は不明（fatal: cannot change to '/無い/repo': No such file or directory）`]);
-  assert.match(merging[4], /^ {2}PR: #51 CI 不明（\d{2}:\d{2} に記録）。main との差は不明/);
+  assert.ok(merging[4].startsWith(`  PR: #51 CI 不明（${label(recorded)} に記録）。main との差は不明`), merging[4]);
   assert.equal(out.includes("#60 CI"), false);
   assert.equal(out.includes("#70"), false);
   // 終わったものには状態を問わず全部の PR の番号
