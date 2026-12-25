@@ -30,7 +30,7 @@ import { spawnFailure } from "../lib/child-process.ts";
 import { usage, reject } from "../lib/cli.ts";
 import { cloudHubConfigFile, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
 import { isDirectory } from "../lib/fs-glob.ts";
-import { hostName, hostOpenList, hostRunChild, hostSelf } from "../lib/host.ts";
+import { detectedHostName, hostName, hostOpenList, hostRunChild, hostSelf, useHost, useHostOf } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { otelResourceAttributes } from "../lib/otel.ts";
@@ -130,7 +130,10 @@ function main(args: string[]): void {
   const a = parseArgs(rest);
   const bin = `${modDir}/bin`;
 
+  // host は開いた環境から選び、project.json に記録する（後で動く thread・見張りは、この環境を受け継がない所からも動くので記録を読む）。
   // thread の報告は host がこの terminal に届ける。host の外では届け先が無い
+  const detected = detectedHostName();
+  useHost(detected);
   const ownTerminal = hostSelf();
   if (ownTerminal === null) process.exit(1);
   const dataDir = `${repoRootOf()}/.local/local-projects`;
@@ -142,10 +145,12 @@ function main(args: string[]): void {
   // 受けないまま動き続ける（2026-12-24 の external-api）。--continue なら同じ会話をもう 1 つのプロセスで開く。--new でも断る
   // （新しい会話で開くのであって、2 つ目を開くのではない）。見るのは記録された terminal だけ。ここで断るので、2 つ目は起動せず、
   // 記録された terminal が動いている coordinator のすべてになる。記録された terminal そのもので打ったなら、その前面は
-  // この open なので確かめない。hc から読めないときも断る（動いていないとみなすと 2 つ目を起こしうる）
+  // この open なので確かめない。hc から読めないときも断る（動いていないとみなすと 2 つ目を起こしうる）。
+  // 記録された terminal は project.json の host の番号なので、その host で読む。host が違えば、番号が同じでも別の terminal
   if (isFileOrThrow(configFile)) {
     const recorded = jqRawOrEmpty(jqField(readProjectConfig(configFile).coordinator, "terminal"));
-    if (recorded !== "" && recorded !== ownTerminal) {
+    const recordedHost = useHostOf(projectDir);
+    if (recorded !== "" && (recordedHost !== detected || recorded !== ownTerminal)) {
       const running = isAgentWith(recorded, `${projectDir}/coordinator-prompt.md`);
       if (running === "running") {
         reject(
@@ -158,6 +163,7 @@ function main(args: string[]): void {
         );
       }
     }
+    useHost(detected);
   }
 
   // coordinator を動かす Claude の設定フォルダ（アカウント）を、project の値（--config-dir で渡せば、その値）にそろえる。
@@ -271,6 +277,8 @@ function main(args: string[]): void {
   }
   Object.assign(coordinator, { terminal: ownTerminal, bin });
   config.coordinator = coordinator;
+  // coordinator.terminal はこの host の番号。後で起こす見張り（hostRunChild）が読むので、起こす前に書く
+  config.host = detected;
   if (a.configDir !== null) {
     if (claudeDir === "") delete config.claudeConfigDir;
     else config.claudeConfigDir = claudeDir;

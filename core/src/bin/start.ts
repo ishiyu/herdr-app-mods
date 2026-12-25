@@ -26,6 +26,7 @@ import { threadEffort, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
 import { concurrentThreadsSection } from "../lib/concurrent-threads.ts";
+import { useHostOf } from "../lib/host.ts";
 import { jqRaw } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { launchThread } from "../lib/launch-thread.ts";
@@ -103,6 +104,7 @@ function main(args: string[]): void {
   if (!hasContent(a.brief)) reject(`brief のファイルが無いか空です: ${a.brief}`);
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
   useAgentConfigOf(a.project);
+  useHostOf(a.project);
   // jq -er '.name' と同じく、無い・null・false なら失敗する
   const name = readProjectConfig(`${a.project}/project.json`).name;
   if (name === undefined || name === null || name === false) throw new Error(`${a.project}/project.json に name がありません`);

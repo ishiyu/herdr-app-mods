@@ -49,6 +49,10 @@ function done(code: number): HostDone {
   return code === 0 ? { ok: true } : { ok: false, code };
 }
 
+function detect(): boolean {
+  return (process.env.HC_TERMINAL_ID ?? "") !== "";
+}
+
 function hostSelf(): string | null {
   const self = process.env.HC_TERMINAL_ID ?? "";
   if (self === "") {
@@ -390,6 +394,7 @@ export function hcEventsReader(): (line: string) => ListTerminal[] | null {
 
 export default {
   HOST_SESSION_LABEL,
+  detect,
   hostName,
   hostStopCommand,
   hostFindCommand,

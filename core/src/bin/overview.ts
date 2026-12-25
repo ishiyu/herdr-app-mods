@@ -6,13 +6,14 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { reject, usage } from "../lib/cli.ts";
-import { hostOpenOverview } from "../lib/host.ts";
+import { hostOpenOverview, useHostOf } from "../lib/host.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
 import { refetchUmbrellaStatus } from "../lib/umbrella-fetch.ts";
 
 const args = process.argv.slice(2);
 try {
   if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ>"]);
+  useHostOf(args[0]);
 } catch (e) {
   reject(`overview: ${(e as Error).message}`);
 }

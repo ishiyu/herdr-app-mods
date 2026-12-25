@@ -48,8 +48,9 @@ setup() {
   git init -q --template= "$REPO"
   PROJECT="$REPO/.local/local-projects/demo"
   export PATH="$HERE/stubs:$PATH"
-  # このテスト自体が hc の terminal の中で動いていても、その番号を拾わせない
-  unset HC_TERMINAL_ID
+  # このテスト自体が hc の terminal・Tern の pane の中で動いていても、その番号を拾わせない（Tern の pane の中だと、open が
+  # Tern 版を選び、Tern の CLI を起動する）
+  unset HC_TERMINAL_ID TERN_PANE TERN_EXE
   # Herdr アプリの terminal の中で動いていても、一覧・タブを開く経路に入らせない（入るテストは HERDR_SESSION を付けて呼ぶ）
   unset HERDR_SESSION
   # 会話の記録は手元の claude のものを読ませない
@@ -397,6 +398,36 @@ test_open_fails_outside_hc() {
   [[ ! -e "$PROJECT" ]] || ng "失敗したのに project を作った"
 }
 
+# host は開いた環境から選んで project.json に書く。thread・見張りは coordinator の環境を受け継がない所からも動くので、記録で host を決める
+test_open_in_hc_terminal_records_hc_host() {
+  open_project 2>/dev/null || ng "open が失敗"
+  eq "herdr" "$(jq -r .host "$PROJECT/project.json")" "hc の terminal で開いた project の host"
+}
+
+# Tern の pane の中（TERN_PANE）で開くと Tern 版を書く。Tern 版はまだ見張りを起こせず（#157）、一覧も開かないので、その理由が出て、
+# coordinator は起動する
+test_open_in_tern_pane_records_tern_host() {
+  local err
+  err="$(cd "$REPO" && TERN_PANE=7 HOME="$T/home" "$BIN/open" demo 2>&1 >/dev/null)" || ng "open が失敗: $err"
+  eq "tern" "$(jq -r .host "$PROJECT/project.json")" "Tern の pane で開いた project の host"
+  eq "7" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "coordinator の terminal"
+  [[ "$err" == *"Tern の host では hostRunChild をまだ作っていません"* ]] || ng "見張りを起こせない理由が出ていない: $err"
+  [[ "$err" == *"この host（tern）では thread の一覧を開きません"* ]] || ng "一覧を開かない理由が出ていない: $err"
+  [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
+  not_logged '["hc",'
+}
+
+# 記録された terminal の番号は project.json の host のもの。別の host の terminal から開いたら、番号が同じでも別の terminal なので、
+# 記録された host で coordinator が動いているかを確かめて断る
+test_open_from_other_host_checks_recorded_terminal() {
+  snapshot_opened_project
+  coordinator_alive
+  fails bash -c "cd '$REPO' && TERN_PANE=t100 HOME='$T/home' '$BIN/open' demo"
+  refused_open_kept_project
+  [[ "$ERR" == *"terminal t100 で動いている"* ]] || ng "動いている terminal を示していない: $ERR"
+  logged '["hc","get","t100"'
+}
+
 test_open_rejects_bad_name() {
   fails open_project "Bad_Name"
   fails open_project demo --fresh
@@ -663,6 +694,30 @@ DIR=$PROJECT/threads/t001" "$out" "start の出力"
   # coordinator で切る MCP（repo の .mcp.json など）は、thread では読む
   eq "null" "$(jq -r '.foreground.argv | index("--strict-mcp-config")' "$argv")" "thread では MCP を切らない"
   eq "$(cat "$T/brief.md")" "$(jq -r '.foreground.argv | last' "$argv")" "最初のメッセージは brief"
+}
+
+# start が使う host は project.json の host で決まり、呼んだ terminal の環境（start_thread は HC_TERMINAL_ID を付けて呼ぶ）には依らない
+set_project_host() { # <host の名前>
+  local updated
+  updated="$(jq --arg host "$1" '.host = $host' "$PROJECT/project.json")"
+  printf '%s\n' "$updated" > "$PROJECT/project.json"
+}
+test_start_uses_hc_host_recorded_in_project() {
+  open_project 2>/dev/null || ng "open が失敗"
+  set_project_host herdr
+  : > "$STUB_LOG"
+  start_thread >/dev/null || ng "start が失敗"
+  logged '["hc","run","--bg","--json","--outlive-parent"'
+  eq "t900" "$(jq -r .terminal "$PROJECT/threads/t001/thread.json")" "thread の terminal"
+}
+
+test_start_uses_tern_host_recorded_in_project() {
+  open_project 2>/dev/null || ng "open が失敗"
+  set_project_host tern
+  : > "$STUB_LOG"
+  fails start_thread
+  [[ "$ERR" == *"Tern の host では hostLaunch をまだ作っていません"* ]] || ng "Tern 版で起動しようとした理由が出ていない: $ERR"
+  not_logged '["hc",'
 }
 
 # project の threadConnectors が false のときだけ、thread の claude.ai の connector を切る。欄の無い既存の project では、
@@ -10154,7 +10209,7 @@ test_pj_does_not_call_hc_directly() {
   eq "" "$found" "pj の hc の直接の呼び出し"
 }
 
-# 中核は hc を知らない。hc 版の実装は中核の外（host/src/herdr/）に置き、中核は host/hosts.json の登録から読み込む。
+# 中核は hc・Tern を知らない。hc 版・Tern 版の実装は中核の外（host/src/herdr/・host/src/tern/）に置き、中核は host/hosts.json の登録から読み込む。
 # 別の host で動かすときに、中核を変えずに実装を足せば済むように。見るのは起動するコマンドの名前（"hc" だけの文字列と、
 # bash の hc のコマンド）と hc の環境変数で、利用者向けの文とコメントの行は数えない
 test_core_does_not_know_hc() {
@@ -10166,6 +10221,9 @@ test_core_does_not_know_hc() {
   # 引用符の種類（" ' `）に依らず、hc という名前だけの文字列を探す
   found="$(grep -nE "[\"'\`]hc[\"'\`]|HC_TERMINAL_ID" "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "hc を知っている中核の TS"
+  # Tern も同じ（Tern 版は host/src/tern/）。Tern の環境変数（TERN_PANE・TERN_EXE など）と、tern という名前だけの文字列
+  found="$(grep -nE "[\"'\`]tern[\"'\`]|TERN_" "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "Tern を知っている中核の TS"
   # Herdr アプリの知識（HERDR_ の環境変数・herdr-mod のスクリプト）も持たず、一覧・進み具合を開くのは host の操作に任せる。
   # 送り手の印を host に付けさせない操作（hostSendUnsigned）と、止めた thread の知らせを止める hc の形の操作（hostKillCaptured）も
   # もう無い（印は sender-mark.ts で中核が包み、止めるのは hostKillQuietly）
@@ -10181,6 +10239,8 @@ test_core_does_not_know_hc() {
   done
   found="$(grep -nE '(^|[^[:alnum:]_.-])hc ' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
   eq "" "$found" "hc のコマンドを起動する中核の bash"
+  found="$(grep -nE '(^|[^[:alnum:]_.-])tern |TERN_' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
+  eq "" "$found" "Tern のコマンドを起動するか Tern の環境変数を読む中核の bash"
 }
 
 # 中核は thread と coordinator の中で動く agent（Claude Code）の実装を持たない。実装は中核の外（agent/src/claude/）に置き、中核は
