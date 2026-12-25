@@ -26,6 +26,7 @@ repo の `.local/local-projects/<名前>/` を 1 つの project とし、user �
 | [core/src](core/src/) | 中核。`bin/` のスクリプト（入口の `pj`、`open` など）、prompt、雛形、plugin、一覧の判定（`state.js`、`answer.js`、`question-view.js`、`umbrella-model.js`） |
 | [core/tests](core/tests/) | 中核のテスト（`run.sh` と、`bun test` で流す単体テスト） |
 | [host](host/) | coordinator・thread を動かす terminal の側（host）の実装。hc 版は `src/herdr/`。中核は `hosts.json` の先頭の実装を読み込んで使う（[host](docs/reference/host.md)）。テストは `tests/`（`bun test host/tests`） |
+| [agent](agent/) | coordinator・thread として動く agent の実装。Claude Code 版は `src/claude/`。中核は `agents.json` の先頭の実装を読み込み、実装は中核の `core/src/lib/agent-api.ts` だけを実行時に使う（[host](docs/reference/host.md)）。テストは `tests/`（`bun test agent/tests`） |
 | [tui](tui/) | terminal の中で動く一覧（[thread の一覧](docs/reference/list.md) の「local projects の一覧を terminal で開く（tui）」） |
 | [herdr-mod](herdr-mod/) | Herdr アプリの一覧の mod（`src/`）と、Herdr の画面を開く処理（`src/bin/`）と、mod を置くスクリプト（`install.sh`） |
 | [tern-plugin](tern-plugin/) | Tern の中で thread の一覧を出し、回答欄から答えを送るプラグイン（[Tern で local projects を使う](docs/setup-tern.md) の「一覧のプラグイン（tern-plugin）」） |
@@ -40,4 +41,5 @@ thread の起動と報告、質問、片付け、prompt cache の延長、回送
 - テストの流し方は repo の `CLAUDE.md` の「テスト」にある。`core/tests/run.sh` は `hc`、`claude`、`herdr-app`、`gh`、`curl`、`security` を偽物に差し替えて動く
 - 中核の bin の TypeScript の型の検査は `pnpm -C core install` の後に `pnpm -C core typecheck`（`tsc --noEmit`。対象は `core/tsconfig.json`）
 - host の実装の型の検査は `pnpm -C host install` の後に `pnpm -C host typecheck`（対象は `host/tsconfig.json`。中核の `core/tsconfig.json` は `host/` を含まない）
+- agent の実装の型の検査は `pnpm -C agent install` の後に `pnpm -C agent typecheck`（対象は `agent/tsconfig.json`。中核の `core/tsconfig.json` は `agent/` を含まない）
 - terminal の一覧（TUI）の型の検査は `pnpm -C tui install` の後に `pnpm -C tui typecheck`
