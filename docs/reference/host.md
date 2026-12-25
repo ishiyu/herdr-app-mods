@@ -1,0 +1,21 @@
+# 中核と hc・Herdr アプリの境目
+
+[仕組みの細部の目次](README.md)
+
+## 起動と連絡
+
+Claude Code の mod には依存せず、起動と連絡は `hc` だけで行う。
+
+## local projects と hc の境目
+
+`bin/` のコマンドは hc を直接呼ばず、TypeScript のコマンドは `core/src/lib/host.ts` の `host*`、bash のコマンド（`pj`）は `bin/_host.sh` の `host_*` だけを使う。別の terminal で動かすときは、同じ形の関数を持つ実装に替える。`hc events --json` の行の読み替え（`lib/host.ts` の `hostEvents`）は host の hc の実装の一部で、`pj ls --watch` の本体は hc の行の形を知らない。Claude Code の画面や会話の記録の読み方は `core/src/lib/agent/claude-code/`（`foreground.ts`・`input-box.ts`・`draft.ts`・`transcript.ts`）にあり、host には入れない。
+
+`bin/` は Herdr アプリ（`herdr-app`）も直接呼ばない。一覧の pane を割って開く・前回の一覧の pane を閉じる・進み具合のタブを開くか選ぶ処理は、Herdr の画面の側の処理の置き場 `herdr-mod/src/bin/` のスクリプト（`open-list`・`open-overview`）にある。`bin/open`・`bin/overview` は、Herdr アプリの terminal の中（環境変数 `HERDR_SESSION` がある）でだけそれを呼ぶ。それ以外では一覧・タブを開かない旨を stderr に出して、coordinator の起動・進み具合の取り直しはそのまま進める。一覧の pane を開けなくても project は開く。開いた pane の番号は `open-list` が stdout で返し、`bin/open` が `project.json` の `listPane` に記録する。一覧を開かなかったとき（Herdr アプリの外・開けなかった）は記録を消す（古い番号が別の pane に使われた後に、その pane を閉じないため）。
+
+## local projects の coordinator からの送信の印
+
+`bin/message` は、thread に送る本文をいつも `<hc from="<project.json の coordinator の terminal>">本文</hc>` で包む。thread の会話の記録の上では、coordinator の中継も user が thread の画面で直接打った入力も、同じ人の入力（`origin.kind: human`）になる。印があれば、dot-claude の retrospective のように直接の発話だけを数える処理が見分けられる。
+
+- `hc send` も送り手の `HC_TERMINAL_ID` から同じ形で包むが、包まずに届くことがある（2026-11 に、動いている thread への送信がすべて素のまま届いた thread があった）。止まった thread を再開する経路では、本文は claude の引数で渡るので hc を通らない。そこで `message` は `HC_TERMINAL_ID` を外して送り（hc には包ませない）、自分で 1 回だけ包む
+- 引き継ぎ先の thread の brief は包まない。新しい thread の最初のメッセージで、thread の prompt は最初のメッセージが `<hc from>` で始まると brief が届かなかったとみなすため
+- 複数行の本文は、これまでどおり Claude Code が貼り付けとして `<pasted_content>` で包み、その中に `<hc from>` が入る
