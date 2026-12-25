@@ -1,4 +1,4 @@
-// report と turn-stopped-judge が報告の印を置く手順（lib/report-mark.ts の markUnlessInput）に渡す配線。印を置いた後に入力が来て
+// report と turnStopped（lib/turn-events.ts）が報告の印を置く手順（lib/report-mark.ts の markUnlessInput）に渡す配線。印を置いた後に入力が来て
 // 消す経路は、bun の中の rename の途中に tests/run.sh から割り込めないので、配線をここに出して tests/report-mark-steps.test.ts で確かめる
 import { appendKeptLine, clearCurrentReport, firstLineOf, INPUT_ID_FILE, markUnlessInput, setCurrentReport } from "./report-mark.ts";
 

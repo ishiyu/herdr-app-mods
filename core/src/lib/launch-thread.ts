@@ -145,7 +145,6 @@ export function launchThread(o: LaunchOptions): string | null {
 function launchThreadSteps(o: LaunchOptions, started: { address: string | null }): string | null {
   const effort = threadEffort(o.model);
   const project = o.dir.slice(0, o.dir.lastIndexOf("/threads/"));
-  const mod = o.bin.slice(0, o.bin.lastIndexOf("/"));
   let settings: Record<string, unknown> | null;
   let configEnv: string[];
   let offset = 0;
@@ -170,7 +169,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
     return null;
   }
   // 説明を残すと決めた skill のほかは、説明を一覧から外す（coordinator は open が別の一覧で外す）
-  settings = withThreadSkills(settings, o.dir, `${mod}/templates`);
+  settings = withThreadSkills(settings, o.dir);
   if (settings === null) return null;
   // 再開では、同じ会話を 2 つの claude で動かさない。start は会話の id を新しく作るので確かめない
   if (o.resume) {
@@ -216,7 +215,6 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
       display: o.display,
       promptFile: `${o.dir}/system-prompt.md`,
       settings,
-      mod,
       session: o.session,
       resume: o.resume,
       message: o.message,

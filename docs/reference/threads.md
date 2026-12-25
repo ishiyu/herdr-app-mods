@@ -46,15 +46,15 @@ thread の `done` の詳細（`--detail-file`）には、見出し「確認し�
 
 thread の最後の報告が、続きの依頼を受けないまま残っていることは、thread のフォルダの `report-current`（`<status> <報告の時刻>` の 1 行。報告の印）で表す。一覧・`cleanup`・`start` の「並行して動く thread」はこのファイルを読む。hc の terminal のラベル（`report`・`report.at`）は、thread のフォルダを見ない sidebar（`my-agents` の `kids.js`）のための写し。一覧の mod と `my-agents` の件数は、ラベルの時刻の変化を `threads/` を読み直すきっかけにも使う（`threads/` の監視が止まっても報告が遅れないように）が、判定には使わない。`bin/` は印のファイルを変えてからラベルを変える。
 
-thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submitted`）が前の報告の印を消す。done の後の「coordinator に伝えた？」のような入力に、thread がツールを使わず返事だけで答えたら、Stop の hook（`bin/turn-stopped`）が done の印を付け直す。ツールを使ったターンと、done 以外の報告の後では付け直さない。
+thread が入力を受けると、UserPromptSubmit の hook（`agent/src/claude/hooks/prompt-submitted`）が前の報告の印を消す。done の後の「coordinator に伝えた？」のような入力に、thread がツールを使わず返事だけで答えたら、Stop の hook（`agent/src/claude/hooks/turn-stopped`）が done の印を付け直す。ツールを使ったターンと、done 以外の報告の後では付け直さない。
 
 - Stop の hook は入力を受け取ったらすぐ終え、判定は後ろのプロセスで行う。claude は hook が終わるまでターンを終えず、アカウントによっては最後の返事を hook が終わった後に会話の記録に書くため。付け直すまでの間（1 秒以内）、一覧では未報告に見える
-- 判定の間に次の入力が来ていたら付け直さない。`bin/prompt-submitted` が thread のフォルダの `input-id` に書く入力の id と、会話の記録にある最後の人の入力の id を比べて見分ける
+- 判定の間に次の入力が来ていたら付け直さない。入力の hook が thread のフォルダの `input-id` に書く入力の id と、会話の記録にある最後の人の入力の id を比べて見分ける
 - 後ろのプロセスの失敗は、thread のフォルダの `turn-stopped.log` に 1 件 1 行（時刻・終了コード・理由のタブ区切り）で残る。直近の 50 件だけを持つ。失敗しなければファイルはできない。全 thread の分は `tail -n 5 .local/local-projects/<name>/threads/*/turn-stopped.log` で読める
 
 作業中に送った続きの依頼は、入力の hook が送った時点で動いて印を消し、会話の記録には同じターンの途中（実行中のツールの結果の後ろ）に `queued_command` として渡る。渡る前に thread が前の依頼を報告すると、印が続きの入力より後に付く。
 
-- `bin/prompt-submitted` は、入力を受けた時点の会話の記録の大きさ（バイト数）を thread のフォルダの `input-transcript-size` に書く。`report` は、記録のその位置より後ろに人の入力（`bin/turn-stopped` と同じ user の行と、`queued_command`）が無ければ、印とラベルを置かない。`status.json`・詳細の写し・coordinator への送信はこれまでどおり行う
+- 入力の hook は、入力を受けた時点の会話の記録の大きさ（バイト数）を thread のフォルダの `input-transcript-size` に書く。`report` は、記録のその位置より後ろに人の入力（Stop の hook と同じ user の行と、`queued_command`）が無ければ、印とラベルを置かない。`status.json`・詳細の写し・coordinator への送信はこれまでどおり行う
 - `input-transcript-size` が無い（この版より前の hook が動いた）・会話の記録が読めないときは、これまでどおり印を置く
 - 印を置かなかった報告は、thread のフォルダの `report-unmarked.log` に 1 件 1 行（時刻・終了コード（いつも 1）・理由のタブ区切り。理由は報告の status、印を置く前と置いた後のどちらで見たか、`input-transcript-size` の値、その時点の会話の記録の大きさ）で残る。直近の 50 件だけを持つ。thread には出さない（出すと thread が報告を打ち直す）。続きの依頼を送っていない thread に行が増えていたら、入力の hook が記録の書き込みより前に動くという前提が Claude Code の版で崩れている。全 thread の分は `tail -n 5 .local/local-projects/<name>/threads/*/report-unmarked.log` で読める
 - 作業中に送った質問に thread が同じターンの中で返事だけで答えると、印が付かず、Stop の hook も付け直さない（`queued_command` を人の入力に数えないため）。一覧では未報告に出て、`cleanup` は残す

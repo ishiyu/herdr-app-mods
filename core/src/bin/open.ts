@@ -15,15 +15,19 @@
 //                 claudeConfigDir に書いてから開く。default で欄を消し、既定のアカウント（~/.claude）に戻す。
 //                 省くと project.json の値のまま開く
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   agentConfigDirOf,
   checkAgentConfigDirOption,
   coordinatorLaunchOf,
+  coordinatorSkillsTemplate,
   isAgentWith,
+  putAgentConfigDir,
   setAgentConfigDir,
   withKeptSkills,
+  writeCoordinatorCommands,
+  writeProjectInstructions,
   type AgentLaunch,
 } from "../lib/agent/agent.ts";
 import { spawnFailure } from "../lib/child-process.ts";
@@ -93,37 +97,6 @@ function repoRootOf(): string {
   return result.stdout.replace(/\n+$/, "");
 }
 
-// フォルダの中のファイルの相対パスとバイト列、フォルダの相対パス（下のフォルダもたどる）。diff -rq で比べるのと同じ結果にする
-function treeOf(dir: string): Map<string, Buffer | null> {
-  const tree = new Map<string, Buffer | null>();
-  const walk = (rel: string) => {
-    for (const entry of readdirSync(`${dir}/${rel}`, { withFileTypes: true })) {
-      const path = rel === "" ? entry.name : `${rel}/${entry.name}`;
-      if (entry.isDirectory()) {
-        tree.set(path, null);
-        walk(path);
-      } else {
-        tree.set(path, readFileSync(`${dir}/${path}`));
-      }
-    }
-  };
-  walk("");
-  return tree;
-}
-
-function sameTree(a: string, b: string): boolean {
-  if (!isDirectory(b)) return false;
-  const left = treeOf(a);
-  const right = treeOf(b);
-  if (left.size !== right.size) return false;
-  for (const [path, bytes] of left) {
-    if (!right.has(path)) return false;
-    const other = right.get(path) ?? null;
-    if (bytes === null || other === null ? bytes !== other : !bytes.equals(other)) return false;
-  }
-  return true;
-}
-
 function main(args: string[]): void {
   const [modDir, pid, record, ...rest] = args;
   if (record === undefined) throw new Error("入口から MOD_DIR・PID・起動の記録のファイルを受け取っていません");
@@ -188,7 +161,7 @@ function main(args: string[]): void {
   if (!existsSync(coordinatorSkills)) {
     try {
       mkdirSync(dirname(coordinatorSkills), { recursive: true });
-      copyFileSync(`${modDir}/templates/coordinator-skills.txt`, coordinatorSkills);
+      copyFileSync(coordinatorSkillsTemplate(), coordinatorSkills);
     } catch (e) {
       console.error((e as Error).message);
       reject(
@@ -211,8 +184,7 @@ function main(args: string[]): void {
   let created = false;
   if (!isDirectory(projectDir)) {
     for (const sub of ["memory", "threads", "drafts"]) mkdirSync(`${projectDir}/${sub}`, { recursive: true });
-    const template = readFileSync(`${modDir}/templates/CLAUDE.md`, "utf8").replace(/\n+$/, "");
-    writeFileSync(`${projectDir}/CLAUDE.md`, `${template.split("{{name}}").join(a.name)}\n`);
+    writeProjectInstructions(projectDir, a.name);
     copyFileSync(`${modDir}/templates/MEMORY.md`, `${projectDir}/memory/MEMORY.md`);
     // repo 固有の決まりの雛形（coordinator 用と thread 用）。その repo のほかの project と共有するので、既にあれば触らない
     for (const rules of ["repo-coordinator-rules.md", "repo-thread-rules.md"]) {
@@ -226,30 +198,15 @@ function main(args: string[]): void {
     console.error(`project を作成: ${projectDir}`);
   }
 
-  // /pj:* の command（引き継ぎ・umbrella・回送の手順）は本文に {bin}・{project} の絶対パスを持つので、project ごとに展開した
-  // plugin を渡す。Claude Code が command の本文で置き換えるのは ${CLAUDE_PLUGIN_ROOT} などだけで、そこから組んだパスは
-  // 許可の Bash(<bin>/handoff *) に前方一致しない。雛形は prompts/commands/ に置き、開き直す前の coordinator が起動時に
-  // 読み込んだ plugin/ とは分ける。中身が変わらなければ置き換えない（right-sidebar の Docs タブは .local の Markdown を
-  // 更新の新しい順に並べるので、開くたびに command が上に出ないように）。雛形を消したときに古い展開が残らないよう、丸ごと作り直して比べる
-  const pluginDir = `${projectDir}/coordinator-plugin`;
-  const newPluginDir = mkdtempSync(`${projectDir}/.coordinator-plugin.`);
-  mkdirSync(`${newPluginDir}/.claude-plugin`);
-  mkdirSync(`${newPluginDir}/commands`);
-  copyFileSync(`${modDir}/plugin/.claude-plugin/plugin.json`, `${newPluginDir}/.claude-plugin/plugin.json`);
+  // /pj:* の command（引き継ぎ・umbrella・回送の手順）の本文。{bin}・{project} の絶対パスを置き換えて、agent が project ごとの
+  // command の置き場に展開する。雛形は prompts/commands/ に置く
   const context = { bin, project: projectDir, rulesDir: rulesDir(), repos: [] };
   writeFileSync(`${projectDir}/coordinator-prompt.md`, renderPrompt(`${modDir}/prompts/coordinator.md`, context));
   const commands = readdirSync(`${modDir}/prompts/commands`)
     .filter((name) => name.endsWith(".md") && !name.startsWith("."))
-    .sort();
-  for (const name of commands) {
-    writeFileSync(`${newPluginDir}/commands/${name}`, renderPrompt(`${modDir}/prompts/commands/${name}`, context));
-  }
-  if (sameTree(newPluginDir, pluginDir)) {
-    rmSync(newPluginDir, { recursive: true });
-  } else {
-    rmSync(pluginDir, { recursive: true, force: true });
-    renameSync(newPluginDir, pluginDir);
-  }
+    .sort()
+    .map((name) => ({ name: name.slice(0, -".md".length), text: renderPrompt(`${modDir}/prompts/commands/${name}`, context) }));
+  writeCoordinatorCommands(projectDir, commands);
 
   // 一覧の pane は host が開く。開いた pane は listPane に記録し、次に開くときに閉じさせる（残っていると 2 枚になる）。
   // 開けなくても project は開く（一覧が出ないだけ。理由は host が出す）。
@@ -259,8 +216,8 @@ function main(args: string[]): void {
 
   // coordinator.bin は、この coordinator が使う bin/ のフォルダ。一覧（mod の写しで動く）は回答欄の答えをここの answer で送る。
   // coordinator の prompt と同じ bin/ を使わせ、bin/ の直しを main に入れた時点で効かせる（写しの bin/ は置き直すまで古い）
-  // claudeConfigDir は --config-dir を渡したときだけ書き換える。thread の起動（core/src/lib/launch-thread.ts の launchThread が
-  // agent/src/claude/config-dir.ts の configEnvOf で読み、起動の argv に付ける）と、hc run で起動される見張りなどが読む。
+  // agent の設定フォルダの欄（putAgentConfigDir）は --config-dir を渡したときだけ書き換える。thread の起動（core/src/lib/launch-thread.ts
+  // の launchThread が agentLaunchEnvOf で読み、起動の argv に付ける）と、hc run で起動される見張りなどが読む。
   // 既にあるキーは位置を変えず、無いキーは末尾に足す（project.json を読む人と diff に、開くたびの並べ替えを見せない）
   const config: ProjectConfig = readProjectConfig(configFile);
   if (listPane !== null) config.listPane = listPane;
@@ -271,10 +228,7 @@ function main(args: string[]): void {
   }
   Object.assign(coordinator, { terminal: ownTerminal, bin });
   config.coordinator = coordinator;
-  if (a.configDir !== null) {
-    if (claudeDir === "") delete config.claudeConfigDir;
-    else config.claudeConfigDir = claudeDir;
-  }
+  if (a.configDir !== null) putAgentConfigDir(config, claudeDir);
   writeJsonFile(configFile, config);
 
   const launch = coordinatorLaunchOf({
@@ -287,8 +241,6 @@ function main(args: string[]): void {
     skillSettings,
     display: `project:${a.name}`,
     promptFile: `${projectDir}/coordinator-prompt.md`,
-    commandsPluginDir: pluginDir,
-    mod: modDir,
     // 作った直後の project と --new では前回の会話を引き継がない
     resume: !created && !a.fresh,
   });
