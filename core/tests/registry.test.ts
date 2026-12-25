@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadRegistered, registeredEntries } from "../src/lib/registry.ts";
+import { loadEachRegistered, loadRegistered, registeredEntries } from "../src/lib/registry.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -47,6 +47,49 @@ test("登録の並びは、登録ファイルのフォルダからの module を
 test("見つからない名前は、ほかの実装に倒さずに登録ファイルのパスと名前を入れて投げる", () => {
   const { registry: path, dir } = registry(TWO);
   assert.throws(() => loadRegistered(path, "c"), { message: `登録ファイル ${join(dir, "things.json")} に c がありません` });
+});
+
+test("全部を読むときは、登録の順に名前と default の export を組にして返す", () => {
+  const { registry: path } = registry([...TWO].reverse());
+  assert.deepEqual(loadEachRegistered(path), [
+    { name: "b", impl: { name: "b" } },
+    { name: "a", impl: { name: "a" } },
+  ]);
+});
+
+test("全部を読むときは、読み込みで投げる実装・default の export の無い実装を名前と理由にし、残りの実装は読む", () => {
+  const { registry: path, dir } = registry([
+    { name: "broken", module: "src/broken.ts" },
+    { name: "a", module: "src/a/impl.ts" },
+    { name: "n", module: "src/no-default.ts" },
+    { name: "b", module: "src/b/impl.ts" },
+  ]);
+  writeFileSync(join(dir, "src/broken.ts"), 'throw new Error("壊れた部品");\n');
+  assert.deepEqual(loadEachRegistered(path), [
+    { name: "broken", error: "壊れた部品" },
+    { name: "a", impl: { name: "a" } },
+    { name: "n", error: `登録ファイル ${join(dir, "things.json")} の n（${join(dir, "src/no-default.ts")}）に default の export がありません` },
+    { name: "b", impl: { name: "b" } },
+  ]);
+});
+
+test("全部を読むときも、登録ファイルそのものの誤りは実装ごとに分けず、登録ファイルのパスと理由を入れて投げる", () => {
+  const cases: [unknown, RegExp][] = [
+    [{ name: "a", module: "src/a/impl.ts" }, /が配列ではありません$/],
+    [[], /に実装が 1 つもありません$/],
+    [[{ name: "a", module: "src/a/impl.ts" }, { name: "x", module: 1 }], /の x の module が文字列ではありません$/],
+  ];
+  for (const [entries, reason] of cases) {
+    const { registry: path, dir } = registry(entries);
+    assert.throws(
+      () => loadEachRegistered(path),
+      (e: Error) => e.message.startsWith(`登録ファイル ${join(dir, "things.json")} `) && reason.test(e.message),
+      JSON.stringify(entries),
+    );
+  }
+  const { registry: path, dir } = registry(TWO);
+  writeFileSync(join(dir, "things.json"), "[{");
+  assert.throws(() => loadEachRegistered(path), (e: Error) => e.message.startsWith(`登録ファイル ${join(dir, "things.json")} を読めません: `));
 });
 
 test("登録ファイルが読めない・配列でない・空・module が文字列でない・default の export が無いときは、登録ファイルのパスと理由を入れて投げる", () => {

@@ -3,6 +3,7 @@
 import { readFileSync, rmSync, statSync } from "node:fs";
 import {
   agentLaunchEnvOf,
+  agentTerms,
   agentWithSessionIn,
   inputBoxHolds,
   rememberThreadSkillNames,
@@ -68,7 +69,7 @@ export function stopUnconfirmedLaunch(session: string, runOut: string): void {
   const stopped: string[] = [];
   const unstopped: string[] = [];
   for (const address of found) (hostKill(address, "ignore").ok ? stopped : unstopped).push(address);
-  console.error(`${hostName()} が thread の claude の起動に失敗したと返しました（${runOut || "出力なし"}）。`);
+  console.error(`${hostName()} が thread の ${agentTerms.name} の起動に失敗したと返しました（${runOut || "出力なし"}）。`);
   if (unstopped.length > 0) {
     console.error(
       `それでも作られた terminal（${unstopped.join(" ")}）を止められませんでした。thread を起動できていません。止めてよいかを user に聞き、よければ ${unstopped.map((address) => hostStopCommand(address)).join("、")} で止めてから起動し直してください。`,
@@ -124,7 +125,7 @@ export function launchThread(o: LaunchOptions): string | null {
   } catch (e) {
     console.error((e as Error).message);
     if (started.address === null) {
-      console.error("thread の claude を起動できていません。上の理由を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。");
+      console.error(`thread の ${agentTerms.name} を起動できていません。上の理由を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。`);
       return null;
     }
     let killed = false;
@@ -135,8 +136,8 @@ export function launchThread(o: LaunchOptions): string | null {
     }
     console.error(
       killed
-        ? `thread の claude（terminal ${started.address}）を起動した後に上の理由で失敗したので終わらせました。thread の claude を起動できていません。上の理由を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。`
-        : `thread の claude（terminal ${started.address}）を起動した後に上の理由で失敗し、terminal を止められませんでした。thread を起動できていません。止めてよいかを user に聞き、よければ ${hostStopCommand(started.address)} で止めてから起動し直してください。`,
+        ? `thread の ${agentTerms.name}（terminal ${started.address}）を起動した後に上の理由で失敗したので終わらせました。thread の ${agentTerms.name} を起動できていません。上の理由を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。`
+        : `thread の ${agentTerms.name}（terminal ${started.address}）を起動した後に上の理由で失敗し、terminal を止められませんでした。thread を起動できていません。止めてよいかを user に聞き、よければ ${hostStopCommand(started.address)} で止めてから起動し直してください。`,
     );
     return null;
   }
@@ -175,7 +176,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
   if (o.resume) {
     const running = terminalsOfSession(o.session);
     if (running === null) {
-      console.error(`同じ会話の claude が動いていないかを ${hostName()} から確かめられなかったので、thread の claude を起動していません。少し待って同じコマンドを繰り返してください。`);
+      console.error(`同じ会話の ${agentTerms.name} が動いていないかを ${hostName()} から確かめられなかったので、thread の ${agentTerms.name} を起動していません。少し待って同じコマンドを繰り返してください。`);
       return null;
     }
     if (running.length > 0) {
@@ -189,11 +190,11 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
       }
       if (running.join("\n") === recorded) {
         console.error(
-          `この thread の会話（${o.session}）の claude は thread.json の terminal（${recorded}）で動いていますが、起動引数の prompt のパスがこの thread の prompt（${o.dir}/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、置き場への symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。`,
+          `この thread の会話（${o.session}）の ${agentTerms.name} は thread.json の terminal（${recorded}）で動いていますが、起動引数の prompt のパスがこの thread の prompt（${o.dir}/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、置き場への symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。`,
         );
       } else {
         console.error(
-          `この thread の会話（${o.session}）の claude が、thread.json に記録の無い terminal（${running.join(" ")}）で動いているので、もう 1 本は起動していません。user に伝えて判断を仰いでください。`,
+          `この thread の会話（${o.session}）の ${agentTerms.name} が、thread.json に記録の無い terminal（${running.join(" ")}）で動いているので、もう 1 本は起動していません。user に伝えて判断を仰いでください。`,
         );
       }
       return null;
@@ -237,7 +238,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
     const status = hostStatus(address);
     const read = status.ok ? turnProgressAfter(o.session, offset) : null;
     if (!status.ok || read === null) {
-      reason = `thread の claude（terminal ${address}）の状態か会話の記録を読めなかったので終わらせました。`;
+      reason = `thread の ${agentTerms.name}（terminal ${address}）の状態か会話の記録を読めなかったので終わらせました。`;
       break;
     }
     if (status.status !== "") notified = true;
@@ -250,15 +251,15 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
       const screen = screenOf(address);
       if (screen !== null && inputBoxHolds(screen, o.message)) {
         if (resent >= TURN_RESEND_MAX) {
-          reason = `thread の claude の最初のターンが、Enter で ${TURN_RESEND_MAX} 回送り直しても API に送られる前に取り消され、本文が入力欄に戻ったので終わらせました。`;
+          reason = `thread の ${agentTerms.name} の最初のターンが、Enter で ${TURN_RESEND_MAX} 回送り直しても API に送られる前に取り消され、本文が入力欄に戻ったので終わらせました。`;
           break;
         }
         if (!hostKeys(address, "enter").ok) {
-          reason = "thread の claude の最初のターンが API に送られる前に取り消され、入力欄に戻った本文を送り直せなかったので終わらせました。";
+          reason = `thread の ${agentTerms.name} の最初のターンが API に送られる前に取り消され、入力欄に戻った本文を送り直せなかったので終わらせました。`;
           break;
         }
         resent++;
-        console.error(`thread の claude の最初のターンが API に送られる前に取り消され、本文が入力欄に戻っていたので、Enter で送り直しました（${resent} 回目）。`);
+        console.error(`thread の ${agentTerms.name} の最初のターンが API に送られる前に取り消され、本文が入力欄に戻っていたので、Enter で送り直しました（${resent} 回目）。`);
         checkAt = i + TURN_START_WAIT_SEC;
       }
     }
@@ -269,7 +270,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
     if (resent > 0) console.error("送り直した後にターンが始まったので、対応は要りません。");
     if (!notified) {
       console.error(
-        `thread の claude は最初のメッセージを受け取って動いていますが、${hostName()} に状態を通知していません（この会話のあいだ通知しません）。許可の確認で止まっても ${hostName()} は知らせず、sidebar の「Needs you」・macOS の通知にも出ず、一覧では最初の報告まで「未報告」と出ます。このことを user に 1 行で伝えてください（thread は動いているので、ほかの対応は要りません）。`,
+        `thread の ${agentTerms.name} は最初のメッセージを受け取って動いていますが、${hostName()} に状態を通知していません（この会話のあいだ通知しません）。許可の確認で止まっても ${hostName()} は知らせず、sidebar の「Needs you」・macOS の通知にも出ず、一覧では最初の報告まで「未報告」と出ます。このことを user に 1 行で伝えてください（thread は動いているので、ほかの対応は要りません）。`,
       );
     }
     // skill の一覧はメッセージの後、API への送信の前に記録に書かれるので、ターンが始まった時点で読める
@@ -282,20 +283,20 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
     }
     if (!remembered) {
       console.error(
-        `thread は動いていますが、会話の記録の skill の名前を ${threadSkillNamesSeenFile()} に足せませんでした（足せないままだと、Claude Code の組み込みの skill が次の thread でも説明つきで載ります）。このことを user に 1 行で伝えてください（thread への対応は要りません）。`,
+        `thread は動いていますが、会話の記録の skill の名前を ${threadSkillNamesSeenFile()} に足せませんでした（足せないままだと、${agentTerms.product} の組み込みの skill が次の thread でも説明つきで載ります）。このことを user に 1 行で伝えてください（thread への対応は要りません）。`,
       );
     }
     return address;
   }
   if (reason === "" && progress === "received") {
-    reason = "thread の claude は最初のメッセージを受け取りましたが、起動後 60 秒たってもターンが始まらない（API への送信が会話の記録に入らない）ので終わらせました。";
+    reason = `thread の ${agentTerms.name} は最初のメッセージを受け取りましたが、起動後 60 秒たってもターンが始まらない（API への送信が会話の記録に入らない）ので終わらせました。`;
   } else if (reason === "") {
-    reason = "thread の claude が起動後 60 秒たっても、最初のメッセージが会話の記録に入っていないので終わらせました（信頼確認などのダイアログで止まっていた可能性があります）。";
+    reason = `thread の ${agentTerms.name} が起動後 60 秒たっても、最初のメッセージが会話の記録に入っていないので終わらせました（信頼確認などのダイアログで止まっていた可能性があります）。`;
   }
   const screen = screenOf(address) ?? "";
   hostKill(address, "ignore");
   console.error(`${reason} 最後の画面:`);
   console.error(screen);
-  console.error("thread の claude を起動できていません。上の理由と画面を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。");
+  console.error(`thread の ${agentTerms.name} を起動できていません。上の理由と画面を user に見せて判断を仰いでください。同じコマンドを繰り返さないでください。`);
   return null;
 }

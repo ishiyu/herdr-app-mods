@@ -1,0 +1,4 @@
+[
+  { "name": "claude-cloud", "module": "src/claude-cloud/monitor.ts" },
+  { "name": "overdue", "module": "src/overdue/monitor.ts" }
+]

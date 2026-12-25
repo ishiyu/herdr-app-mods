@@ -9,6 +9,8 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$(cd "$HERE/../src/bin" && pwd)"
+# クラウドのセッションの見張りの部品（monitor/monitors.json に登録した claude-cloud）。中核のテストを、登録から読む部品を通して流す
+CLOUD="$(cd "$HERE/../../monitor/src/claude-cloud" && pwd)"
 HERDR_DIR="$(cd "$HERE/../../herdr-mod/src/bin" && pwd)"
 # Claude Code の agent の実装（hook の入口・plugin・雛形）の置き場。実装は自分の置き場を symlink を解いたパスで組むので、ここも解く
 AGENT_CLAUDE="$(cd "$HERE/../../agent/src/claude" && pwd -P)"
@@ -94,6 +96,21 @@ $(cat "$STUB_LOG")"
 fails() { # <コマンド...>  失敗することを確かめ、stderr を $ERR に残す
   ERR="$("$@" 2>&1 >/dev/null)" && ng "成功してしまった: $*"
   return 0
+}
+
+# prompt の雛形に agent の語の印（{agent:…}・{monitor_lines}）だけを差し込んだ文を $T/expanded/<同じパス> に書き、そのパスを出す。
+# 雛形の Claude Code の語は agent の実装から差し込むので、雛形の文を探すテストはこれを読む。{bin}・{project} は置き換えないので、
+# それを含む文もそのまま探せる。差し込めなければ理由を stderr に出して失敗する（$(…) の中の ng はテストを止めないので、呼び出し側で
+# || ng を付けるか、探す文が見つからずに落ちる形で使う）
+expanded_template() { # <prompts からの相対パス>
+  local out="$T/expanded/$1"
+  mkdir -p "${out%/*}"
+  bun -e '
+    const { readFileSync, writeFileSync } = require("node:fs");
+    const [render, src, out] = process.argv.slice(1);
+    writeFileSync(out, require(render).expandPartMarks(readFileSync(src, "utf8")));
+    ' "$BIN/render-prompt.ts" "$BIN/../prompts/$1" "$out" >&2 || return 1
+  printf '%s\n' "$out"
 }
 
 # Herdr アプリの terminal の中で開く（一覧の pane を開く）
@@ -406,14 +423,30 @@ test_open_in_hc_terminal_records_hc_host() {
   eq "herdr" "$(jq -r .host "$PROJECT/project.json")" "hc の terminal で開いた project の host"
 }
 
-# Tern の pane の中（TERN_PANE）で開くと Tern 版を書く。Tern 版はまだ見張りを起こせず（#157）、一覧も開かないので、その理由が出て、
-# coordinator は起動する
+# Tern の pane の中（TERN_PANE）で開くと Tern 版を書く。Tern 版は見張りをブロックを作らずに裏のプロセスとして起こし、一覧は開かない
+# ので、その理由が出て、coordinator は起動する
 test_open_in_tern_pane_records_tern_host() {
-  local err
+  local err watcher i
   err="$(cd "$REPO" && TERN_PANE=7 HOME="$T/home" "$BIN/open" demo 2>&1 >/dev/null)" || ng "open が失敗: $err"
   eq "tern" "$(jq -r .host "$PROJECT/project.json")" "Tern の pane で開いた project の host"
   eq "7" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "coordinator の terminal"
-  [[ "$err" == *"Tern の host では hostRunChild をまだ作っていません"* ]] || ng "見張りを起こせない理由が出ていない: $err"
+  [[ "$err" != *"報告の遅れの見張りを起動できない"* ]] || ng "見張りを起動できなかった: $err"
+  # 見張りは watch.pid を書き、coordinator（入口の PID。スタブの claude はもう終わっている）が居ないので自分で終わる。
+  # 後の片付けと競らないよう、終わるまで待つ（sleep はスタブで待たないので /bin/sleep）
+  for ((i = 0; i < 100; i++)); do
+    [[ -s "$PROJECT/watch.pid" ]] && break
+    /bin/sleep 0.1
+  done
+  watcher="$(head -n 1 "$PROJECT/watch.pid" 2>/dev/null)"
+  [[ -n "$watcher" ]] || ng "見張りが watch.pid を書いていない"
+  for ((i = 0; i < 100; i++)); do
+    kill -0 "$watcher" 2>/dev/null || break
+    /bin/sleep 0.1
+  done
+  if kill -0 "$watcher" 2>/dev/null; then
+    kill "$watcher"
+    ng "見張りが coordinator の居ない後も自分で終わらない"
+  fi
   [[ "$err" == *"この host（tern）では thread の一覧を開きません"* ]] || ng "一覧を開かない理由が出ていない: $err"
   [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
   not_logged '["hc",'
@@ -732,8 +765,12 @@ test_start_uses_tern_host_recorded_in_project() {
   open_project 2>/dev/null || ng "open が失敗"
   set_project_host tern
   : > "$STUB_LOG"
-  fails start_thread
-  [[ "$ERR" == *"Tern の host では hostLaunch をまだ作っていません"* ]] || ng "Tern 版で起動しようとした理由が出ていない: $ERR"
+  # TERN_PANE の無い所から呼ぶと、Tern 版は thread を置くセッションを決められずに断る。その後に中核が作られた terminal を探す
+  # tern ls は、手元の本物の Tern に届かないよう、失敗する偽の tern で受ける
+  printf '#!/bin/bash\necho "tern: no window" >&2\nexit 1\n' > "$T/tern-fails"
+  chmod +x "$T/tern-fails"
+  TERN_EXE="$T/tern-fails" fails start_thread
+  [[ "$ERR" == *"Tern の pane の中で実行してください（TERN_PANE がありません）"* ]] || ng "Tern 版で起動しようとした理由が出ていない: $ERR"
   not_logged '["hc",'
 }
 
@@ -981,33 +1018,34 @@ test_open_fails_when_coordinator_skills_cannot_be_created() {
 
 # 名前だけの skill は、thread が説明を見て選ばないので、coordinator が brief で名前を挙げる
 test_prompts_name_skills_in_brief() {
-  grep -qF 'thread に skill を使わせたいときは、brief に skill の名前を書く' "$BIN/../prompts/coordinator.md" ||
+  grep -qF 'thread に skill を使わせたいときは、brief に skill の名前を書く' "$(expanded_template coordinator.md)" ||
     ng "coordinator の prompt に skill の名前を brief に書く決まりが無い"
-  grep -qF '名前しか無い skill も、brief や決まりに名前があれば、その名前で Skill ツールから呼べる' "$BIN/../prompts/thread.md" ||
+  grep -qF '名前しか無い skill も、brief や決まりに名前があれば、その名前で Skill ツールから呼べる' "$(expanded_template thread.md)" ||
     ng "thread の prompt に名前だけの skill の呼び方が無い"
 }
 
 # thread は Chrome を切って起動するので、coordinator はブラウザを使う作業に --chrome を付け、付け忘れた thread を
 # message --chrome で戻す。thread は Chrome が無いときに画面の確認を省かずに報告する
 test_prompts_tell_chrome_flag() {
-  grep -qF 'ブラウザで画面を確かめる作業を頼むときは `start` の末尾に `--chrome` を付ける' "$BIN/../prompts/coordinator.md" ||
+  grep -qF 'ブラウザで画面を確かめる作業を頼むときは `start` の末尾に `--chrome` を付ける' "$(expanded_template coordinator.md)" ||
     ng "coordinator の prompt に start の --chrome が無い"
-  grep -qF '`message` の本文の前に `--chrome` を付けて送ると、有効にして同じ会話を再開する' "$BIN/../prompts/coordinator.md" ||
+  grep -qF '`message` の本文の前に `--chrome` を付けて送ると、有効にして同じ会話を再開する' "$(expanded_template coordinator.md)" ||
     ng "coordinator の prompt に message の --chrome が無い"
-  grep -qF 'Claude in Chrome のツール（`mcp__claude-in-chrome__*`）が要るのに無いときも、確認を省かずに `blocked` で報告する' "$BIN/../prompts/thread.md" ||
+  grep -qF 'Claude in Chrome のツール（`mcp__claude-in-chrome__*`）が要るのに無いときも、確認を省かずに `blocked` で報告する' "$(expanded_template thread.md)" ||
     ng "thread の prompt に Chrome が無いときの報告が無い"
 }
 
 # 文で聞いてターンを終えた thread は、claude が hc に done を通知するだけで、一覧の要対応にも sidebar の Needs you にも出ない
 test_prompts_ask_with_needs_you() {
-  grep -qF 'user か coordinator に聞くことがあるときは、最後の文で聞いて止まらず、`needs-you` で報告して答えを待つ' "$BIN/../prompts/thread.md" ||
+  grep -qF 'user か coordinator に聞くことがあるときは、最後の文で聞いて止まらず、`needs-you` で報告して答えを待つ' "$(expanded_template thread.md)" ||
     ng "thread の prompt に、質問は needs-you で報告する決まりが無い"
 }
 
 # user の決まりに worktree の作り方があればそれに従い、失敗しても git worktree add で作り直さない。
 # 作り方を 1 つに決めつけると、決まりのスクリプトを飛ばして作られる。名前は coordinator の取り込みと cleanup が当てにする
 test_prompts_follow_user_worktree_rule() {
-  local prompt="$BIN/../prompts/thread.md"
+  local prompt
+  prompt="$(expanded_template thread.md)" || ng "雛形に agent の語を差し込めない"
   grep -qF 'user の CLAUDE.md・rules に worktree の作り方の決まりがあれば、それに従って作る。無ければ `git -C <repo> worktree add ../<repo名>=tmp-<slug> -b tmp/<slug> <base>` で作る' "$prompt" ||
     ng "thread の prompt に、決まりの作り方に従い、無ければ git worktree add で作る指示が無い"
   grep -qF '決まりの作り方が失敗したら、終了コードや理由によらず、`git worktree add` の直接実行など別の方法で作り直さず、`blocked` か `needs-you` で報告する' "$prompt" ||
@@ -1024,7 +1062,8 @@ test_prompts_follow_user_worktree_rule() {
 
 # 質問のファイルの見出しのうち、dot-claude の retrospective が回答済みの質問から読むもの（推奨の答え合わせ）と、一覧の回答欄が読むもの
 test_prompts_keep_question_headings() {
-  local prompt="$BIN/../prompts/coordinator.md" heading
+  local prompt heading
+  prompt="$(expanded_template coordinator.md)" || ng "雛形に agent の語を差し込めない"
   for heading in '## 推奨が成り立つ条件' '## 決めないと何がいつ起きるか' '## その後に分かったこと' '### A: <案の名前>' '## 推奨'; do
     grep -qxF "  $heading" "$prompt" || grep -qF "\`$heading\`" "$prompt" || ng "coordinator の prompt に見出し $heading が無い"
   done
@@ -1033,7 +1072,8 @@ test_prompts_keep_question_headings() {
 
 # 質問のファイルの雛形は、user が何を聞かれているかを最初に読めるよう、聞きたいことと選択肢を先に、事実と根拠を後ろに置く
 test_prompts_question_section_order() {
-  local prompt="$BIN/../prompts/coordinator.md" actual expected
+  local prompt actual expected
+  prompt="$(expanded_template coordinator.md)" || ng "雛形に agent の語を差し込めない"
   # 雛形のコードブロックの中の「  ## 」の行（「# <何を決めてほしいかを 1 行で>」の行から、閉じる「  ```」まで）
   actual="$(awk '/^  # <何を決めてほしいかを 1 行で>$/ { on = 1 } on && /^  ```$/ { exit } on && /^  ## / { print }' "$prompt")"
   expected="$(printf '  ## %s\n' '決まっていないこと（聞きたいこと）' '選択肢' '決めないと何がいつ起きるか' '元の計画との食い違い' '事実と根拠' '推奨が成り立つ条件' '推奨')"
@@ -1617,7 +1657,7 @@ test_start_points_thread_to_auto_memory_index() {
   start_thread >/dev/null || ng "start が失敗"
   local prompt="$PROJECT/threads/t001/system-prompt.md"
   ! grep -q 'auto-memory の索引' "$prompt" || ng "索引が無いのに索引を読む指示がある"
-  ! grep -q '{auto_memory}' "$prompt" || ng "prompt に置き換え前の印が残っている"
+  ! grep -q '{repo_memory_index}' "$prompt" || ng "prompt に置き換え前の印が残っている"
   local index
   index="$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$REPO" | tr -c '0-9A-Za-z' '-')/memory/MEMORY.md"
   mkdir -p "${index%/*}"
@@ -1626,7 +1666,7 @@ test_start_points_thread_to_auto_memory_index() {
   start_thread >/dev/null || ng "2 本目の start が失敗"
   prompt="$PROJECT/threads/t002/system-prompt.md"
   grep -qF "\`$index\`（project を置いた repo の auto-memory の索引" "$prompt" || ng "prompt に索引のパスが無い: $(grep 'auto-memory の索引' "$prompt")"
-  ! grep -q '{auto_memory}' "$prompt" || ng "prompt に置き換え前の印が残っている"
+  ! grep -q '{repo_memory_index}' "$prompt" || ng "prompt に置き換え前の印が残っている"
 }
 
 # open と start が書き出す実物の prompt（coordinator と thread）も、日本語を含む repo で、印を置き換えただけのバイト列になる。
@@ -1642,14 +1682,15 @@ test_open_and_start_write_multibyte_prompts_unchanged() {
   export LC_ALL=en_US.UTF-8
   open_project 2>/dev/null || ng "open が失敗"
   start_thread >/dev/null || ng "start が失敗"
-  local prompt want="$T/want.md"
+  local prompt want="$T/want.md" expanded
   # open が作る repo-thread-rules.md の見本は本文の無い欄だけなので、{thread_rules} の行ごと書かない。
-  # coordinator には repo を渡さないので {rules_repos} は空になる
+  # coordinator には repo を渡さないので {rules_repos} は空になる。agent の語の印は expanded_template で先に差し込む
   for prompt in "coordinator.md $PROJECT/coordinator-prompt.md" "thread.md $PROJECT/threads/t001/system-prompt.md"; do
+    expanded="$(expanded_template "${prompt%% *}")" || ng "${prompt%% *} に agent の語を差し込めない"
     B="$BIN" P="$PROJECT" R="$XDG_CONFIG_HOME/local-projects" I="$index" REPOS="$([[ "$prompt" == thread.md* ]] && echo "$REPO")" \
       perl -ne 'next if /\{thread_rules\}/;
-        s/\{bin\}/$ENV{B}/g; s/\{project\}/$ENV{P}/g; s/\{rules_dir\}/$ENV{R}/g; s/\{rules_repos\}/$ENV{REPOS}/g; s/\{auto_memory\}/$ENV{I}/g;
-        print' "$BIN/../prompts/${prompt%% *}" > "$want"
+        s/\{bin\}/$ENV{B}/g; s/\{project\}/$ENV{P}/g; s/\{rules_dir\}/$ENV{R}/g; s/\{rules_repos\}/$ENV{REPOS}/g; s/\{repo_memory_index\}/$ENV{I}/g;
+        print' "$expanded" > "$want"
     cmp -s "$want" "${prompt#* }" || ng "${prompt%% *} から書き出した prompt が違う:
 $(diff "$want" "${prompt#* }")"
   done
@@ -3416,7 +3457,8 @@ test_report_done_accepts_old_evidence_section() {
 
 # brief の必須欄と thread が頼る「触ってはいけないもの」をそろえ、done の 2 欄の名前を bin/report（本体は report.ts）と prompt でそろえる
 test_prompts_agree_on_brief_and_done_sections() {
-  local coordinator="$BIN/../prompts/coordinator.md" thread="$BIN/../prompts/thread.md" section
+  local coordinator thread section
+  coordinator="$(expanded_template coordinator.md)" && thread="$(expanded_template thread.md)" || ng "雛形に agent の語を差し込めない"
   grep -qF '目的・前提・成果物・完了条件・触ってはいけないもの' "$coordinator" || ng "coordinator の brief の必須欄に触ってはいけないものが無い"
   grep -qF 'brief の「触ってはいけないもの」' "$thread" || ng "thread の prompt が brief の触ってはいけないものに触れていない"
   for section in 確認した根拠 前提との食い違い; do
@@ -5393,7 +5435,7 @@ test_cleanup_deleted_reports_missing_thread() {
 
 # --- クラウドのセッション: 知らせの常駐の起動（open）・知らせの送信（cloud-notice）・読む先が github の見回り（cloud-watch.mjs --once）・
 #     読む先が workers のときのマージ・close の書き込み（pr-watch）。読む先が workers の常駐の本体は、使い捨ての相手に
-#     つなぐ単体テスト（tests/cloud-watch-workers.test.mjs）で確かめる
+#     つなぐ単体テスト（monitor/tests/cloud-watch-workers.test.mjs）で確かめる
 
 # 読む先の設定（cloud-watch.conf）に行を書く
 set_cloud_watch() { # <設定の行>...
@@ -5414,7 +5456,7 @@ CLOUD_HEAD='[local-projects cloud] クラウドのセッションの知らせで
 test_open_starts_cloud_watch_by_source() {
   # open は開くたびに claude の PID が変わるので、起動の記録はその都度組み立てる
   started() {
-    logged '["hc","run","--bg","--no-notify","--json","--cwd","'"$PROJECT"'","--","'"$BIN"'/cloud-watch.mjs","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
+    logged '["hc","run","--bg","--no-notify","--json","--cwd","'"$PROJECT"'","--","'"$CLOUD"'/cloud-watch.mjs","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
   }
   open_project 2>/dev/null
   started
@@ -5447,21 +5489,21 @@ test_open_starts_cloud_watch_by_source() {
 test_cloud_notice_keeps_pending_until_sent() {
   open_project 2>/dev/null
   : > "$STUB_LOG"
-  fails "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した"
+  fails "$CLOUD/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した"
   not_logged '"send"'
   eq "実装 #1（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "残した知らせ"
   # 知らせを渡さずに呼んでも（常駐の送り直し）、送れなければ残したまま
-  fails "$BIN/cloud-notice" "$PROJECT"
+  fails "$CLOUD/cloud-notice" "$PROJECT"
   eq "実装 #1（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "送り直しで残した知らせ"
   coordinator_alive
   touch "$STUB_STATE/send-fails"
-  fails "$BIN/cloud-notice" "$PROJECT" "実装 #2（o/r）の draft PR #5 ができて終わった"
+  fails "$CLOUD/cloud-notice" "$PROJECT" "実装 #2（o/r）の draft PR #5 ができて終わった"
   eq "実装 #1（o/r）のセッションが着手した
 実装 #2（o/r）の draft PR #5 ができて終わった" "$(cat "$PROJECT/cloud-notice-pending")" "送れなかった後の知らせ"
   [[ ! -e "$PROJECT/notices.jsonl" ]] || ng "送れなかった知らせを notices.jsonl に記録した"
   rm "$STUB_STATE/send-fails"
   : > "$STUB_LOG"
-  HC_TERMINAL_ID=t555 "$BIN/cloud-notice" "$PROJECT" || ng "送り直しが失敗"
+  HC_TERMINAL_ID=t555 "$CLOUD/cloud-notice" "$PROJECT" || ng "送り直しが失敗"
   logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した / 実装 #2（o/r）の draft PR #5 ができて終わった"'
   logged '["send-from",""]'
   [[ ! -e "$PROJECT/cloud-notice-pending" ]] || ng "送った後も残っている"
@@ -5469,7 +5511,7 @@ test_cloud_notice_keeps_pending_until_sent() {
   eq "cloud 実装 #1（o/r）のセッションが着手した
 cloud 実装 #2（o/r）の draft PR #5 ができて終わった" "$(jq -r '"\(.kind) \(.text)"' "$PROJECT/notices.jsonl")" "記録した知らせ"
   : > "$STUB_LOG"
-  "$BIN/cloud-notice" "$PROJECT" || ng "送るものが無いのに失敗"
+  "$CLOUD/cloud-notice" "$PROJECT" || ng "送るものが無いのに失敗"
   not_logged '"send"'
 }
 
@@ -5477,20 +5519,20 @@ cloud 実装 #2（o/r）の draft PR #5 ができて終わった" "$(jq -r '"\(.
 test_cloud_notice_reads_last_pending_line_without_newline() {
   open_project 2>/dev/null
   printf '%s\n%s' "実装 #1（o/r）のセッションが着手した" "実装 #2（o/r）のセッションが着手した" > "$PROJECT/cloud-notice-pending"
-  fails "$BIN/cloud-notice" "$PROJECT" "実装 #3（o/r）のセッションが着手した"
+  fails "$CLOUD/cloud-notice" "$PROJECT" "実装 #3（o/r）のセッションが着手した"
   eq "実装 #1（o/r）のセッションが着手した
 実装 #2（o/r）のセッションが着手した
 実装 #3（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "残した知らせ"
 }
 
-# 送れずに残すこともできなかった（予期しない失敗）ときは 1 ではなく 2 で終える。常駐（cloud-watch/common.ts の runCloudNotice）は
+# 送れずに残すこともできなかった（予期しない失敗）ときは 1 ではなく 2 で終える。常駐（monitor/src/claude-cloud/common.ts の runCloudNotice）は
 # 1 を「残した」と読んで知らせを作り直さないので、1 で終えると残していない知らせを失う。cloud-notice-pending がフォルダだと、
 # 読むときは飛ばし、送れずに書くときの置き換えが失敗する
 test_cloud_notice_exits_2_when_it_cannot_keep_notice() {
   open_project 2>/dev/null
   mkdir "$PROJECT/cloud-notice-pending"
   : > "$STUB_LOG"
-  "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  "$CLOUD/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
   eq 2 "$?" "残せなかったときの終了コード"
   [[ "$(cat "$T/err")" == "cloud-notice: "* ]] || ng "理由が出ていない: $(cat "$T/err")"
   not_logged '"send"'
@@ -5504,7 +5546,7 @@ test_cloud_notice_counts_as_sent_when_notices_cannot_be_recorded() {
   echo "実装 #1（o/r）のセッションが着手した" > "$PROJECT/cloud-notice-pending"
   mkdir "$PROJECT/notices.jsonl"
   : > "$STUB_LOG"
-  "$BIN/cloud-notice" "$PROJECT" "実装 #2（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  "$CLOUD/cloud-notice" "$PROJECT" "実装 #2（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
   eq 0 "$?" "記録できなかったときの終了コード"
   logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した / 実装 #2（o/r）のセッションが着手した"'
   [[ ! -e "$PROJECT/cloud-notice-pending" ]] || ng "送ったのに cloud-notice-pending に残した"
@@ -5518,7 +5560,7 @@ test_cloud_notice_counts_as_sent_when_pending_cannot_be_removed() {
   coordinator_alive
   mkdir "$PROJECT/cloud-notice-pending"
   : > "$STUB_LOG"
-  "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  "$CLOUD/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
   eq 0 "$?" "送った後に消せなかったときの終了コード"
   logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した"'
   [[ "$(cat "$T/err")" == *"送りましたが"*"消せませんでした"* ]] || ng "理由が出ていない: $(cat "$T/err")"
@@ -5567,6 +5609,26 @@ test_pr_watch_writes_merge_and_close_to_cloud_hub() {
   [[ -s "$PROJECT/cloud-hub-pending" ]] || ng "Keychain を読めないのに本文を消した"
 }
 
+# 監視の部品が thread の外の PR のマージ・close を扱えずに投げても、pr-watch は理由を出して PR の知らせを送る。prs.json は
+# 部品に渡す前に書き終えているので、ここで止まるとこの呼び出しの知らせを失う。cloud-hub-pending がフォルダだと、書けなかった
+# 本文を残すところで投げる
+test_pr_watch_tells_prs_when_monitor_throws() {
+  open_project 2>/dev/null
+  coordinator_alive
+  set_umbrella 10
+  set_cloud_hub
+  echo '[{"number":11,"subIssues":[12]}]' > "$STUB_STATE/gh-umbrella.json"
+  gh_prs "[$(pr_entry 80 feature/12-auto-impl OPEN false SUCCESS)]"
+  pr_watch || ng "pr-watch が失敗"
+  : > "$STUB_LOG"
+  gh_prs "[$(pr_entry 80 feature/12-auto-impl MERGED false SUCCESS)]"
+  touch "$STUB_STATE/curl-fails"
+  mkdir "$PROJECT/cloud-hub-pending"
+  pr_watch 2>"$T/err" || ng "監視の部品が投げると pr-watch が失敗"
+  grep -q "監視の部品 claude-cloud が thread の外の PR のマージ・close を扱えませんでした" "$T/err" || ng "部品の失敗の理由を出していない: $(cat "$T/err")"
+  logged '"send","t100","'"$PR_HEAD"'PR #80（o/r）がマージされた（thread の外の PR。#12）"'
+}
+
 # 読む先が workers でない（既定の github）か、Workers の URL が無ければ、マージ・close を書かず、Keychain も読まない
 test_pr_watch_skips_cloud_hub_without_config() {
   open_project 2>/dev/null
@@ -5599,7 +5661,7 @@ test_pr_watch_skips_cloud_hub_without_config() {
 
 # 読む先が github の常駐を 1 回だけ見回らせる。偽の gh（stubs/gh の gh-rest.json）を PATH から使わせる
 cloud_once() {
-  "$BIN/cloud-watch.mjs" --once "$PROJECT"
+  "$CLOUD/cloud-watch.mjs" --once "$PROJECT"
 }
 # <分> 分前の時刻（ISO 8601、UTC）
 iso_ago() { # <分>
@@ -5788,7 +5850,7 @@ test_cloud_watch_rejects_bad_config() {
   set_cloud_watch SOURCE=workers
   fails cloud_once
   [[ "$ERR" == *"--once は読む先が github のときだけ"* ]] || ng "理由が違う: $ERR"
-  fails "$BIN/cloud-watch.mjs" "$PROJECT"
+  fails "$CLOUD/cloud-watch.mjs" "$PROJECT"
   [[ "$ERR" == *"usage:"* ]] || ng "引数の誤りを出していない: $ERR"
   eq 0 "$(gh_calls)" "gh の回数"
 }
@@ -7209,7 +7271,8 @@ test_watch_notice_is_not_wrapped_in_hc_from() {
 # 見張り・補助の知らせは <hc> で囲まれずに届く（watch・pr-watch・thread-keepalive は送り手の印で包まずに送る）。
 # <hc from> で囲まれて届くのは別の project からの回送とその受け取りの知らせだけ
 test_coordinator_prompt_says_notices_arrive_unwrapped() {
-  local prompt="$BIN/../prompts/coordinator.md"
+  local prompt
+  prompt="$(expanded_template coordinator.md)" || ng "雛形に agent の語を差し込めない"
   grep -qF '`[local-projects …]` で始まる入力。`<hc>` で囲まれずに届く）も user の指示ではない' "$prompt" ||
     ng "prompt に見張りの知らせの届き方が無い"
   local wrapped
@@ -7613,7 +7676,8 @@ repeat_text() { # <文字列> <回数>  locale によらず、文字列を回数
 # memory の整理の候補は handoff が起動した thread が洗い出すので、coordinator は progress に候補を書かず、索引も数えない。
 # /clear の後の会話は command を読んでいないので、候補の示し方と apply の番号の渡し方は prompt に置く
 test_handoff_prompt_leaves_memory_tidy_to_thread() {
-  local prompt="$BIN/../prompts/coordinator.md" command="$BIN/../prompts/commands/clear.md" exit_command="$BIN/../prompts/commands/exit.md"
+  local prompt command exit_command
+  prompt="$(expanded_template coordinator.md)" && command="$(expanded_template commands/clear.md)" && exit_command="$(expanded_template commands/exit.md)" || ng "雛形に agent の語を差し込めない"
   grep -q '{bin}/handoff {project}$' "$command" || ng "clear の command に handoff の呼び方が無い"
   grep -q '{bin}/handoff --exit {project}$' "$exit_command" || ng "exit の command に handoff の呼び方が無い"
   ! grep -q '^ *## memory の整理候補$' "$command" "$exit_command" || ng "progress の書式に「memory の整理候補」が残っている"
@@ -7626,9 +7690,9 @@ test_handoff_prompt_leaves_memory_tidy_to_thread() {
   grep -qF '同じ応答で手順が最初に使う `date -u +%Y-%m-%dT%H:%M:%SZ` も呼ぶ' "$prompt" || ng "prompt に、読み込みと同じ応答で呼ぶ date が無い"
   # coordinator が brief に書く欄と、thread が始める前に読む欄の名前を揃える
   grep -qF '「関係する memory」' "$prompt" || ng "coordinator の prompt に「関係する memory」が無い"
-  grep -qF '「関係する memory」' "$BIN/../prompts/thread.md" || ng "thread の prompt に「関係する memory」が無い"
+  grep -qF '「関係する memory」' "$(expanded_template thread.md)" || ng "thread の prompt に「関係する memory」が無い"
   # 開き直していない coordinator は欄の無い brief を書くので、その thread はこれまでどおり索引を読む
-  grep -qF '「関係する memory」の欄そのものが無いとき' "$BIN/../prompts/thread.md" || ng "thread の prompt に欄の無い brief の扱いが無い"
+  grep -qF '「関係する memory」の欄そのものが無いとき' "$(expanded_template thread.md)" || ng "thread の prompt に欄の無い brief の扱いが無い"
 }
 
 # 索引に <件数> 行を置き、memory のファイルも置く。先頭の <長い行の数> 行は要約を 121 文字にする
@@ -7879,8 +7943,9 @@ test_handoff_helper_clears_even_if_cleanup_fails() {
 }
 
 test_handoff_prompt_leaves_finished_threads_to_handoff() {
-  local prompt="$BIN/../prompts/coordinator.md" command
-  for command in "$BIN/../prompts/commands/clear.md" "$BIN/../prompts/commands/exit.md"; do
+  local prompt command
+  prompt="$(expanded_template coordinator.md)" || ng "雛形に agent の語を差し込めない"
+  for command in "$(expanded_template commands/clear.md)" "$(expanded_template commands/exit.md)"; do
     grep -qF 'done でも、user の動作確認や続きの依頼を待つ thread はここに書く（ここに無い終わった thread は、2 の `handoff` が片付ける）' "$command" ||
       ng "${command##*/} に、残す thread を「動いている thread」に書く決まりが無い"
     # cleanup --handoff が読む見出しと、command の progress の書式を揃える
@@ -8273,9 +8338,9 @@ test_plugin_commands_are_named_pj() {
   ! grep -rqE 'pj-(handoff|umb)' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../../../README.md" || ng "古い command の名前が残っている"
   # 引き継ぎの command は clear と exit に分けた。前の名前は別名としても残さない
   ! grep -rqF 'pj:handoff' "$plugin" "$BIN" "$BIN/../prompts" "$BIN/../templates" "$AGENT_CLAUDE/templates" "$BIN/../../../README.md" || ng "/pj:handoff が残っている"
-  grep -qF '/pj:clear' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj:clear が無い"
-  grep -qF '/pj:exit' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj:exit が無い"
-  grep -qF '`/pj:status` が打たれたとき' "$BIN/../prompts/coordinator.md" || ng "prompt に /pj:status が無い"
+  grep -qF '/pj:clear' "$(expanded_template coordinator.md)" || ng "prompt に /pj:clear が無い"
+  grep -qF '/pj:exit' "$(expanded_template coordinator.md)" || ng "prompt に /pj:exit が無い"
+  grep -qF '`/pj:status` が打たれたとき' "$(expanded_template coordinator.md)" || ng "prompt に /pj:status が無い"
 }
 
 # 開く入口は pj open に移したので、前の alias（hc の後ろに -pj）を案内に残さない。
@@ -8291,12 +8356,13 @@ test_defer_artifact_plugin() {
   eq '["./register.ts"]' "$(jq -c .modules "$plugin/hooks/hooks.json")" "hooks module"
   grep -qF "on('tool.describe', { tool: 'Artifact' }" "$plugin/hooks/register.ts" || ng "Artifact の tool.describe を hook していない"
   grep -qF 'isDeferred: true' "$plugin/hooks/register.ts" || ng "遅延ロードにしていない"
-  grep -qF '`select:Artifact`' "$BIN/../prompts/thread.md" || ng "thread の prompt に select:Artifact が無い"
+  grep -qF '`select:Artifact`' "$(expanded_template thread.md)" || ng "thread の prompt に select:Artifact が無い"
 }
 
 # 引き継ぎの手順は command の本文にあり、prompt は読み込み方と、頼まれる前・/clear の後にも効く決まりだけを持つ
 test_handoff_plugin_command_holds_procedure() {
-  local command="$BIN/../prompts/commands/clear.md" exit_command="$BIN/../prompts/commands/exit.md" prompt="$BIN/../prompts/coordinator.md"
+  local command exit_command prompt
+  command="$(expanded_template commands/clear.md)" && exit_command="$(expanded_template commands/exit.md)" && prompt="$(expanded_template coordinator.md)" || ng "雛形に agent の語を差し込めない"
   [[ -f "$AGENT_CLAUDE/commands-plugin/.claude-plugin/plugin.json" && -f "$command" && -f "$exit_command" ]] || ng "plugin のファイルが無い"
   # 付けると、モデルが Skill ツールで呼び直したときに「手順を代わりに実行するな」と返され、手順を拒む
   ! grep -q 'disable-model-invocation' "$command" "$exit_command" || ng "disable-model-invocation が付いている"
@@ -8328,7 +8394,8 @@ test_handoff_plugin_command_holds_procedure() {
 }
 
 test_umbrella_plugin_command_holds_procedure() {
-  local command="$BIN/../prompts/commands/umbrella.md" prompt="$BIN/../prompts/coordinator.md"
+  local command prompt
+  command="$(expanded_template commands/umbrella.md)" && prompt="$(expanded_template coordinator.md)" || ng "雛形に agent の語を差し込めない"
   [[ -f "$command" ]] || ng "umbrella の command が無い"
   ! grep -q 'disable-model-invocation' "$command" || ng "disable-model-invocation が付いている"
   # 引数（owner/repo#番号・URL・--clear・空）を coordinator に渡す
@@ -8342,7 +8409,8 @@ test_umbrella_plugin_command_holds_procedure() {
 
 # 回送の手順は command の本文にあり、prompt は読み込む場面と、読み込む前から効く照合の決まりだけを持つ（回送は <hc> で突然届く）
 test_relay_plugin_command_holds_procedure() {
-  local command="$BIN/../prompts/commands/relay.md" prompt="$BIN/../prompts/coordinator.md"
+  local command prompt
+  command="$(expanded_template commands/relay.md)" && prompt="$(expanded_template coordinator.md)" || ng "雛形に agent の語を差し込めない"
   [[ -f "$command" ]] || ng "relay の command が無い"
   ! grep -q 'disable-model-invocation' "$command" || ng "disable-model-invocation が付いている"
   grep -qF '{bin}/relay {project} <送り先の project のフォルダ> --file {project}/drafts/<名前>.md' "$command" || ng "command に relay の呼び方が無い"
@@ -8369,7 +8437,8 @@ test_relay_plugin_command_holds_procedure() {
 
 # 添付の送り方と受け方は command の本文にだけ書く（回送はまれなので、常時読まれる prompt には足さない）
 test_relay_command_explains_attachments() {
-  local command="$BIN/../prompts/commands/relay.md" prompt="$BIN/../prompts/coordinator.md"
+  local command prompt
+  command="$(expanded_template commands/relay.md)" && prompt="$(expanded_template coordinator.md)" || ng "雛形に agent の語を差し込めない"
   grep -qF -- '--file {project}/drafts/<名前>.md [--attach <ファイルかフォルダの絶対パス>]...' "$command" || ng "command に --attach の呼び方が無い"
   grep -qF '本文に書いたのと同じ絶対パスを `--attach` でも渡す' "$command" || ng "command に添える場面が無い"
   grep -qF '写しは `{project}/relays/<回送 id>/` にあり' "$command" || ng "command に写しの場所が無い"
@@ -8381,11 +8450,12 @@ test_relay_command_explains_attachments() {
 # 報告から指す成果物を scratchpad に置くと、thread の片付けで消えて読めなくなる
 test_thread_prompt_keeps_outputs_out_of_scratchpad() {
   grep -qF '報告から指すスクリプト・データなど後で使うものは、scratchpad（thread の片付けで消える）ではなく作業フォルダか repo に置く' \
-    "$BIN/../prompts/thread.md" || ng "thread の prompt に成果物の置き場所が無い"
+    "$(expanded_template thread.md)" || ng "thread の prompt に成果物の置き場所が無い"
 }
 
 test_merged_plugin_command_points_to_prompt() {
-  local command="$BIN/../prompts/commands/merged.md" prompt="$BIN/../prompts/coordinator.md"
+  local command prompt
+  command="$(expanded_template commands/merged.md)" && prompt="$(expanded_template coordinator.md)" || ng "雛形に agent の語を差し込めない"
   [[ -f "$command" ]] || ng "merged の command が無い"
   ! grep -q 'disable-model-invocation' "$command" || ng "disable-model-invocation が付いている"
   grep -q '「マージ後の片付け」' "$command" || ng "command が prompt の手順を指していない"
@@ -9132,7 +9202,7 @@ test_thread_keepalive_prompt_with_new_tag_keeps_report_mark() {
 
 test_thread_prompt_tells_how_to_answer_keepalive() {
   grep -qF '`[local-projects keepalive]` で始まる入力は、見張りが prompt cache を延ばすために送ったもので、依頼ではない。ツールを呼ばず、報告もせず、「.」だけを返してターンを終える' \
-    "$BIN/../prompts/thread.md" || ng "thread の prompt に延ばす入力への答え方が無い"
+    "$(expanded_template thread.md)" || ng "thread の prompt に延ばす入力への答え方が無い"
 }
 
 # --- umbrella
@@ -9901,6 +9971,11 @@ test_pj_ls_json_lists_threads_with_tabs() {
   live_terminal t904 idle
   jq -n '{status: "done", summary: "終えた", at: "2026-12-01T02:00:00Z"}' > "$PROJECT/threads/t004/status.json"
   echo "done 2026-12-01T02:00:00Z" > "$PROJECT/threads/t004/report-current"
+  # needs-you を報告し、coordinator が質問のファイルをまだ書いていない thread は、質問を準備中（questionPending）
+  pj_thread t008 t908
+  live_terminal t908 idle
+  jq -n '{status: "needs-you", summary: "聞きたいことがある", at: "2026-12-01T03:00:00Z"}' > "$PROJECT/threads/t008/status.json"
+  echo "needs-you 2026-12-01T03:00:00Z" > "$PROJECT/threads/t008/report-current"
   mkdir -p "$PROJECT/threads/t005" "$PROJECT/threads/.deleted/t006"
   echo '{"id":"t006","title":"片付けた","terminal":"t906"}' > "$PROJECT/threads/.deleted/t006/thread.json"
   live_terminal t906 working
@@ -9908,20 +9983,24 @@ test_pj_ls_json_lists_threads_with_tabs() {
   local out
   out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
   eq "$(jq -Scn --arg p "$PROJECT" '{version: 1, project: $p, umbrella: "ishiyu/demo#5 通知を届ける", watch: "\($p)/threads",
-    tabs: {"要対応": 1, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
+    tabs: {"要対応": 2, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
       {id: "t002", title: "題 t002", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "許可待ち", terminal: "t902",
        status: "blocked", summary: "", report: null, question: "どちらで進めるか",
-       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n", choices: []},
+       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n", choices: [], questionPending: false},
+      {id: "t008", title: "題 t008", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "あなた待ち", terminal: "t908",
+       status: "idle", summary: "聞きたいことがある",
+       report: {status: "needs-you", at: "2026-12-01T03:00:00Z", summary: "聞きたいことがある", detail: null, contextTokens: null},
+       question: null, questionText: null, choices: null, questionPending: true},
       {id: "t007", title: "題 t007", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t907",
-       status: "working", summary: "", report: null, question: null, questionText: null, choices: null},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false},
       {id: "t001", title: "題 t001", model: "opus", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t901",
-       status: "working", summary: "", report: null, question: null, questionText: null, choices: null},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false},
       {id: "t004", title: "題 t004", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "報告済み", terminal: "t904",
        status: "idle", summary: "終えた",
-       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null, choices: null},
+       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null, choices: null, questionPending: false},
       {id: "t003", title: "題 t003", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "停止", terminal: null,
        status: null, summary: "最後の報告 done: 直した",
-       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null, choices: null}]}')" \
+       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null, choices: null, questionPending: false}]}')" \
     "$(jq -Sc . <<<"$out")" "pj ls --json"
   logged '["hc","ls","--json"]'
   not_logged '"get","t905"'
@@ -9948,6 +10027,32 @@ test_pj_ls_without_threads_does_not_ask_host() {
   local out
   out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
   eq '[{"要対応":0,"作業中":0,"待ち":0,"対応完了":0},[]]' "$(jq -c '[.tabs, .threads]' <<<"$out")" "thread の無い一覧"
+  not_logged '"hc"'
+}
+
+# host は環境ではなく project.json の host で選ぶ。thread の terminal の番号は project を開いた host のものなので、別の host の
+# terminal（ここでは Tern の pane）の中で読んでも、記録された host に問い合わせる。host を読めなければ理由の 1 行で失敗する。
+# 同じ読み方の pj status も同じく選ぶ
+test_pj_ls_selects_host_of_project() {
+  make_project '.host = "herdr"'
+  pj_thread t001 t901
+  live_terminal t901 working
+  local out
+  out="$(TERN_PANE=7 pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq "t001 working" "$(jq -r '.threads[] | "\(.id) \(.status)"' <<<"$out")" "記録された host から読んだ行"
+  logged '["hc","ls","--json"]'
+  : > "$STUB_LOG"
+  out="$(STUB_LOG_FD9='' TERN_PANE=7 "$BIN/pj" status "$PROJECT" --peek)" || ng "pj status が失敗"
+  [[ "$out" == *"t001 作業中 題 t001"* ]] || ng "pj status が記録された host から読んでいない: $out"
+  logged '["hc","ls","--json"]'
+  jq '.host = ""' "$PROJECT/project.json" > "$T/project.json" && mv "$T/project.json" "$PROJECT/project.json"
+  : > "$STUB_LOG"
+  fails pj_ls "$PROJECT" --json
+  eq "project.json を読めません: $PROJECT/project.json の host が空でない文字列ではありません: \"\"" "$ERR" "host を読めない理由"
+  not_logged '"hc"'
+  echo '{"name":' > "$PROJECT/project.json"
+  fails pj_ls "$PROJECT" --json
+  [[ "$ERR" == "project.json を読めません: "* ]] || ng "JSON として読めない project.json の理由にファイルの名前が無い: $ERR"
   not_logged '"hc"'
 }
 
@@ -10263,6 +10368,47 @@ test_core_does_not_know_hc() {
   eq "" "$found" "Tern のコマンドを起動するか Tern の環境変数を読む中核の bash"
 }
 
+# host の実装（host/src/<名前>/）が中核を実行時に import するのは lib/host-api.ts だけにする。中核の部品のファイルを動かしたり
+# 名前を変えたりしたときに、実装が黙って壊れないように。中核の lib/host.ts からは import type {…} from で型だけを読む
+# （実行時に読むと、lib/host.ts が実装を読み込む途中で循環する）。host/tests/ は見ない（agent の実装の検査も src/ だけを見る）
+test_host_imports_core_only_through_host_api() {
+  local found file host_files=()
+  # bash 3.2 に ** が無いので find で集める
+  while IFS= read -r file; do host_files+=("$file"); done < <(find "$BIN/../../../host/src" -name '*.ts' -type f)
+  [[ " ${host_files[*]} " == *"/host/src/herdr/host.ts "* && " ${host_files[*]} " == *"/host/src/tern/host.ts "* ]] ||
+    ng "検査する host の実装に herdr/host.ts・tern/host.ts が無い: ${host_files[*]}"
+  # import {…} from が複数行にまたがるので、行ではなくファイル全体から集める
+  found="$(bun -e '
+    const { readFileSync } = require("node:fs");
+    const { dirname, resolve } = require("node:path");
+    const [core, ...files] = process.argv.slice(1).map((p) => resolve(p));
+    const api = `${core}/src/lib/host-api.ts`;
+    const forms = [
+      /\b(import|export)\s+(type\s+)?([^;"'\''`]*?)\bfrom\s*["'\'']([^"'\'']+)["'\'']/g,
+      /\bimport\s*["'\'']([^"'\'']+)["'\'']/g,
+      /\b(?:import|require)\s*\(\s*["'\'']([^"'\'']+)["'\'']\s*\)/g,
+    ];
+    let apiImports = 0;
+    for (const file of files) {
+      const code = readFileSync(file, "utf8").split("\n").filter((line) => !/^\s*\/\//.test(line)).join("\n");
+      for (const [i, form] of forms.entries()) {
+        for (const m of code.matchAll(form)) {
+          const spec = i === 0 ? m[4] : m[1];
+          if (!spec.startsWith(".")) continue;
+          const target = resolve(dirname(file), spec);
+          if (target === api) apiImports++;
+          if (!target.startsWith(`${core}/`) || target === api) continue;
+          if (i === 0 && m[1] === "import" && m[2] !== undefined && m[3].trimStart().startsWith("{")) continue;
+          console.log(`${file}: ${m[0].replace(/\s+/g, " ")}`);
+        }
+      }
+    }
+    // 正規表現が何も拾わなくなる壊れ方で、違反が無いように見えないように
+    if (apiImports === 0) console.log("lib/host-api.ts を import する host の実装が 1 つも見つからない");
+    ' "$BIN/../.." "${host_files[@]}")" || ng "host の実装の import を集められない"
+  eq "" "$found" "lib/host-api.ts のほかの中核を実行時に import する host の実装"
+}
+
 # 中核は thread と coordinator の中で動く agent（Claude Code）の実装を持たない。実装は中核の外（agent/src/claude/）に置き、中核は
 # agent/agents.json の登録から読み込む（lib/agent/agent.ts）。omp で動かすときに、中核を変えずに実装を足せば済むように。
 # 実装が中核を実行時に import するのは lib/agent-api.ts だけにする。中核の部品のファイルを動かしたときに、実装が黙って壊れないように。
@@ -10274,7 +10420,7 @@ test_core_has_no_agent_implementation() {
   for file in lib/agent/agent.ts lib/agent-api.ts lib/host.ts; do
     [[ " ${ts_files[*]} " == *" $BIN/../$file "* ]] || ng "検査する TS のファイルに $file が無い: ${ts_files[*]}"
   done
-  found="$(grep -nE 'agent/src/' "${ts_files[@]}" "$BIN"/../cloud-watch/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  found="$(grep -nE 'agent/src/' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "agent の実装を参照する中核の TS"
   [[ ! -e "$BIN/../lib/agent/claude-code" ]] || ng "中核に agent の実装の置き場 lib/agent/claude-code が残っている"
   # 会話の記録・設定フォルダ・hook の入力の知識
@@ -10294,6 +10440,25 @@ test_core_has_no_agent_implementation() {
   found="$(grep -nE "[\"'\`]claude[\"'\`]|\"--settings\"|\"--resume\"|\"--session-id\"|\"--continue\"|--append-system-prompt|UserPromptSubmit|SessionStart|PINNED_OPUS|UNUSED_TOOLS|ANTHROPIC_|\"--effort\"|--plugin-dir|disableClaudeAiConnectors|autoMemoryEnabled|promptSuggestionEnabled|[\"'\`]haiku[\"'\`]|plugin list|--json-schema|--max-budget-usd|DEVFLOW_SCAN_RESULT" "${ts_files[@]}" |
     grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核にある Claude Code の起動と hook の登録の知識"
+  # prompt・command の雛形と中核の TS の文に、Claude Code の語を書かない。agent の名前・ツール・機能に触れる所は、雛形は
+  # {agent:<キー>} の印、TS は agentTerms.<キー> で agent の実装（agent/src/claude/terms.ts）から差し込む。印と agentTerms のキーの名前
+  # （scratchpad など）は語の表の項目の名前なので、除いてから探す
+  local agent_words='claude|Claude|CLAUDE|Skill ツール|ToolSearch|run_in_background|TaskStop|subagent|scratchpad|auto-memory|auto_memory|EnterWorktree|\$ARGUMENTS|pj:|/clear|/exit|haiku|sonnet|opus'
+  local template_files=()
+  while IFS= read -r file; do template_files+=("$file"); done < <(find "$BIN/../prompts" -name '*.md' -type f; find "$BIN/../templates" -type f)
+  for file in prompts/thread.md prompts/coordinator.md prompts/commands/clear.md; do
+    [[ " ${template_files[*]} " == *" $BIN/../$file "* ]] || ng "検査する雛形に $file が無い: ${template_files[*]}"
+  done
+  # dot-claude は user の repo の名前で、Claude Code の語ではない（coordinator.md の質問の見出しを読む retrospective の置き場）
+  found="$(awk '{ gsub(/\{agent:[^{}]*\}/, ""); gsub(/dot-claude/, ""); print FILENAME ":" FNR ":" $0 }' "${template_files[@]}" | grep -E "^[^:]+:[0-9]+:.*($agent_words)" || true)"
+  eq "" "$found" "prompt と雛形にある Claude Code の語"
+  found="$(grep -nE "$agent_words" "${ts_files[@]}" |
+    grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*|/\*)' |
+    awk '{ line = $0; gsub(/agentTerms\.[A-Za-z]+/, "", line); print line }' |
+    grep -E "$agent_words" |
+    # AgentTerms の型のキーの名前（値は agent の実装が持つ）
+    grep -vE '^[^:]*/lib/agent/agent\.ts:[0-9]+:  scratchpad: string;$' || true)"
+  eq "" "$found" "中核の TS の文にある Claude Code の語"
   # bash の入口
   local name bash_files=()
   for file in "$BIN"/*; do
@@ -10340,35 +10505,95 @@ test_core_has_no_agent_implementation() {
   eq "" "$found" "lib/agent-api.ts のほかの中核を実行時に import する agent の実装"
 }
 
+# 中核は claude.ai のクラウドのセッションの知識を持たない。見張りの部品は中核の外（monitor/src/claude-cloud/）に置き、中核は
+# monitor/monitors.json の登録から読み込む（lib/monitor.ts）。部品が中核を実行時に import するのは lib/monitor-api.ts だけにする。
+# 中核の部品のファイルを動かしたときに、部品が黙って壊れないように。コメントの行は数えない（中核のコメントは部品の置き場を指す）
+test_core_has_no_cloud_monitor() {
+  local found file ts_files=() monitor_files=() leftovers=()
+  # bash 3.2 に ** が無いので find で集める
+  while IFS= read -r file; do ts_files+=("$file"); done < <(find "$BIN" -maxdepth 1 -name '*.ts' -type f; find "$BIN/../lib" -name '*.ts' -type f)
+  for file in open.ts pr-watch.ts ../lib/monitor.ts ../lib/monitor-api.ts; do
+    [[ " ${ts_files[*]} " == *" $BIN/$file "* ]] || ng "検査する TS のファイルに $file が無い: ${ts_files[*]}"
+  done
+  found="$(grep -nE 'cloud-watch|cloudHub|CLOUD_HUB|cloud-notice|cloud-session-hub' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "中核の TS にあるクラウドのセッションの知識"
+  # 報告の遅れと止まりの知らせは監視の部品 overdue（monitor/src/overdue/）が持ち、中核の見張りは登録から回すだけ
+  found="$(grep -nE 'overdue-notified|stall-notified|checkOverdue|checkStalled' "$BIN/watch.ts" | grep -vE '^[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "中核の見張りに残った報告の遅れと止まりの知らせ"
+  # フォルダの有無ではなく中のファイルを見る。git mv の後の手元には空のフォルダが残る（git は空のフォルダを持たない）
+  [[ ! -d "$BIN/../cloud-watch" || -z "$(find "$BIN/../cloud-watch" -type f)" ]] || ng "中核にクラウドのセッションの常駐の置き場 cloud-watch/ のファイルが残っている"
+  for file in "$BIN"/cloud-*; do
+    [[ -e "$file" ]] && leftovers+=("$file")
+  done
+  eq "" "${leftovers[*]:-}" "中核の bin/ に残ったクラウドのセッションのファイル"
+  # 監視の部品が import する中核のファイル。import {…} from が複数行にまたがるので、行ではなくファイル全体から集める。
+  # 許すのは lib/monitor-api.ts と、型だけを読む import type {…} from（実行時に読まない）。入口（cloud-watch.mjs と拡張子の無い
+  # cloud-notice）も見る。入口から中核を直接 import しても見落とさないように
+  while IFS= read -r file; do monitor_files+=("$file"); done < <(find "$BIN/../../../monitor/src" -type f \( -name '*.ts' -o -name '*.mjs' -o ! -name '*.*' \))
+  for file in claude-cloud/monitor.ts claude-cloud/cloud-notice.ts claude-cloud/cloud-watch.mjs claude-cloud/cloud-notice overdue/monitor.ts; do
+    [[ " ${monitor_files[*]} " == *"/monitor/src/$file "* ]] || ng "検査する監視の部品に $file が無い: ${monitor_files[*]}"
+  done
+  found="$(bun -e '
+    const { readFileSync } = require("node:fs");
+    const { dirname, resolve } = require("node:path");
+    const [core, ...files] = process.argv.slice(1).map((p) => resolve(p));
+    const api = `${core}/src/lib/monitor-api.ts`;
+    const forms = [
+      /\b(import|export)\s+(type\s+)?([^;"'\''`]*?)\bfrom\s*["'\'']([^"'\'']+)["'\'']/g,
+      /\bimport\s*["'\'']([^"'\'']+)["'\'']/g,
+      /\b(?:import|require)\s*\(\s*["'\'']([^"'\'']+)["'\'']\s*\)/g,
+    ];
+    let apiImports = 0;
+    for (const file of files) {
+      const code = readFileSync(file, "utf8").split("\n").filter((line) => !/^\s*\/\//.test(line)).join("\n");
+      for (const [i, form] of forms.entries()) {
+        for (const m of code.matchAll(form)) {
+          const spec = i === 0 ? m[4] : m[1];
+          if (!spec.startsWith(".")) continue;
+          const target = resolve(dirname(file), spec);
+          if (target === api) apiImports++;
+          if (!target.startsWith(`${core}/`) || target === api) continue;
+          if (i === 0 && m[1] === "import" && m[2] !== undefined && m[3].trimStart().startsWith("{")) continue;
+          console.log(`${file}: ${m[0].replace(/\s+/g, " ")}`);
+        }
+      }
+    }
+    // 正規表現が何も拾わなくなる壊れ方で、違反が無いように見えないように
+    if (apiImports === 0) console.log("lib/monitor-api.ts を import する監視の部品が 1 つも見つからない");
+    ' "$BIN/../.." "${monitor_files[@]}")" || ng "監視の部品の import を集められない"
+  eq "" "$found" "lib/monitor-api.ts のほかの中核を実行時に import する監視の部品"
+}
+
 # --- TS のコマンドの共通の部品（lib/cli.ts の usage・reject と、lib/project-config.ts の isFileOrThrow）
 
 # 引数なしで呼んだときの usage の文字と終了コードは、部品を lib/cli.ts にまとめる前（6320be5）と同じ。
 # resend-reports だけは終了コードが 2（呼び出し元の watch・report は終了コードを見ない）
 test_ts_commands_keep_usage_text_and_exit_code() {
-  local name expected code
-  while IFS="@" read -r name code expected; do
-    "$BIN/$name" 2> "$T/err" > /dev/null
+  local command name expected code
+  while IFS="@" read -r command code expected; do
+    name="${command##*/}"
+    "$command" 2> "$T/err" > /dev/null
     eq "$code" "$?" "$name の usage の終了コード"
     eq "$(printf '%b' "$expected")" "$(cat "$T/err")" "$name の usage"
   done <<EOF
-describe@1@usage: $BIN/describe <project のフォルダ> <何を扱う project かを 1 行で>\n       $BIN/describe <project のフォルダ> --clear
-umbrella@1@usage: $BIN/umbrella <project のフォルダ> <owner/repo#番号 | issue の URL>\n       $BIN/umbrella <project のフォルダ> --clear
-connectors@1@usage: $BIN/connectors <project のフォルダ> [on | off]
-ask@1@usage: $BIN/ask <project のフォルダ> <題名> <質問のファイル>
-close-question@1@usage: $BIN/close-question <project のフォルダ> <thread の id> (<結末> | --answer <thread に送った本文>)
-memory@1@usage: $BIN/memory <project のフォルダ> (archive <名前>... | summary <名前> <新しい要約>... | apply (all | <番号> | <番号>-<番号>)... [--except <番号>...] | apply none | check | long)
-next-actions@1@usage: $BIN/next-actions <project のフォルダ>
-report@1@usage: $BIN/report <done|blocked|needs-you|waiting> <要約> [--within <分>] [--detail-file <Markdown のファイル>]\n  --within は waiting のときだけ必須（完了見込みまでの分数）\n  --detail-file は done のときは必須（見出し「確認した根拠」「前提との食い違い」の欄が要る）
-projects@1@usage: $BIN/projects <自分の project のフォルダ>
-thread-count@1@usage: $BIN/thread-count <自分の project のフォルダ> [日数（1〜366。既定 14）]
-resend-reports@2@usage: $BIN/resend-reports <project のフォルダ> [<thread の id>]
-overview@1@usage: $BIN/overview <project のフォルダ>
-umbrella-status@1@usage: $BIN/umbrella-status <project のフォルダ>
-message@1@usage: $BIN/message <project のフォルダ> <thread の id> [--chrome] (<本文> | --file <本文のファイル>)
-relay@1@usage: $BIN/relay <送り元の project のフォルダ> <送り先の project のフォルダ> (<本文> | --file <本文のファイル>) [--attach <ファイルかフォルダの絶対パス>]...
-relay-received@1@usage: $BIN/relay-received <自分の project のフォルダ> <送り元の project のフォルダ> <回送 id> <何の依頼として受け取り、どう進めるかを 1 行で>
-cloud-notice@2@usage: $BIN/cloud-notice <project のフォルダ> [<知らせの 1 件>...]
-cleanup@1@usage: $BIN/cleanup <project のフォルダ> [<thread の id>...]\n       $BIN/cleanup <project のフォルダ> --verbose\n       $BIN/cleanup <project のフォルダ> --merged\n       $BIN/cleanup <project のフォルダ> --discard-unmerged <thread の id>...\n       $BIN/cleanup <project のフォルダ> --deleted [<thread の id>...]
+$BIN/describe@1@usage: $BIN/describe <project のフォルダ> <何を扱う project かを 1 行で>\n       $BIN/describe <project のフォルダ> --clear
+$BIN/umbrella@1@usage: $BIN/umbrella <project のフォルダ> <owner/repo#番号 | issue の URL>\n       $BIN/umbrella <project のフォルダ> --clear
+$BIN/connectors@1@usage: $BIN/connectors <project のフォルダ> [on | off]
+$BIN/ask@1@usage: $BIN/ask <project のフォルダ> <題名> <質問のファイル>
+$BIN/close-question@1@usage: $BIN/close-question <project のフォルダ> <thread の id> (<結末> | --answer <thread に送った本文>)
+$BIN/memory@1@usage: $BIN/memory <project のフォルダ> (archive <名前>... | summary <名前> <新しい要約>... | apply (all | <番号> | <番号>-<番号>)... [--except <番号>...] | apply none | check | long)
+$BIN/next-actions@1@usage: $BIN/next-actions <project のフォルダ>
+$BIN/report@1@usage: $BIN/report <done|blocked|needs-you|waiting> <要約> [--within <分>] [--detail-file <Markdown のファイル>]\n  --within は waiting のときだけ必須（完了見込みまでの分数）\n  --detail-file は done のときは必須（見出し「確認した根拠」「前提との食い違い」の欄が要る）
+$BIN/projects@1@usage: $BIN/projects <自分の project のフォルダ>
+$BIN/thread-count@1@usage: $BIN/thread-count <自分の project のフォルダ> [日数（1〜366。既定 14）]
+$BIN/resend-reports@2@usage: $BIN/resend-reports <project のフォルダ> [<thread の id>]
+$BIN/overview@1@usage: $BIN/overview <project のフォルダ>
+$BIN/umbrella-status@1@usage: $BIN/umbrella-status <project のフォルダ>
+$BIN/message@1@usage: $BIN/message <project のフォルダ> <thread の id> [--chrome] (<本文> | --file <本文のファイル>)
+$BIN/relay@1@usage: $BIN/relay <送り元の project のフォルダ> <送り先の project のフォルダ> (<本文> | --file <本文のファイル>) [--attach <ファイルかフォルダの絶対パス>]...
+$BIN/relay-received@1@usage: $BIN/relay-received <自分の project のフォルダ> <送り元の project のフォルダ> <回送 id> <何の依頼として受け取り、どう進めるかを 1 行で>
+$CLOUD/cloud-notice@2@usage: $CLOUD/cloud-notice <project のフォルダ> [<知らせの 1 件>...]
+$BIN/cleanup@1@usage: $BIN/cleanup <project のフォルダ> [<thread の id>...]\n       $BIN/cleanup <project のフォルダ> --verbose\n       $BIN/cleanup <project のフォルダ> --merged\n       $BIN/cleanup <project のフォルダ> --discard-unmerged <thread の id>...\n       $BIN/cleanup <project のフォルダ> --deleted [<thread の id>...]
 EOF
 }
 
@@ -10383,13 +10608,14 @@ test_ts_commands_report_unreadable_project_json_in_one_line() {
   # 権限を戻さないと、setup の後始末（rm -rf）がフォルダの中を消せない
   trap 'chmod 755 "$T/locked"; rm -rf "$T"' EXIT
   local args argv name code lines
-  for args in "describe|1|説明" "umbrella|1|me/demo#1" "connectors|1" "ask|1|題名|$T/question.md" "close-question|1|t001|結末" \
-    "memory|1|check" "next-actions|1" "overview|1" "umbrella-status|1" "projects|1" "thread-count|1" "resend-reports|1" \
-    "message|1|t001|本文" "relay|1|$T|本文" "relay-received|1|$T|20261113T053012Z|進めます" "cloud-notice|2"; do
+  for args in "$BIN/describe|1|説明" "$BIN/umbrella|1|me/demo#1" "$BIN/connectors|1" "$BIN/ask|1|題名|$T/question.md" \
+    "$BIN/close-question|1|t001|結末" "$BIN/memory|1|check" "$BIN/next-actions|1" "$BIN/overview|1" "$BIN/umbrella-status|1" \
+    "$BIN/projects|1" "$BIN/thread-count|1" "$BIN/resend-reports|1" "$BIN/message|1|t001|本文" "$BIN/relay|1|$T|本文" \
+    "$BIN/relay-received|1|$T|20261113T053012Z|進めます" "$CLOUD/cloud-notice|2"; do
     IFS='|' read -ra argv <<< "$args"
-    name="${argv[0]}"
+    name="${argv[0]##*/}"
     code="${argv[1]}"
-    "$BIN/$name" "$locked" "${argv[@]:2}" 2> "$T/err" > /dev/null
+    "${argv[0]}" "$locked" "${argv[@]:2}" 2> "$T/err" > /dev/null
     eq "$code" "$?" "$name の終了コード"
     lines="$(wc -l < "$T/err" | tr -d ' ')"
     eq 1 "$lines" "$name の stderr の行数（$(cat "$T/err")）"

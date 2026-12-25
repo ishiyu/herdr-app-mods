@@ -12,7 +12,7 @@
 //        relay <送り元の project のフォルダ> <送り先の project のフォルダ> --file <本文のファイル> [--attach <絶対パス>]...
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, type Stats } from "node:fs";
 import { resolve } from "node:path";
-import { isAgentWith, pointsToAgentScratch, sendKeepingDraft } from "../lib/agent/agent.ts";
+import { agentTerms, isAgentWith, pointsToAgentScratch, sendKeepingDraft } from "../lib/agent/agent.ts";
 import { isEnvName, scanDir } from "../lib/attach-scan.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
@@ -237,7 +237,7 @@ function main(args: string[]): number {
   const stale = staleLines(replacePaths(text, attaches, "/relays"), sourceDir, process.env.HOME ?? "", process.getuid!());
   if (stale.length > 0) {
     reject(
-      "本文が、送り元の thread のフォルダか Claude の一時フォルダ（scratchpad）を指しています。どちらも thread の片付けで消えるので、送り先で読めなくなります:\n" +
+      `本文が、送り元の thread のフォルダか ${agentTerms.brand} の一時フォルダ（${agentTerms.scratchpad}）を指しています。どちらも thread の片付けで消えるので、送り先で読めなくなります:\n` +
         stale.map((line) => `  ${head(line, 200)}\n`).join("") +
         "そのファイル（かフォルダ）を --attach <本文に書いたのと同じ絶対パス> で添えて送り直してください。本文の同じパスは、送り先に写したパスに置き換わります。何も送っていません。",
     );

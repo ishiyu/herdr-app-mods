@@ -14,7 +14,9 @@
   - `node --test tui/tests/*.test.ts`
   - `bun test host/tests`（host の実装。`host/src/<名前>/`）
   - `bun test agent/tests`（agent の実装。`agent/src/<名前>/`）
+  - `bun test monitor/tests`（監視の部品の実装。`monitor/src/<名前>/`）
 - 中核の bin の TypeScript の型の検査: `pnpm -C core install` の後に `pnpm -C core typecheck`
 - 一覧の画面（`tui/`）の型の検査: `pnpm -C tui install` の後に `pnpm -C tui typecheck`
 - host の実装（`host/`）の型の検査: `pnpm -C host install` の後に `pnpm -C host typecheck`
 - agent の実装（`agent/`）の型の検査: `pnpm -C agent install` の後に `pnpm -C agent typecheck`
+- 監視の部品（`monitor/`）の型の検査: `pnpm -C monitor install` の後に `pnpm -C monitor typecheck`

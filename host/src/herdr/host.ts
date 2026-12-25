@@ -1,7 +1,8 @@
 // host の約束（core/src/lib/host.ts の HostDriver）の hc 版。中核は host/hosts.json の登録からこの module の default を読み込む。
 // 各関数の約束は HostDriver の説明のとおりで、ここには hc での実現の仕方だけを書く。
 // 失敗の理由は hc が stderr に出したものをそのまま通す（呼び出し側が捨てると決めた所だけ捨てる）。
-// 中核の host.ts は型だけを import する。実行時に import すると、中核の host.ts がこの module を読み込む途中で循環する
+// 中核の host.ts は型だけを import する。実行時に import すると、中核の host.ts がこの module を読み込む途中で循環する。
+// 中核の部品を実行時に import するのは core/src/lib/host-api.ts だけにする（中核の部品のファイルが動いても黙って壊れないように）
 import { type ChildProcess, type ChildProcessByStdio, spawn, spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { constants } from "node:os";
@@ -9,9 +10,8 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { CHILD_MAX_BUFFER, spawnFailure } from "../../../core/src/lib/child-process.ts";
+import { CHILD_MAX_BUFFER, jqRawOrEmpty, spawnFailure } from "../../../core/src/lib/host-api.ts";
 import type { HostCaptured, HostDone, HostDriver, HostFailure, ListTerminal, TerminalsRead } from "../../../core/src/lib/host.ts";
-import { jqRawOrEmpty } from "../../../core/src/lib/jq.ts";
 
 const HOST_SESSION_LABEL = "thread.session";
 

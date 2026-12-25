@@ -1,4 +1,4 @@
-// 読む先が workers の知らせの常駐（bin/cloud-watch.mjs）を、使い捨ての Workers の相手に繋いで通しで確かめる。相手は Bun.serve で
+// 読む先が workers の知らせの常駐（src/claude-cloud/cloud-watch.mjs）を、使い捨ての Workers の相手に繋いで通しで確かめる。相手は Bun.serve で
 // 立てる（Bun 固有の API はテストの中だけで使う。tsconfig の対象外にするため .mjs にしている）。トークンは PATH の先頭に置いた
 // 偽物の security が返し、手元の本物の Workers・Keychain・GitHub には繋がない
 import { test } from "bun:test";
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ENTRY = fileURLToPath(new URL("../src/bin/cloud-watch.mjs", import.meta.url));
+const ENTRY = fileURLToPath(new URL("../src/claude-cloud/cloud-watch.mjs", import.meta.url));
 const TOKEN = "local-token";
 const LAST_SEQ = 5;
 

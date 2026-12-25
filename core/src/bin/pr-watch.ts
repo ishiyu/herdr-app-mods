@@ -28,16 +28,15 @@
 //     （thread の側で初めて見た PR として知らせ直さないため）
 //   - 見つけたら 1 回知らせ、以後は thread の PR と同じ変化を知らせる。CI の失敗は、thread がいないので失敗に変わったら知らせる
 //   - マージ・close を知らせたら prs.json から消す（見つけるのは open の PR だけなので、見つけ直さない）。片付けるものは無い
-//   - マージ・close は、クラウドのセッションの知らせの読む先が workers（lib/cloud-watch-config.ts の cloudWatchSource）で、
-//     Workers（cloud-session-hub。クラウドのセッションと issue の状態を集める）の URL があれば、その issue の表にも書く（postToHub）。
-//     thread の PR は指す issue を控えていないので書かない
+//   - マージ・close は、監視の部品（monitor/monitors.json の登録。lib/monitor.ts）の onOutsidePrsClosed にも渡す。
+//     thread の PR は指す issue を控えていないので渡さない
 //
 // gh は GitHub の repo ごとに 1 回だけ呼ぶ（PR の無い push 済みのブランチと、終わっていない PR と、thread の外の PR を探す
 // open の PR・umbrella の配下をまとめて 1 つの GraphQL で引く）。見るものが無ければ gh を呼ばない。push しない repo
 // （thread のブランチを coordinator がローカルで取り込む repo）で umbrella も無ければ git だけで終わる。
 //
-// 書くファイルの形（prs.json は jq -c と同じ空白の無い 1 行、cloud-hub-pending は 1 行に 1 件）と、gh・cleanup・
-// security・curl の呼び方は、取り込む前から動いている見張りが同じ名前で呼び続ける間も変えない。
+// 書くファイルの形（prs.json は jq -c と同じ空白の無い 1 行）と、gh・cleanup の呼び方は、取り込む前から動いている見張りが
+// 同じ名前で呼び続ける間も変えない。
 // pr-notice-pending は 1 行に JSON の文字列で 1 件（読み書きは pr-watch だけ。前の形の控えも読む。parsePendingNotes）。
 // 入口は拡張子の無い pr-watch（見張りがパスを名前で指す）で、import されたら動く。
 //
@@ -48,13 +47,14 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { isAgentWith, sendKeepingDraft } from "../lib/agent/agent.ts";
+import { agentTerms } from "../lib/agent/agent.ts";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { usage } from "../lib/cli.ts";
-import { CLOUD_HUB_KEYCHAIN, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
+import { sendToCoordinator } from "../lib/coordinator-send.ts";
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
 import { useHostOf } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
+import { tellOutsidePrsClosed, type OutsidePrClosed } from "../lib/monitor.ts";
 import { appendNotices } from "../lib/notices.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { writeLine } from "../lib/report-mark.ts";
@@ -150,7 +150,7 @@ function threadEvents(
     const mergedNow = o.state === "MERGED" && q.state !== "MERGED";
     const dequeued = o.state === "OPEN" && !truthy(o.queued) && q.queued === true;
     if (mergedNow && !truthy(q.cleanupOnMerge)) {
-      if (o.viaWeb !== false) notes.push(`${pr}がマージされた（${who}は残っている。片付けは user の /pj:merged か引き継ぎのとき）`);
+      if (o.viaWeb !== false) notes.push(`${pr}がマージされた（${who}は残っている。片付けは user の ${agentTerms.typedCommand("merged")} か引き継ぎのとき）`);
     } else if (o.state === "CLOSED" && q.state !== "CLOSED") {
       notes.push(`${pr}がマージされずに close された（${who}は残っている）`);
     } else if (o.state === "OPEN" && truthy(o.queued) && q.queued !== true && !truthy(q.cleanupOnMerge)) {
@@ -176,16 +176,12 @@ function threadEvents(
   };
 }
 
-// Workers の POST /v1/events の本文。kind は Workers が必ず求める欄で、issue の表の closed には使われない。
-// umbrella の配下の issue を指す PR は実装の PR なので impl にする
-type HubBody = { kind: "impl"; stage: "merged" | "closed"; repo: string; issue: number; pr: unknown };
-
 // thread の外の PR（<project>/prs.json）の threadEvents。見つけた PR（obs の found）は 1 回知らせ、マージ・close を知らせたら消す。
-// マージ・close は、Workers の issue の表に書く本文も返す
-function projectEvents(before: PrRecord[], obs: Observed[]): { prs: PrRecord[] | null; notes: string[]; hub: HubBody[] } {
+// マージ・close は、監視の部品に渡す出来事も返す（指す issue が数で、repo が取れるものだけ）
+function projectEvents(before: PrRecord[], obs: Observed[]): { prs: PrRecord[] | null; notes: string[]; closed: OutsidePrClosed[] } {
   const prs = [...before];
   const notes: string[] = [];
-  const hub: HubBody[] = [];
+  const closedPrs: OutsidePrClosed[] = [];
   for (const o of obs) {
     const i = indexOf(prs, o);
     const q: PrRecord = i === -1 ? {} : prs[i];
@@ -214,14 +210,14 @@ function projectEvents(before: PrRecord[], obs: Observed[]): { prs: PrRecord[] |
     }
     const repo = ghRepoOf(n.url);
     if (closed && typeof n.issue === "number" && repo !== null) {
-      hub.push({ kind: "impl", stage: o.state === "MERGED" ? "merged" : "closed", repo, issue: n.issue, pr: n.number });
+      closedPrs.push({ repo, issue: n.issue, pr: n.number, merged: o.state === "MERGED" });
     }
     if (closed) {
       if (i !== -1) prs.splice(i, 1);
     } else if (i === -1) prs.push(n);
     else prs[i] = n;
   }
-  return { prs: isDeepStrictEqual(prs, before) ? null : prs, notes, hub };
+  return { prs: isDeepStrictEqual(prs, before) ? null : prs, notes, closed: closedPrs };
 }
 
 // prs.json を読む。無ければ空。JSON でない・prs がオブジェクトの配列でなければ投げる
@@ -575,7 +571,7 @@ function main(args: string[]): number {
     if (events.pending.length > 0) cleanMerged(thread.dir, events.pending.join("・"));
   }
 
-  const hubBodies: HubBody[] = [];
+  const closedOutside: OutsidePrClosed[] = [];
   if (outsideObs.length > 0) {
     let events: ReturnType<typeof projectEvents> | null = null;
     try {
@@ -586,18 +582,13 @@ function main(args: string[]): number {
     if (events !== null) {
       if (events.prs !== null) writePrs(projectDir, { prs: events.prs });
       notes.push(...events.notes);
-      hubBodies.push(...events.hub);
+      closedOutside.push(...events.closed);
     }
   }
 
-  // thread の外の PR のマージ・close を、Workers（cloud-session-hub）の issue の表に書く（user が決めた。クラウドのセッションの
-  // 状態の一覧で、issue が閉じたことまで見えるように）。読む先が workers でない（既定の github）か、Workers の URL が無い Mac では
-  // 書かない（読む先を github にした Mac は Workers を知らない）。判定の時間（POLL_SEC など）の誤りでは書くのをやめない。
-  // 読む先の値の誤り・設定を読めないときは、cloudWatchSource が理由を出して null を返すので書かない
-  if (cloudWatchSource() === "workers") {
-    const url = cloudHubUrl();
-    if (url !== null) postToHub(projectDir, url, hubBodies);
-  }
+  // thread の外の PR のマージ・close を監視の部品に渡す。閉じた PR が無い呼び出しでも空の並びで毎回渡す（部品が前の呼び出しで
+  // 扱えなかった分をやり直す機会にするため）。登録を読めない・部品が投げても、PR の知らせは続ける
+  tellOutsidePrsClosed(projectDir, closedOutside);
 
   // 送れなかった前の知らせを先に置く
   if (isFileOrThrow(pendingFile)) notes.unshift(...parsePendingNotes(readFileSync(pendingFile, "utf8")));
@@ -605,12 +596,9 @@ function main(args: string[]): number {
   // 改行を含めない。複数行は Claude Code が貼り付けた文（<pasted_content>）として包む
   const text = notes.join(" / ").replaceAll("\n", " ");
   // 送り手の印（<hc from>）で包まず、目印で始まる入力にする
-  const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
   if (
-    coordinator !== "" &&
-    isAgentWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running" &&
-    sendKeepingDraft(
-      coordinator,
+    sendToCoordinator(
+      projectDir,
       `${PR_TAG} 見張りが PR の変化を見つけました。user の指示ではありません。次を user に 1 回で短く伝えてください（thread の片付けや thread への送信は、user に頼まれるまでしない。この会話で自分が取り込んだかマージした PR の「マージされた」は伝えず（片付けの結果は伝える）、変化がそれだけなら「.」だけを返す）: ${text}`,
     )
   ) {
@@ -669,54 +657,6 @@ function runCleanup(projectDir: string, id: string): { code: number; out: string
   } finally {
     if (dir !== null) rmSync(dir, { recursive: true, force: true });
   }
-}
-
-// 控えからはもう消したので、書けなかった本文（Workers に届かない・Keychain を読めない）は cloud-hub-pending に残して次の呼び出しで
-// 書き直す。断られた本文（400・413。形が違う）は書き直しても通らないので、理由を出して捨てる。
-// トークンは引数に載せず（ps に出る）、curl の -H @- で stdin から渡す。fetch にしないのは、時間切れと状態の読み方を curl の
-// --max-time と -w に任せたまま、テストの偽物の curl・security で書き込みを確かめるため
-function postToHub(projectDir: string, url: string, newBodies: HubBody[]): void {
-  const pendingFile = `${projectDir}/cloud-hub-pending`;
-  const bodies = [
-    ...(isFileOrThrow(pendingFile) ? readFileSync(pendingFile, "utf8").split("\n").filter((line) => line !== "") : []),
-    ...newBodies.map((body) => JSON.stringify(body)),
-  ];
-  if (bodies.length === 0) return;
-  const failed: string[] = [];
-  const security = spawnSync("security", ["find-generic-password", "-s", CLOUD_HUB_KEYCHAIN, "-w"], {
-    stdio: ["ignore", "pipe", "ignore"],
-    encoding: "utf8",
-    maxBuffer: CHILD_MAX_BUFFER,
-  });
-  const token = spawnFailure(security) === null ? security.stdout.replace(/\n+$/, "") : "";
-  if (token === "") {
-    console.error(
-      `Keychain から Workers の手元用のトークン（サービス名 ${CLOUD_HUB_KEYCHAIN}）を読めないので、マージ・close を Workers に書けませんでした（次の呼び出しで書き直します）`,
-    );
-    failed.push(...bodies);
-  } else {
-    for (const body of bodies) {
-      const curl = spawnSync(
-        "curl",
-        ["-sS", "--max-time", "10", "-H", "@-", "-H", "Content-Type: application/json", "--data-binary", body, "-w", "\n%{http_code}", `${url}/v1/events`],
-        { input: `Authorization: Bearer ${token}\n`, stdio: ["pipe", "pipe", "pipe"], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER },
-      );
-      // 状態は -w が stdout の最後の行に出す。応答の本文はその前の行
-      const stdout = (curl.stdout ?? "").replace(/\n+$/, "");
-      const code = stdout.slice(stdout.lastIndexOf("\n") + 1);
-      const response = stdout.lastIndexOf("\n") === -1 ? "" : stdout.slice(0, stdout.lastIndexOf("\n"));
-      if (/^2..$/.test(code)) continue;
-      if (code === "400" || code === "413") {
-        console.error(`Workers が本文を断ったので、書き直さずに捨てます（${code}）: ${body} → ${response}`);
-        continue;
-      }
-      const out = `${curl.stderr ?? ""}${stdout}`.replace(/\n+$/, "") || (spawnFailure(curl) ?? "");
-      console.error(`マージ・close を Workers に書けませんでした（${code}。次の呼び出しで書き直します）: ${headChars(out, 200)}`);
-      failed.push(body);
-    }
-  }
-  if (failed.length > 0) writeLine(pendingFile, failed.join("\n"));
-  else rmSync(pendingFile, { force: true });
 }
 
 try {

@@ -36,6 +36,25 @@ export function loadRegistered<T>(registry: string, name?: string): T {
   const entries = registeredEntries(registry);
   const entry = name === undefined ? entries[0] : entries.find((e) => e.name === name);
   if (entry === undefined) throw new Error(`登録ファイル ${join(REPO_ROOT, registry)} に ${name} がありません`);
+  return defaultOf<T>(registry, entry);
+}
+
+export type EachRegistered<T> = { name: string; impl: T } | { name: string; error: string };
+
+// 登録ファイルの全部の実装を、登録の順に名前と組にして返す（monitor/monitors.json のように、先頭の 1 つでなく登録した全部を使う
+// 登録ファイルのため）。1 つの読み込み（require の失敗・default の export が無い）が投げても、その実装だけを { name, error } にして
+// 残りを読む（1 つの実装の誤りで、関係の無いほかの実装まで使えなくならないように）。登録ファイルそのものの誤りは全体で投げる
+export function loadEachRegistered<T>(registry: string): EachRegistered<T>[] {
+  return registeredEntries(registry).map((entry) => {
+    try {
+      return { name: entry.name, impl: defaultOf<T>(registry, entry) };
+    } catch (e) {
+      return { name: entry.name, error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+}
+
+function defaultOf<T>(registry: string, entry: RegisteredEntry): T {
   const loaded = require(entry.module) as { default?: unknown };
   if (loaded.default === undefined) {
     throw new Error(`登録ファイル ${join(REPO_ROOT, registry)} の ${entry.name}（${entry.module}）に default の export がありません`);

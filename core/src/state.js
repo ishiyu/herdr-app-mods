@@ -271,6 +271,17 @@ export function hasQuestion(thread) {
   return typeof thread?.question === "string";
 }
 
+// thread が needs-you・blocked を報告してから、coordinator が質問のファイルを書くまでの行（一覧に「質問を準備中」と出す）。
+// 見出しがあなた待ち・行き詰まりで質問の無い行は、terminal が動いていて報告の印が needs-you・blocked の行だけになる
+// （terminal の無い行は、質問が無ければ停止）。3 つの一覧が同じ判定を使うよう、ここにだけ置く
+/**
+ * @param {Pick<Row, "thread" | "group">} row
+ * @returns {boolean}
+ */
+export function isQuestionPending(row) {
+  return !hasQuestion(row.thread) && (row.group === "あなた待ち" || row.group === "行き詰まり");
+}
+
 /**
  * @param {{ question?: unknown }[]} threads
  * @returns {number}

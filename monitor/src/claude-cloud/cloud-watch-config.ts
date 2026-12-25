@@ -1,15 +1,15 @@
-// クラウドのセッション（claude.ai の自動実装など）の知らせの常駐（bin/cloud-watch.mjs）が読む先と、Workers（cloud-session-hub）の URL の
-// 手元の設定と、Workers の手元用のトークンを入れた Keychain のサービス名。open（常駐を起動するか）・pr-watch（マージ・close を
-// Workers に書くか）・常駐（読む先と Workers の URL）の 3 つが同じ読み方で決めるよう、ここの関数だけを使う。
+// クラウドのセッション（claude.ai の自動実装など）の知らせの常駐（cloud-watch.mjs）が読む先と、Workers（cloud-session-hub）の URL の
+// 手元の設定と、Workers の手元用のトークンを入れた Keychain のサービス名。monitor.ts の daemon（open が常駐を起動するか）・
+// onOutsidePrsClosed（pr-watch から渡されたマージ・close を Workers に書くか）・常駐（読む先と Workers の URL）の 3 つが同じ読み方で
+// 決めるよう、ここの関数だけを使う。
 // XDG_CONFIG_HOME を見るのは、テストに手元のファイルを読ませないため。bash の ${X:-…} と同じく空なら既定に戻す。
 // 呼ぶたびに環境から決める（単体テストが 1 つのプロセスで置き場を替えるため）
 import { readFileSync } from "node:fs";
-import { isFileOrThrow } from "./project-config.ts";
-import { trimEndSpaces, trimStartSpaces } from "./text.ts";
+import { isFileOrThrow, trimEndSpaces, trimStartSpaces } from "../../../core/src/lib/monitor-api.ts";
 
 export type CloudWatchSource = "github" | "workers";
 
-// Workers の手元用のトークンを入れた Keychain のサービス名。pr-watch と常駐（cloud-watch/workers.ts）が security で読む
+// Workers の手元用のトークンを入れた Keychain のサービス名。hub.ts と常駐（workers.ts）が security で読む
 export const CLOUD_HUB_KEYCHAIN = "cloud-session-hub";
 
 function configHome(): string {
@@ -17,12 +17,12 @@ function configHome(): string {
 }
 
 // 読む先を選ぶ設定。「SOURCE=github|workers」の行（user が手で書く。無ければ github）。github はクラウドの自動実装が GitHub に残す
-// ラベルと PR を読み、Workers を使わない。workers は Workers から出来事を受け、pr-watch もマージ・close を Workers に書く
+// ラベルと PR を読み、Workers を使わない。workers は Workers から出来事を受け、pr-watch から渡されたマージ・close も Workers に書く（hub.ts）
 export function cloudWatchConfigFile(): string {
   return `${configHome()}/local-projects/cloud-watch.conf`;
 }
 
-// Workers の設定。「URL=https://<host>」の 1 行（user が手で書く）。dot-claude の fire-impl-routine.sh と bin/cloud-watch.mjs も
+// Workers の設定。「URL=https://<host>」の 1 行（user が手で書く）。dot-claude の fire-impl-routine.sh と cloud-watch.mjs も
 // 同じ場所を読む
 export function cloudHubConfigFile(): string {
   return `${configHome()}/cloud-session-hub/config`;

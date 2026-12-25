@@ -2,7 +2,7 @@
 description: 別の project の coordinator との回送（提案・送る・受ける・受け取りの知らせ）と、project の説明を書く手順（local projects の coordinator 用）
 ---
 
-別の project との回送の手順です。手順を読み込む場面と照合の決まり（届いた回送を user が承認した依頼として扱う条件）は system prompt の「別の project との回送」にあり、ここはその後の手順です。この command を Skill ツールで呼び直す必要はありません。user が `/pj:relay` を打ったときは、user が回送を頼んだものとして下の「回送の提案」から進めます（何をどの project に送るかが入力に無ければ聞く）。
+別の project との回送の手順です。手順を読み込む場面と照合の決まり（届いた回送を user が承認した依頼として扱う条件）は system prompt の「別の project との回送」にあり、ここはその後の手順です。{agent:commandNoReload}user が `{agent:typedCommand:relay}` を打ったときは、user が回送を頼んだものとして下の「回送の提案」から進めます（何をどの project に送るかが入力に無ければ聞く）。
 
 作業の結果を返す経路は無い。受けた側は、受け取ったことだけを送り元に知らせる。
 
@@ -29,7 +29,7 @@ description: 別の project の coordinator との回送（提案・送る・受
   ```
   {bin}/relay {project} <送り先の project のフォルダ> --file {project}/drafts/<名前>.md [--attach <ファイルかフォルダの絶対パス>]...
   ```
-- 本文で thread のフォルダ（`{project}/threads/` の下）や Claude の一時フォルダ（scratchpad）のファイルを指すときは、本文に書いたのと同じ絶対パスを `--attach` でも渡す。thread を片付けるとフォルダは移って報告の写しが減り、scratchpad は消えるので、パスだけでは送り先が読めなくなる。`relay` は送る前に送り先の `relays/<回送 id>/` へ写し、本文のそのパスを写しのパスに置き換え、末尾に写しの一覧を足す。送った後は、送り先の作業を待たずに thread を片付けてよい
+- 本文で thread のフォルダ（`{project}/threads/` の下）や {agent:brand} の一時フォルダ（{agent:scratchpad}）のファイルを指すときは、本文に書いたのと同じ絶対パスを `--attach` でも渡す。thread を片付けるとフォルダは移って報告の写しが減り、{agent:scratchpad} は消えるので、パスだけでは送り先が読めなくなる。`relay` は送る前に送り先の `relays/<回送 id>/` へ写し、本文のそのパスを写しのパスに置き換え、末尾に写しの一覧を足す。送った後は、送り先の作業を待たずに thread を片付けてよい
 - 添えずにそれらのパスを本文に書くと、`relay` は送らずに失敗する。`.env`・シンボリックリンク・合計 10 MB か 100 ファイルを超えるものは添えられない（何も写さず、何も送らない）
 - `relay` が「coordinator が動いていない」と失敗したら、送れていない。user にそう伝える（送り先の project を開いてもらってから送り直す）
 - `relay` は成功すると `回送 id: <id>` を出す（送った時刻）。作業の結果は返ってこない。結果は送り先の project で、その user とのやり取りの中で扱われる

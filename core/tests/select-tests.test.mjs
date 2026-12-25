@@ -230,7 +230,7 @@ test("フォルダを組み立てて読むものは、その下のファイル�
   assert.deepEqual(run(["core/src/prompts/commands/relay.md"]).tests, ["test_message_sends", "test_open_makes_project"]);
 });
 
-test("偽物・選び方・workflow・herdr-mod/・host/・agent/・package.json を変えたら全件", () => {
+test("偽物・選び方・workflow・herdr-mod/・host/・agent/・monitor/・package.json を変えたら全件", () => {
   for (const path of [
     "core/tests/stubs/hc",
     "core/tests/select-tests.ts",
@@ -244,6 +244,9 @@ test("偽物・選び方・workflow・herdr-mod/・host/・agent/・package.json
     // 中核は agent/agents.json の登録から agent の実装を読み込むので、名前の参照では拾えない
     "agent/agents.json",
     "agent/src/claude/draft.ts",
+    // 中核は monitor/monitors.json の登録から監視の部品を読み込むので、名前の参照では拾えない
+    "monitor/monitors.json",
+    "monitor/src/claude-cloud/monitor.ts",
     // node・bun・pnpm の版
     "package.json",
   ]) {
