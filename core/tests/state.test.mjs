@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { GROUPS, TABS, currentReportOf, threadIdsOf, threadOf, groupOf, tabOf, tabColorOf, tabCountsOf, tabLabel, summaryOf, signatureOf, unreadThreadIds, rowsOf, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, readPolicyText, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, threadsChanged, textKey } from "../src/state.js";
+import { GROUPS, TABS, currentReportOf, threadIdsOf, threadOf, groupOf, tabOf, tabColorOf, tabCountsOf, tabLabel, summaryOf, signatureOf, unreadThreadIds, rowsOf, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, readPolicyText, policyCount, policyLabel, age, hasQuestion, isQuestionPending, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, threadsChanged, textKey } from "../src/state.js";
 
 const live = (status) => ({ address: "t7", state: "live", status, cwd: "/p/threads/t001" });
 // 報告の印（threads/<id>/report-current）を読んだ形
@@ -365,6 +365,23 @@ test("rowsOf: 質問のある止まった thread を要対応に入れる", () =
     ["t001", "あなた待ち", "要対応"],
     ["t002", "停止", "対応完了"],
   ]);
+});
+
+test("isQuestionPending: 動いている terminal が needs-you・blocked を報告し、質問のファイルがまだ無い行だけ", () => {
+  const report = (status) => ({ status, at: "2026-12-25T01:00:00Z", summary: "聞きたいことがある" });
+  const cases = [
+    // [説明, thread, terminal, 期待]
+    ["needs-you・質問なし", { id: "t001", terminal: "t1", report: report("needs-you"), question: null, current: marked("needs-you", "2026-12-25T01:00:00Z") }, { address: "t1", state: "live", status: "idle" }, true],
+    ["blocked・質問なし", { id: "t002", terminal: "t2", report: report("blocked"), question: null, current: marked("blocked", "2026-12-25T01:00:00Z") }, { address: "t2", state: "live", status: "done" }, true],
+    ["needs-you・質問あり", { id: "t003", terminal: "t3", report: report("needs-you"), question: "# A か B か", current: marked("needs-you", "2026-12-25T01:00:00Z") }, { address: "t3", state: "live", status: "idle" }, false],
+    ["done", { id: "t004", terminal: "t4", report: report("done"), question: null, current: marked("done", "2026-12-25T01:00:00Z") }, { address: "t4", state: "live", status: "done" }, false],
+    ["terminal なし・印は needs-you", { id: "t005", terminal: "t5", report: report("needs-you"), question: null, current: marked("needs-you", "2026-12-25T01:00:00Z") }, null, false],
+    ["許可待ち・印は needs-you", { id: "t006", terminal: "t6", report: report("needs-you"), question: null, current: marked("needs-you", "2026-12-25T01:00:00Z") }, { address: "t6", state: "live", status: "blocked" }, false],
+  ];
+  for (const [name, thread, terminal, expected] of cases) {
+    const [row] = rowsOf([thread], terminal ? [terminal] : []);
+    assert.equal(isQuestionPending(row), expected, name);
+  }
 });
 
 test("hasQuestion と questionCount: question.md の中身があるものを数える", () => {
