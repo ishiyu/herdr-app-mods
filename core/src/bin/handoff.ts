@@ -19,7 +19,7 @@ import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readFileS
 import { constants, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isAgentWith, lightThreadModel, sendKeepingDraft, useAgentConfigOf } from "../lib/agent/agent.ts";
+import { agentTerms, isAgentWith, lightThreadModel, sendKeepingDraft, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { isReachableFile, visibleNames } from "../lib/fs-glob.ts";
@@ -44,7 +44,7 @@ const PROGRESS_MAX_AGE_SEC = 600;
 const WAIT_LIMIT_SEC = 1800;
 // /clear の後に送る最初の入力。補助は送り手の印（<hc from>）で包まずに送るので、<hc> の目印は付かない
 const RESUME_TEXT =
-  "[local-projects handoff] 会話を /clear しました。prompt の「会話を始めるとき」の手順どおり、project memory の索引と progress、threads/*/status.json を読み、引き継いだ状況（動いている thread と次にやること）と、user に判断を仰ぐ件を短く伝えてください。伝えるだけにして、thread への送信や起動などの操作は user の返事を待ってから行ってください";
+  `[local-projects handoff] 会話を ${agentTerms.clearCommand} しました。prompt の「会話を始めるとき」の手順どおり、project memory の索引と progress、threads/*/status.json を読み、引き継いだ状況（動いている thread と次にやること）と、user に判断を仰ぐ件を短く伝えてください。伝えるだけにして、thread への送信や起動などの操作は user の返事を待ってから行ってください`;
 // --exit で /exit を打ってから claude が終わるのを待つ回数（1 秒おき）
 const EXIT_WAIT_SEC = 30;
 // --exit で progress の末尾に足す節の見出し。coordinator の prompt の「会話を始めるとき」が同じ見出しを指す
@@ -212,7 +212,7 @@ function waitTurnEnd(project: string, coordinator: string): { result: "ended" | 
 
 // /exit を打てなかったことを coordinator に知らせて、失敗で終わる。知らせを送れなくても失敗で終わる
 function tellExitFailed(coordinator: string, reason: string): never {
-  sendKeepingDraft(coordinator, `[local-projects handoff] /exit を打てませんでした（${reason}）。progress は残っているので、user に /exit を打ってもらってください`);
+  sendKeepingDraft(coordinator, `[local-projects handoff] ${agentTerms.exitCommand} を打てませんでした（${reason}）。progress は残っているので、user に ${agentTerms.exitCommand} を打ってもらってください`);
   process.exit(1);
 }
 
@@ -227,7 +227,7 @@ async function exitAfterTurn(project: string, coordinator: string, cleanup: Clea
   appendFileSync(
     `${project}/memory/progress.md`,
     `\n${EXIT_NOTE_HEADING}\n\n` +
-      "coordinator の claude を終える前に、handoff の補助が足しました。開き直した会話の最初の返答で、次を user に伝えてください。\n" +
+      `coordinator の ${agentTerms.name} を終える前に、handoff の補助が足しました。開き直した会話の最初の返答で、次を user に伝えてください。\n` +
       `- ${cleanupText}\n` +
       (memory === "" ? "" : `- ${memory}\n`),
   );
@@ -236,12 +236,12 @@ async function exitAfterTurn(project: string, coordinator: string, cleanup: Clea
   // user が先に claude を終えていれば、残ったシェルに打ち込まない
   if (waited.result === "stopped") process.exit(0);
   if (waited.result === "timeout") tellExitFailed(coordinator, `${WAIT_LIMIT_SEC / 60} 分待ってもターンが終わらない。status: ${waited.state || "不明"}`);
-  if (!sendKeepingDraft(coordinator, "/exit")) tellExitFailed(coordinator, `${hostName()} send が失敗`);
+  if (!sendKeepingDraft(coordinator, agentTerms.exitCommand)) tellExitFailed(coordinator, `${hostName()} send が失敗`);
   for (let i = 0; i < EXIT_WAIT_SEC; i++) {
     if (isAgentWith(coordinator, `${project}/coordinator-prompt.md`) !== "running") process.exit(0);
     sleepSeconds(1);
   }
-  tellExitFailed(coordinator, `打った後 ${EXIT_WAIT_SEC} 秒たっても claude が終わらない`);
+  tellExitFailed(coordinator, `打った後 ${EXIT_WAIT_SEC} 秒たっても ${agentTerms.name} が終わらない`);
 }
 
 // 補助: 終わった thread を片付けながら coordinator のターンが終わるのを待ち、/clear と最初の入力を送る（--exit なら /exit を打つ）
@@ -261,14 +261,14 @@ async function afterTurn(project: string, coordinator: string, exitMode: boolean
     const note = await cleanup.note();
     sendKeepingDraft(
       coordinator,
-      `[local-projects handoff] /clear を打てませんでした（${WAIT_LIMIT_SEC / 60} 分待ってもターンが終わらない。status: ${waited.state || "不明"}）。progress は残っているので、user に /clear を打ってもらってください。${note}`,
+      `[local-projects handoff] ${agentTerms.clearCommand} を打てませんでした（${WAIT_LIMIT_SEC / 60} 分待ってもターンが終わらない。status: ${waited.state || "不明"}）。progress は残っているので、user に ${agentTerms.clearCommand} を打ってもらってください。${note}`,
     );
     process.exit(1);
   }
   // wait で /clear が済むのを待ってから送る。済む前に送ると、キューに入って /clear と一緒に消える
-  if (!sendKeepingDraft(coordinator, "/clear", 60)) {
+  if (!sendKeepingDraft(coordinator, agentTerms.clearCommand, 60)) {
     const note = await cleanup.note();
-    sendKeepingDraft(coordinator, `[local-projects handoff] /clear を打てませんでした（${hostName()} send が失敗）。progress は残っているので、user に /clear を打ってもらってください。${note}`);
+    sendKeepingDraft(coordinator, `[local-projects handoff] ${agentTerms.clearCommand} を打てませんでした（${hostName()} send が失敗）。progress は残っているので、user に ${agentTerms.clearCommand} を打ってもらってください。${note}`);
     process.exit(1);
   }
   const memory = memoryTidyNote(project);
@@ -310,11 +310,11 @@ async function main(args: string[]): Promise<void> {
   if (!hostRunChild(project, helper, true).ok) reject(`引き継ぎの補助を起動できませんでした（理由は上の ${hostName()} の出力）。clear はしていません`);
   if (exitMode) {
     console.log(
-      `このターンが終わったら、終わった thread の片付けを待ってから /exit で claude を終えます（片付けの結果は progress の末尾に足し、開き直した会話が読みます）。ほかの作業を始めずに、開き直すときに打つコマンド ${reopenCommand(basename(project), coordinatorBinOf(project))} を user に伝えてターンを終えてください。/exit までに thread の報告が届いたら、「引き継ぎ中なので、開き直した後の会話で扱います」とだけ返してください（報告は status.json に残り、開き直した会話が拾います）`,
+      `このターンが終わったら、終わった thread の片付けを待ってから ${agentTerms.exitCommand} で ${agentTerms.name} を終えます（片付けの結果は progress の末尾に足し、開き直した会話が読みます）。ほかの作業を始めずに、開き直すときに打つコマンド ${reopenCommand(basename(project), coordinatorBinOf(project))} を user に伝えてターンを終えてください。${agentTerms.exitCommand} までに thread の報告が届いたら、「引き継ぎ中なので、開き直した後の会話で扱います」とだけ返してください（報告は status.json に残り、開き直した会話が拾います）`,
     );
   } else {
     console.log(
-      "このターンが終わったら会話を /clear し、続けて progress を読むよう入力を送ります。ほかの作業を始めずにターンを終えてください。/clear までに thread の報告が届いたら、「引き継ぎ中なので /clear の後に扱います」とだけ返してください（報告は status.json に残り、/clear の後の会話が拾います）",
+      `このターンが終わったら会話を ${agentTerms.clearCommand} し、続けて progress を読むよう入力を送ります。ほかの作業を始めずにターンを終えてください。${agentTerms.clearCommand} までに thread の報告が届いたら、「引き継ぎ中なので ${agentTerms.clearCommand} の後に扱います」とだけ返してください（報告は status.json に残り、${agentTerms.clearCommand} の後の会話が拾います）`,
     );
   }
   // 補助を起動した後に行う。整理の thread を起動できなくても、引き継ぎは止めない。補助は coordinator のターンが終わるのを待つので、

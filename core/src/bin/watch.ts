@@ -1,5 +1,4 @@
-// waiting を報告した thread が、完了見込みの時刻を過ぎても次の報告をしていなければ、coordinator に知らせる（checkOverdue）。
-// 一度も報告していない thread の会話の記録に STALL_MIN 分行が足されていなければ、止まっているとみて同じく知らせる（checkStalled）。
+// monitor/monitors.json に登録した監視の部品の周期ごとの確かめを回す（報告の遅れと止まりの知らせは監視の部品 overdue。monitor/src/overdue/）。
 // thread の報告のうち、記録したが coordinator に送れなかったもの（許可の確認などで止まっていた）を送り直す（checkPendingReports）。
 // coordinator の会話が止まっていれば、prompt cache が切れる前に、延ばす時間帯（既定は平日 9〜21 時）なら短い入力を送って cache を
 // 延ばし、時間帯の外で会話が大きければ知らせて、user に引き継ぎを提案させる（checkCache）。
@@ -14,28 +13,25 @@
 // 入口は拡張子の無い watch（open の起動の引数・前の見張りの見分け（ps の /bin/watch <project> ）が名前で指すため）で、import されたら動く。
 //
 // 常駐するので、1 周期の負担を小さく保つ。ファイルの読み書きと時刻の計算はこのプロセスの中で行い、周期ごとに起動するのは sleep だけ。
-// まだ報告していない thread のうち記録の更新時刻が新しいものは、最後の行から STALL_MIN 分たつ時刻（STALL_DUE）を過ぎたときだけ
-// 記録を読む。coordinator の会話の記録は、最後の応答から IDLE_MIN 分たつ時刻にだけ読む（checkCache）。thread の会話の記録は、
+// coordinator の会話の記録は、最後の応答から IDLE_MIN 分たつ時刻にだけ読む（checkCache）。thread の会話の記録は、
 // 補助が書いた次に見る時刻を過ぎた thread があるときだけ、補助が読む（checkThreadCache）。
-// coordinator の terminal の確かめ（hc get）や thread の terminal の確かめは、知らせる候補があるときだけ行う。
+// coordinator の terminal の確かめ（hc get）は、送る候補があるときだけ行う。
 //
-// 古い見張り（bash の版）と同じ project で入れ替わることがあるので、書くファイルの形（watch.pid・overdue-notified・stall-notified・
-// stall-due・keepalive-state・keepalive.log・handoff-proposed）と、前の見張りを見分ける ps の照合の文字は bash の版と変えない。
+// 古い見張り（bash の版）と同じ project で入れ替わることがあるので、書くファイルの形（watch.pid・keepalive-state・keepalive.log・
+// handoff-proposed）と、前の見張りを見分ける ps の照合の文字は bash の版と変えない。
 //
 // usage: watch <project のフォルダ> <coordinator の PID> [--once]
 //   coordinator の PID  open は自分の PID を渡す。open はこの後 claude を exec するので、同じ PID が coordinator の claude になる
 //   --once  1 回だけ見て終わる（テスト用）
 import { spawnSync } from "node:child_process";
-import { existsSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { writeFileSync, writeSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   contextTokensOf,
   IDLE_MIN,
   inputBoxStateOf,
-  isAgentWith,
   lastApiCallEpoch,
-  lastLineEpoch,
   lastRequestCacheOf,
   LATEST_MIN,
   pressStash,
@@ -44,11 +40,9 @@ import {
   useAgentConfigOf,
 } from "../lib/agent/agent.ts";
 import { usage } from "../lib/cli.ts";
-import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
-import { visibleNames } from "../lib/fs-glob.ts";
+import { readyCoordinator } from "../lib/coordinator-send.ts";
 import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposalLine, markHandoffProposed } from "../lib/handoff-proposal.ts";
-import { hostGet, hostSend, hostStatus, useHostOf } from "../lib/host.ts";
-import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
+import { hostSend, hostStatus, useHostOf } from "../lib/host.ts";
 import {
   hoursCheckEpoch,
   hoursCover,
@@ -61,26 +55,15 @@ import {
   writeKeepaliveState,
   type Hours,
 } from "../lib/keepalive.ts";
-import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
+import { monitorChecks } from "../lib/monitor.ts";
+import { isFileOrThrow } from "../lib/project-config.ts";
 import { firstLineOf } from "../lib/report-mark.ts";
+import { dueEpochOf, threadFilesNamed } from "../lib/thread-dir-files.ts";
 
 // 呼ぶコマンド（resend-reports・thread-keepalive・pr-watch）の置き場。本体の .ts の場所から決める
 const MOD_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 // 知らせが見込みの時刻から遅れるのは、最大でこの間隔ぶん
 const INTERVAL = 60;
-// 知らせ済みの印。中身は見張りの印（報告の時刻と見込みの組）1 行
-const MARK = "overdue-notified";
-// 一度も報告していない thread を止まっているとみなす、会話の記録に行が足されていない分数。thread は 5 分を超える待ちの前に
-// waiting を報告する決まりなので、報告の無いまま記録が 10 分止まるのは、起動直後の取り消しで brief が入力欄に戻った（t044）か、
-// 報告せずに止まったとき
-const STALL_MIN = 10;
-// 止まっていると知らせ済みの印。thread ごとに 1 回だけ知らせる
-const STALL_MARK = "stall-notified";
-// 次にその thread の会話の記録を読む時刻（epoch 秒。最後の行の時刻 + STALL_MIN 分）を書く、thread のフォルダのファイルの名前。
-// それまでに行が足されても、止まったとみなせるのはその行から STALL_MIN 分たつもっと後なので、読まなくても見逃さない。
-// 毎周期読まないのは、thread は最初の報告まで長く作業し、その間は記録の更新時刻が新しいので、毎周期すべての記録を読むことになるため。
-// ファイルに置くのは、見張りが入れ替わっても消えないようにするため（bin/thread-keepalive の keepalive-due と同じ形）
-const STALL_DUE = "stall-due";
 // coordinator の最後の応答から IDLE_MIN 分たち、延ばす時間帯の外で context がこれ以上なら、引き継ぎを提案させる知らせを送る
 const CACHE_NOTICE_MIN_TOKENS = 200000;
 // cache を延ばす入力。開き直す前の coordinator（古い指示のまま）にも通じるよう、対応を本文に書く。
@@ -135,21 +118,6 @@ const resident = { cacheDue: 0, cacheSession: "", keepaliveDraft: "", prDue: 0 }
 const nowSec = (): number => Math.floor(Date.now() / 1000);
 const lastName = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
-// 数でない・無い時刻は 0 とみなす（bash の版の [[ =~ ^[0-9]+$ ]] || due=0 と同じ）
-function dueOf(file: string): number {
-  const due = firstLineOf(file);
-  return /^[0-9]+$/.test(due) ? Number(due) : 0;
-}
-
-// threads/t*/<名前> のうちファイルであるもののパス。bash の glob と同じく名前の順
-function threadFiles(name: string): string[] {
-  return visibleNames(`${projectDir}/threads`)
-    .filter((id) => id.startsWith("t"))
-    .sort(compareCodePoints)
-    .map((id) => `${projectDir}/threads/${id}/${name}`)
-    .filter(isFileOrThrow);
-}
-
 // この見張りが続けてよいか。coordinator の claude が動いていて、watch.pid が自分の PID のときだけ続ける。
 // coordinator は kill -0 と同じく、確かめられなければ（EPERM を含む）動いていないとみなす
 function inCharge(): boolean {
@@ -195,165 +163,6 @@ function alive(pid: number): boolean {
     return true;
   } catch {
     return false;
-  }
-}
-
-// 知らせを送る coordinator の terminal。coordinator の claude が動いていなければ null。送れないときは印を書かず、次の見張りで送り直す
-function coordinatorReady(): string | null {
-  const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
-  return coordinator !== "" && isAgentWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running" ? coordinator : null;
-}
-
-// thread の terminal の様子。text は「<terminal> <state>・<status>」か「<terminal> 見つからない」で、coordinator は一覧を見られない
-// ので知らせに添える。status は hc の状態（status.state。無ければ空）
-function terminalStateOf(dir: string): { text: string; status: string } {
-  const terminal = jqRawOrEmpty(readProjectConfig(`${dir}/thread.json`).terminal);
-  const got = terminal === "" ? null : hostGet(terminal, "ignore");
-  if (got === null || !got.ok) return { text: `${terminal} 見つからない`, status: "" };
-  let parsed: { state?: unknown; status?: { state?: unknown } | null };
-  try {
-    parsed = JSON.parse(got.json);
-  } catch {
-    return { text: `${terminal} 見つからない`, status: "" };
-  }
-  const status = jqRawOrEmpty(parsed.status?.state);
-  const state = typeof parsed.state === "string" ? parsed.state : "";
-  return { text: `${terminal} ${state}${status === "" ? "" : `・${status}`}`, status };
-}
-
-// 見込みを過ぎた waiting の報告。key は見張りの印（報告の時刻と見込みの組）なので、次の報告があれば別の見張りになり、また知らせられる。
-// 読めない status.json は飛ばして stderr に出す
-function overdueReports(now: number): { dir: string; key: string; expectedAt: string; status: string; summary: string; at: string }[] {
-  const reports = [];
-  for (const file of threadFiles("status.json")) {
-    try {
-      const report = readProjectConfig(file);
-      if (report.status !== "waiting" || report.expectedAt === undefined || report.expectedAt === null) continue;
-      const expectedAt = parseUtcStamp(String(report.expectedAt));
-      if (expectedAt.getTime() / 1000 > now) continue;
-      reports.push({
-        dir: dirname(file),
-        key: `expected ${jqRaw(report.at)} ${jqRaw(report.expectedAt)}`,
-        expectedAt: localHourMinute(expectedAt),
-        status: jqRaw(report.status),
-        summary: jqRaw(report.summary),
-        at: localHourMinute(parseUtcStamp(String(report.at))),
-      });
-    } catch {
-      console.error(`${file} を読めません`);
-    }
-  }
-  return reports;
-}
-
-function checkOverdue(): void {
-  const pending = overdueReports(nowSec()).filter((report) => report.key !== firstLineOf(`${report.dir}/${MARK}`));
-  if (pending.length === 0) return;
-  const coordinator = coordinatorReady();
-  if (coordinator === null) return;
-  for (const report of pending) {
-    // 1 件送るのに数十秒かかることがある（書きかけを待つ）。その間に新しい見張りに替わっていたら、残りはそちらに任せる
-    if (!inCharge()) return;
-    const id = lastName(report.dir);
-    const text =
-      `[thread ${id} overdue] 完了見込みの時刻（${report.expectedAt}）を過ぎても報告がありません。` +
-      `最後の報告: ${report.status} — ${report.summary}（${report.at}）。thread の terminal: ${terminalStateOf(report.dir).text}。message で進み具合を聞いてください（返事を待つ間は user に知らせなくてよい）。` +
-      "聞いても報告が無い、または thread の terminal が live でないなら user に伝えてください。";
-    if (!sendKeepingDraft(coordinator, text)) {
-      console.error(`${id} の報告の遅れを coordinator に送れませんでした。次の見張りで送り直します`);
-      continue;
-    }
-    // 片付け（bin/cleanup）が thread のフォルダを移した直後などで書けなくても、残りの thread の知らせは続ける
-    try {
-      writeFileSync(`${report.dir}/${MARK}`, `${report.key}\n`);
-    } catch (e) {
-      console.error(`${id} の ${MARK} を書けません（thread のフォルダが移ったか消えた）: ${(e as Error).message}`);
-    }
-  }
-}
-
-// 一度も報告が無く（status.json が無い）、会話の記録に STALL_MIN 分より前から行が足されていない thread と、最後の更新の時刻
-// （記録を読んだなら最後の行の時刻、読まなかったなら記録の更新時刻）。知らせ済みの印がある thread と、会話の記録が見つからない
-// thread（会話の id が無い・記録が消えた）は除く。
-// 記録の更新時刻が STALL_MIN 分より古ければ、読まずに止まっているとみなす（Claude Code の記録の書き直しは更新時刻を進めるだけで、
-// 更新時刻が古ければ行も足されていない）。新しければ、更新時刻は書き直しで進んだだけかもしれないので、STALL_DUE の時刻を
-// 過ぎていれば記録から最後の行の時刻を読んで決め、まだ STALL_MIN 分たっていなければ、たつ時刻を STALL_DUE に書く。
-// 最後の行は応答の行に限らない。API への送信が記録に入った後、応答が返る前に取り消された会話（最後の行が api-request かそれより前）も、
-// 行が足されなくなった時刻で止まったとみなすため
-function stalledThreads(now: number): { dir: string; updated: Date }[] {
-  const stalled = [];
-  for (const file of threadFiles("thread.json")) {
-    const dir = dirname(file);
-    if (existsSync(`${dir}/status.json`) || existsSync(`${dir}/${STALL_MARK}`)) continue;
-    let session: string;
-    try {
-      session = jqRawOrEmpty(readProjectConfig(file).sessionId);
-    } catch {
-      console.error(`${file} を読めません`);
-      continue;
-    }
-    if (session === "") continue;
-    const transcript = transcriptOf(session);
-    if (transcript === null) continue;
-    let modified: Date | null;
-    try {
-      modified = statSync(transcript).mtime;
-    } catch {
-      // 調べる間に記録が消えた。下で記録を読めずに、次の周期で読み直す
-      modified = null;
-    }
-    if (modified !== null && now * 1000 - modified.getTime() > STALL_MIN * 60 * 1000) {
-      stalled.push({ dir, updated: modified });
-      continue;
-    }
-    if (now < dueOf(`${dir}/${STALL_DUE}`)) continue;
-    // 読めないときは STALL_DUE を書かず、次の周期で読み直す
-    const last = lastLineEpoch(transcript);
-    if (last === null) {
-      console.error(
-        `${lastName(dir)} の会話の記録から最後の行の時刻を読めません（時刻を持つ行が無いか、記録を読めない）。止まっているかを決めず、次の周期で読み直します: ${transcript}`,
-      );
-      continue;
-    }
-    if (now - last >= STALL_MIN * 60) {
-      stalled.push({ dir, updated: new Date(last * 1000) });
-      continue;
-    }
-    // 片付け（bin/cleanup）が thread のフォルダを移した直後などで書けなくても、見張りを止めない。書けなければ次の周期で読み直すだけで、
-    // 判定は変わらない
-    try {
-      writeFileSync(`${dir}/${STALL_DUE}`, `${last + STALL_MIN * 60}\n`);
-    } catch {
-      console.error(`${lastName(dir)} の ${STALL_DUE} を書けません（thread のフォルダが移ったか消えた）。次の周期で記録を読み直します`);
-    }
-  }
-  return stalled;
-}
-
-// 一度も報告していないまま止まっている thread を coordinator に知らせる。最初のターンが取り消されて brief が入力欄に
-// 戻った thread（t044）や、報告せずに止まった thread を、原因を問わず拾う。許可の確認などで止まっている（hc の状態が
-// blocked）thread は、sidebar の「Needs you」と macOS の通知で user に見えているので知らせない（許可が済んだ後も
-// 止まっていれば、次の見張りで知らせる）
-function checkStalled(): void {
-  const pending = stalledThreads(nowSec())
-    .map((thread) => ({ ...thread, terminal: terminalStateOf(thread.dir) }))
-    .filter((thread) => thread.terminal.status !== "blocked");
-  if (pending.length === 0) return;
-  const coordinator = coordinatorReady();
-  if (coordinator === null) return;
-  for (const thread of pending) {
-    if (!inCharge()) return;
-    const id = lastName(thread.dir);
-    const text = `[thread ${id} stalled] 起動してから一度も報告が無く、会話の記録が ${STALL_MIN} 分以上更新されていません（最後の更新 ${localHourMinute(thread.updated)}）。thread の terminal: ${thread.terminal.text}。message で進み具合を聞いてください（brief が届かないまま止まっていた thread は、それを受けて作業フォルダの brief.md から着手します）。聞いても報告が無い、または thread の terminal が live でないなら user に伝えてください。`;
-    if (!sendKeepingDraft(coordinator, text)) {
-      console.error(`${id} が止まっていることを coordinator に送れませんでした。次の見張りで送り直します`);
-      continue;
-    }
-    try {
-      writeFileSync(`${thread.dir}/${STALL_MARK}`, "");
-    } catch (e) {
-      console.error(`${id} の ${STALL_MARK} を書けません（thread のフォルダが移ったか消えた）: ${(e as Error).message}`);
-    }
   }
 }
 
@@ -417,7 +226,7 @@ function keepCacheWarm(chance: Opportunity, hours: Hours, now: number, transcrip
     keepaliveDecided(chance, "skipped", "api-error");
     return "handled";
   }
-  const coordinator = coordinatorReady();
+  const coordinator = readyCoordinator(projectDir);
   if (coordinator === null) {
     keepaliveWaiting(chance, "not-running");
     return "handled";
@@ -506,7 +315,7 @@ function checkCache(): void {
 
   // 作業中・許可待ちの coordinator には送らない。次の周期で見直す
   resident.cacheDue = 0;
-  const coordinator = coordinatorReady();
+  const coordinator = readyCoordinator(projectDir);
   if (coordinator === null) return;
   const status = hostStatus(coordinator);
   if (!status.ok || (status.status !== "idle" && status.status !== "done")) return;
@@ -541,12 +350,12 @@ function checkPrs(): void {
 // 報告した thread の prompt cache が切れる前に、延ばす入力を送る（bin/thread-keepalive）。どの thread に送るか・いつ送るかは
 // 補助が決め、次に見る時刻を thread の THREAD_KEEPALIVE_DUE に書く。ここはその時刻を過ぎた thread を集めるだけにし、
 // 時刻を過ぎた thread が無い周期はプロセスを起動しない。報告の無い thread（status.json が無い）は、作業中か止まっている
-// （checkStalled が知らせる）ので見ない
+// （監視の部品 overdue が知らせる）ので見ない
 function checkThreadCache(): void {
   const now = nowSec();
-  const dirs = threadFiles("status.json")
+  const dirs = threadFilesNamed(projectDir, "status.json")
     .map((file) => dirname(file))
-    .filter((dir) => now >= dueOf(`${dir}/${THREAD_KEEPALIVE_DUE}`));
+    .filter((dir) => now >= dueEpochOf(`${dir}/${THREAD_KEEPALIVE_DUE}`));
   if (dirs.length === 0) return;
   if (!inCharge()) return;
   if (runCommand("thread-keepalive", [projectDir, ...dirs]) !== 0) {
@@ -557,25 +366,25 @@ function checkThreadCache(): void {
 // thread の報告のうち、記録したが coordinator に送れなかったもの（threads/<id>/report-pending。bin/report が残す）を送り直す。
 // 送り直しは bin/resend-reports に任せ、ここは残っているかを見るだけにする（無い周期はプロセスを起動しない）
 function checkPendingReports(): void {
-  if (threadFiles("report-pending").length === 0) return;
+  if (threadFilesNamed(projectDir, "report-pending").length === 0) return;
   if (!inCharge()) return;
   // 送れなければ report-pending が残り、次の周期で送り直す。理由は resend-reports が stderr に出す
   runCommand("resend-reports", [projectDir], "ignore");
 }
 
-const CHECKS: [string, () => void][] = [
-  ["checkPendingReports", checkPendingReports],
-  ["checkOverdue", checkOverdue],
-  ["checkStalled", checkStalled],
-  ["checkCache", checkCache],
-  ["checkThreadCache", checkThreadCache],
-  ["checkPrs", checkPrs],
-];
-
 try {
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
   useAgentConfigOf(projectDir);
   useHostOf(projectDir);
+  // 監視の部品の確かめは、報告の送り直しの後、prompt cache の延長の前に、登録の順に回す。登録は起動時に 1 回だけ読む（読めない文も
+  // 1 回だけ出る）。now は確かめごとに取る
+  const CHECKS: [string, () => void][] = [
+    ["checkPendingReports", checkPendingReports],
+    ...monitorChecks().map(({ name, run }): [string, () => void] => [name, () => run({ projectDir, now: nowSec(), inCharge })]),
+    ["checkCache", checkCache],
+    ["checkThreadCache", checkThreadCache],
+    ["checkPrs", checkPrs],
+  ];
   // terminal の題名を出す。名前の無い hc の子は、一覧（my-agents）で題名か program 名で出るので、題名が無いと program 名になり、
   // 何の子か分からない。行頭の `<project>/` は、親の coordinator の行（`project:<project>`）の下では一覧が落とす。
   // 周期の間は外の sleep で止まるので、書きかけを残さないよう stdout に直接書く

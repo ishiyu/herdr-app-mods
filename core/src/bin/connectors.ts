@@ -7,6 +7,7 @@
 //
 // usage: connectors <project のフォルダ> [on | off]
 import { resolve } from "node:path";
+import { agentTerms } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
@@ -26,13 +27,13 @@ function main(args: string[]): void {
       // launchThread は false のときだけ切る。ほかの値（true・欄なし）は読み込む
       const current = readProjectConfig(path).threadConnectors;
       if (current === false) {
-        console.log("thread の claude.ai の connector: 切る（off）");
+        console.log(`thread の ${agentTerms.connectors}: 切る（off）`);
       } else if (current === undefined || current === null) {
         console.log(
-          "thread の claude.ai の connector: 読み込む（on。設定が無い。この設定ができる前に作った project で、新しく作る project は off から始まる）",
+          `thread の ${agentTerms.connectors}: 読み込む（on。設定が無い。この設定ができる前に作った project で、新しく作る project は off から始まる）`,
         );
       } else {
-        console.log("thread の claude.ai の connector: 読み込む（on）");
+        console.log(`thread の ${agentTerms.connectors}: 読み込む（on）`);
       }
       return;
     }
@@ -41,14 +42,14 @@ function main(args: string[]): void {
       config.threadConnectors = false;
       writeJsonFile(path, config);
       // 再開した会話では connector のツールは消えるが、会話の冒頭に入った名前の一覧は履歴に残り、入力は減らない
-      console.log(`thread の claude.ai の connector を切るようにしました。${WHEN}。入力が減るのは新しく起動した thread からです`);
+      console.log(`thread の ${agentTerms.connectors} を切るようにしました。${WHEN}。入力が減るのは新しく起動した thread からです`);
       return;
     }
     case "on": {
       const config = readProjectConfig(path);
       config.threadConnectors = true;
       writeJsonFile(path, config);
-      console.log(`thread の claude.ai の connector を読み込むようにしました。${WHEN}`);
+      console.log(`thread の ${agentTerms.connectors} を読み込むようにしました。${WHEN}`);
       return;
     }
     default:

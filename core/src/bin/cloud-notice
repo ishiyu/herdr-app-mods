@@ -1,4 +1,0 @@
-#!/usr/bin/env bun
-// 転送の入口。クラウドのセッションの知らせの本体は monitor/src/claude-cloud/cloud-notice.ts に移った。取り込む前に起動した常駐は、
-// 知らせのたびにこのパスを起動し続けるので、全部の coordinator を開き直すまで残す
-import "../../../monitor/src/claude-cloud/cloud-notice.ts";

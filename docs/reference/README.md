@@ -12,6 +12,8 @@ repo の `.local/local-projects/<name>/` を 1 つの project とし、user と�
 
 振る舞いは `prompts/coordinator.md` と `prompts/thread.md` で決まる。
 
+prompt と command の雛形は agent によらない手順の文だけを持ち、Claude Code に固有の語と段落（プログラムの名前・ツールの名前・`/clear` などの操作・`CLAUDE.md` など）は `{agent:<キー>}` の印にして、`core/src/bin/render-prompt.ts` の `expandPartMarks` が Claude の実装（`agent/src/claude/terms.ts`）の値を差し込む。coordinator の prompt の `{monitor_lines}` の行には、監視の部品（`monitor/src/claude-cloud/monitor.ts` の `coordinatorPromptLine`）が返す行が入る。
+
 ## ファイルの一覧
 
 | ファイル | 話題 |
