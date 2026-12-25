@@ -51,6 +51,7 @@ import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { usage } from "../lib/cli.ts";
 import { sendToCoordinator } from "../lib/coordinator-send.ts";
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
+import { useHostOf } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { tellOutsidePrsClosed, type OutsidePrClosed } from "../lib/monitor.ts";
 import { appendNotices } from "../lib/notices.ts";
@@ -279,6 +280,8 @@ function branchIssue(branch: unknown): number[] {
 function main(args: string[]): number {
   if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ>"]);
   const projectDir = resolve(args[0]);
+  // 見張りから起こされ、coordinator の terminal の環境を受け継がないので、host は project.json で決める
+  useHostOf(projectDir);
   // coordinator に送れなかった知らせ。次の呼び出しで先頭に足して送り直す（片付けた thread の知らせは、ほかに残らない）
   const pendingFile = `${projectDir}/pr-notice-pending`;
   // thread の外の PR の控え

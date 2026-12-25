@@ -1,12 +1,19 @@
 // coordinator・thread・見張りのプログラムを動かす terminal の側（host）との境目。
 // 中核のコマンドは host のコマンドを直接呼ばず、ここの host* だけを使う。実装は中核の外（host/src/<名前>/host.ts）に置き、
-// host/hosts.json の登録の先頭を起動時に 1 回読み込む。中核が特定の host の名前を知らずに済むようにするため。
+// host/hosts.json に登録する。中核が特定の host の名前を知らずに済むようにするため。
 // 実装は HostDriver の形の default の export を持つ（実装の側で satisfies HostDriver を付ける。読み込みは文字列のパスなので、
 // 登録と実装の対応は型の検査に入らない）。
 //
+// どの実装を使うかは、プロセスごとに 1 回選ぶ。project を引数で受けるコマンドは useHostOf で project.json の host を使い
+// （thread・見張りは coordinator の環境を受け継がない所からも動くので、環境ではなく open が記録した名前で決める）、open は
+// 開いた環境から選んだ実装を useHost で使う。どちらも呼ばずに host* を呼んだら、detectedHostName の実装を選ぶ。
+//
 // <terminal> は host が付ける番号で、project.json の coordinator.terminal と thread.json の terminal に入る。
 // 失敗の理由は host のコマンドが stderr に出したものをそのまま通す（呼び出し側が捨てると決めた所だけ捨てる）
-import { loadRegistered } from "./registry.ts";
+import { readProjectConfig } from "./project-config.ts";
+import { loadRegistered, registeredEntries } from "./registry.ts";
+
+const REGISTRY = "host/hosts.json";
 
 // host のコマンドが失敗したときの終了コード。hostGet の 3 は terminal が無いこと
 export type HostFailure = { ok: false; code: number };
@@ -24,6 +31,9 @@ export type HostCaptured = { ok: true } | { ok: false; code: number; output: str
 export type HostDriver = {
   // 起動した thread の terminal に付ける、会話の id の印の名前。hostLaunch が付け、hostFind が探す
   HOST_SESSION_LABEL: string;
+  // このプロセスがこの host の terminal の中で動いているか。環境変数だけを見て、host のコマンドは起動しない
+  // （detectedHostName が登録の全部に聞くため）
+  detect(): boolean;
   // host の実装の名前。利用者向けの文と、host に問い合わせられなかったことを記録に残すときの理由に使う（thread-keepalive の
   // keepalive-state と keepalive.log の理由の列。古いコードの見張りと共有する形なので、同じ host では値を変えない）
   hostName(): string;
@@ -89,102 +99,133 @@ export type HostDriver = {
   hostOpenOverview?(projectDir: string, name: string): number;
 };
 
-const driver = loadRegistered<HostDriver>("host/hosts.json");
+let selected: HostDriver | null = null;
 
-export const HOST_SESSION_LABEL = driver.HOST_SESSION_LABEL;
+// 登録の順に detect を聞き、最初に当たった実装の名前。どれも当たらなければ登録の先頭（host の terminal の外で動くコマンド
+// 〈coordinator の Bash から呼ぶ cleanup など〉は、これまでどおり先頭の実装を使う）
+export function detectedHostName(): string {
+  const entries = registeredEntries(REGISTRY);
+  const hit = entries.find((entry) => loadRegistered<HostDriver>(REGISTRY, entry.name).detect());
+  return (hit ?? entries[0]).name;
+}
+
+// 名前の実装を、このプロセスの host にする。前に選んだ実装があれば置き換える
+export function useHost(name: string): void {
+  selected = loadRegistered<HostDriver>(REGISTRY, name);
+}
+
+// project.json の host（open が記録した登録の名前）の実装を、このプロセスの host にし、その名前を返す。欄が無ければ登録の先頭
+// （host の欄ができる前に開いた project は、そのとき先頭だった実装で開いている）。登録に無い名前は、ほかの実装に倒さずに投げる
+export function useHostOf(projectDir: string): string {
+  const file = `${projectDir}/project.json`;
+  const host = readProjectConfig(file).host;
+  let name: string;
+  if (host === undefined) name = registeredEntries(REGISTRY)[0].name;
+  else if (typeof host === "string" && host !== "") name = host;
+  else throw new Error(`${file} の host が空でない文字列ではありません: ${JSON.stringify(host)}`);
+  useHost(name);
+  return name;
+}
+
+function driver(): HostDriver {
+  selected ??= loadRegistered<HostDriver>(REGISTRY, detectedHostName());
+  return selected;
+}
 
 export function hostName(): string {
-  return driver.hostName();
+  return driver().hostName();
 }
 
 export function hostStopCommand(terminal: string): string {
-  return driver.hostStopCommand(terminal);
+  return driver().hostStopCommand(terminal);
 }
 
 export function hostFindCommand(session: string): string {
-  return driver.hostFindCommand(session);
+  return driver().hostFindCommand(session);
 }
 
 export function hostSelf(): string | null {
-  return driver.hostSelf();
+  return driver().hostSelf();
 }
 
 export function hostGet(terminal: string, stderr?: "inherit" | "ignore"): { ok: true; json: string } | HostFailure {
-  return driver.hostGet(terminal, stderr);
+  return driver().hostGet(terminal, stderr);
 }
 
 export function hostStatus(terminal: string): { ok: true; status: string } | HostFailure {
-  return driver.hostStatus(terminal);
+  return driver().hostStatus(terminal);
 }
 
 export function hostScreen(terminal: string): { ok: true; screen: string } | HostFailure {
-  return driver.hostScreen(terminal);
+  return driver().hostScreen(terminal);
 }
 
 export function hostKeys(terminal: string, key: string): HostDone {
-  return driver.hostKeys(terminal, key);
+  return driver().hostKeys(terminal, key);
 }
 
 export function hostSend(terminal: string, text: string, wait?: number): HostDone {
-  return driver.hostSend(terminal, text, wait);
+  return driver().hostSend(terminal, text, wait);
 }
 
 export function hostWait(terminal: string, seconds: number): HostDone {
-  return driver.hostWait(terminal, seconds);
+  return driver().hostWait(terminal, seconds);
 }
 
 export function hostLaunch(cwd: string, session: string, argv: string[]): { ok: true; address: string } | { ok: false; output: string } {
-  return driver.hostLaunch(cwd, session, argv);
+  return driver().hostLaunch(cwd, session, argv);
 }
 
 export function hostFind(session: string): { ok: true; addresses: string[] } | HostFailure {
-  return driver.hostFind(session);
+  return driver().hostFind(session);
 }
 
 export function hostRunChild(cwd: string, argv: string[], rm?: boolean): HostDone {
-  return driver.hostRunChild(cwd, argv, rm);
+  return driver().hostRunChild(cwd, argv, rm);
 }
 
 export function hostTerminals(addresses: string[], timeoutMs: number): Promise<TerminalsRead> {
-  return driver.hostTerminals(addresses, timeoutMs);
+  return driver().hostTerminals(addresses, timeoutMs);
 }
 
 export function hostEvents(onChange: (terminals: ListTerminal[]) => void): { done: Promise<{ code: number; reason: string }>; stop(): void } {
-  return driver.hostEvents(onChange);
+  return driver().hostEvents(onChange);
 }
 
 export function hostAttach(terminal: string): HostDone {
-  return driver.hostAttach(terminal);
+  return driver().hostAttach(terminal);
 }
 
 export function hostKill(terminal: string, stdout?: "inherit" | "ignore"): HostDone {
-  return driver.hostKill(terminal, stdout);
+  return driver().hostKill(terminal, stdout);
 }
 
 export function hostKillQuietly(terminal: string, coordinator: string): HostCaptured {
-  return driver.hostKillQuietly(terminal, coordinator);
+  return driver().hostKillQuietly(terminal, coordinator);
 }
 
 export function hostRemoveCaptured(terminal: string): HostCaptured {
-  return driver.hostRemoveCaptured(terminal);
+  return driver().hostRemoveCaptured(terminal);
 }
 
 export function hostShowReport(terminal: string, status?: string, at?: string): HostDone {
-  return driver.hostShowReport(terminal, status, at);
+  return driver().hostShowReport(terminal, status, at);
 }
 
 export function hostOpenList(projectDir: string, coordinator: string, previousPane: string): string | null {
-  if (driver.hostOpenList === undefined) {
-    console.error(`この host（${driver.hostName()}）では thread の一覧を開きません`);
+  const host = driver();
+  if (host.hostOpenList === undefined) {
+    console.error(`この host（${host.hostName()}）では thread の一覧を開きません`);
     return null;
   }
-  return driver.hostOpenList(projectDir, coordinator, previousPane);
+  return host.hostOpenList(projectDir, coordinator, previousPane);
 }
 
 export function hostOpenOverview(projectDir: string, name: string): number {
-  if (driver.hostOpenOverview === undefined) {
-    console.error(`この host（${driver.hostName()}）では進み具合のタブを開きません（取り直した結果は ${projectDir}/umbrella/status.json）`);
+  const host = driver();
+  if (host.hostOpenOverview === undefined) {
+    console.error(`この host（${host.hostName()}）では進み具合のタブを開きません（取り直した結果は ${projectDir}/umbrella/status.json）`);
     return 0;
   }
-  return driver.hostOpenOverview(projectDir, name);
+  return host.hostOpenOverview(projectDir, name);
 }
