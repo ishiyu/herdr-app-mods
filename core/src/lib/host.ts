@@ -52,10 +52,14 @@ export type HostDriver = {
   hostStatus(terminal: string): { ok: true; status: string } | HostFailure;
   // いま見えている画面の文字
   hostScreen(terminal: string): { ok: true; screen: string } | HostFailure;
-  // キーを押す。人が打っている途中なら、少し途切れるのを待ってから押す
+  // hostKeys・hostSend が、人の打鍵が途切れるのを host の側で待つか。待たない host では、中核の送る関数
+  // （lib/agent/draft-send.ts）が入力欄の変化を見て自分で待つ
+  sendWaitsForTyping: boolean;
+  // キーを押す。sendWaitsForTyping が true の host は、人が打っている途中なら少し途切れるのを待ってから押す
   hostKeys(terminal: string, key: string): HostDone;
-  // 本文を貼り付けて Enter を押す。人の書きかけがあれば、最後の打鍵から DRAFT_WAIT_SEC 秒（agent/src/claude/draft.ts）まで待つ。
-  // 許可の確認などで止まっている（blocked）相手には送らずに失敗する。wait を渡すと、送ったターンが終わるのをその秒数まで待つ。
+  // 本文を入力欄に入れて Enter を押す。sendWaitsForTyping が true の host は、人の書きかけがあれば、最後の打鍵から
+  // DRAFT_WAIT_SEC 秒（lib/agent/draft-send.ts）まで待つ。wait を渡すと、送ったターンが終わるのをその秒数まで待つ。
+  // 許可の確認などで止まっている（blocked）相手に送らないのは、呼び出し側（中核の送る関数）が確かめる。
   // 本文は包まずにそのまま届ける。送り手の印が要る本文は、呼び出し側が sender-mark.ts の signedBy で包んでから渡す
   hostSend(terminal: string, text: string, wait?: number): HostDone;
   // agent が作業を終えるか止まるまで、<秒> を上限に待つ
@@ -174,6 +178,10 @@ export function hostStatus(terminal: string): { ok: true; status: string } | Hos
 
 export function hostScreen(terminal: string): { ok: true; screen: string } | HostFailure {
   return driver().hostScreen(terminal);
+}
+
+export function hostSendWaitsForTyping(): boolean {
+  return driver().sendWaitsForTyping;
 }
 
 export function hostKeys(terminal: string, key: string): HostDone {

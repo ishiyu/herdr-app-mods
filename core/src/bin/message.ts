@@ -158,7 +158,7 @@ function main(args: string[]): void {
   // 引き継ぐかを決め、引き継ぐなら理由（経過の分と context の大きさ）を返す。
   // 会話の記録が無い・応答の行が無い（起動直後など）ときは、cache が切れたと言えないので引き継がない。
   // 作業中・許可待ちの claude は止めない（応答を待たずに長く動く subagent の作業や、user の許可を待つ操作を失う）。
-  // 作業中なら本文は入力のキューに入り、許可待ちなら hc send が断る（これまでどおり）
+  // 作業中なら本文は入力のキューに入り、許可待ちなら中核の送る関数（sendKeepingDraft）が断る
   const handoffNote = ((): string | null => {
     const last = lastApiCallEpoch(sessionId);
     if (last === null) return null;

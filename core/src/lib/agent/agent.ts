@@ -7,6 +7,7 @@
 // 実装が実行時に使う中核の部品は lib/agent-api.ts が渡す。このファイルは agent-api.ts を import しない（循環する）
 import { readProjectConfig } from "../project-config.ts";
 import { loadRegistered, registeredEntries } from "../registry.ts";
+import { draftBeforeStopWith, sendKeepingDraftWith, sendNowKeepingDraftWith } from "./draft-send.ts";
 
 // 会話の記録の、先頭から <バイト数> より後ろ（tail -c +<バイト数 + 1> と同じくバイトで数える）で、最初のメッセージのターンが
 // どこまで進んだか。記録を読めなければ null。
@@ -39,12 +40,18 @@ export type AgentLaunch = { cwd: string; setEnv: [string, string][]; unsetEnv: s
 //   failed          待つ間・押した後の画面が host から読めない、または最初の退避のキーを押せない（理由は host が stderr に出す）
 export type DraftBeforeStop = "clear" | "suggestion" | "stashed" | "unreadable" | "typing" | "draft-restored" | "draft-stashed" | "failed";
 
-// 画面を 1 回読んだときの入力欄。上から順に判定する
-//   unreadable  画面が読めない・入力欄が見えない（ダイアログなどが出ている）
-//   stashed     退避の印がある
+// 画面を 1 回読んだときの入力欄。上から順に判定する（unreadable の 2 つの場合の間に stashed が入る）
+//   unreadable  readFailed が true なら画面を host から読めない（送る関数は失敗にする）。false なら入力欄が見えない
+//               （ダイアログなどが出ている）
+//   stashed     退避の印がある。box は印の下に見える入力欄の中身（空のことも、agent が出した次の入力の候補のこともある）。
+//               入力欄が見えなければ null
 //   filled      入力欄が空でない。中身（box）は人の書きかけか、agent が出した次の入力の候補（画面は色を落とすので見分けられない）
 //   empty       入力欄が空
-export type InputBoxState = { kind: "unreadable" } | { kind: "stashed" } | { kind: "filled"; box: string } | { kind: "empty" };
+export type InputBoxState =
+  | { kind: "unreadable"; readFailed: boolean }
+  | { kind: "stashed"; box: string | null }
+  | { kind: "filled"; box: string }
+  | { kind: "empty" };
 
 // prompt の雛形・command の雛形・中核の利用者向けの文に差し込む、agent に固有の語と段落。雛形の {agent:<キー>}・{agent:<キー>:<引数>}
 // （bin/render-prompt.ts の expandPartMarks）と、TS の文の agentTerms.<キー> から引く。手順の文は中核に 1 つ置き、agent の名前・ツール・
@@ -159,14 +166,13 @@ export type AgentDriver = {
   agentWithIn(terminal: unknown, prompt: string): boolean;
   agentWithSessionIn(terminal: unknown, session: string): boolean;
   isAgentWith(terminal: string, prompt: string): AgentWith;
-  // 画面の入力欄と書きかけの退避
+  // 画面の入力欄と書きかけの退避。書きかけを退避して送る手順は中核（draft-send.ts）が組み立てる
   inputBoxHolds(screen: string, message: string): boolean;
   inputBoxStateOf(terminal: string): InputBoxState;
   screenOf(terminal: string): string | null;
-  draftBeforeStop(terminal: string): DraftBeforeStop;
+  // 入力欄の中身を退避するキーの名前（hostKeys に渡す文字列）。中核の送る関数が押す
+  stashKey: string;
   pressStash(terminal: string): "failed" | "unread" | "stashed" | "suggestion";
-  sendKeepingDraft(terminal: string, text: string, wait?: number): boolean;
-  sendNowKeepingDraft(terminal: string, text: string): "sent" | "blocked" | "failed";
   // project のフォルダに置く、agent が読むファイル
   putAgentConfigDir(config: Record<string, unknown>, dir: string): void;
   writeProjectInstructions(projectDir: string, name: string): void;
@@ -376,7 +382,7 @@ export function screenOf(terminal: string): string | null {
 }
 
 export function draftBeforeStop(terminal: string): DraftBeforeStop {
-  return driver.draftBeforeStop(terminal);
+  return draftBeforeStopWith(driver, terminal);
 }
 
 export function pressStash(terminal: string): "failed" | "unread" | "stashed" | "suggestion" {
@@ -384,11 +390,11 @@ export function pressStash(terminal: string): "failed" | "unread" | "stashed" | 
 }
 
 export function sendKeepingDraft(terminal: string, text: string, wait?: number): boolean {
-  return driver.sendKeepingDraft(terminal, text, wait);
+  return sendKeepingDraftWith(driver, terminal, text, wait);
 }
 
 export function sendNowKeepingDraft(terminal: string, text: string): "sent" | "blocked" | "failed" {
-  return driver.sendNowKeepingDraft(terminal, text);
+  return sendNowKeepingDraftWith(driver, terminal, text);
 }
 
 export function coordinatorLaunchOf(o: Parameters<AgentDriver["coordinatorLaunchOf"]>[0]): AgentLaunch {

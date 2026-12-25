@@ -64,8 +64,10 @@ export function inputBoxHolds(screen: string, message: string): boolean {
 // 画面を 1 回読んだときの入力欄。返す値の意味は InputBoxState（core/src/lib/agent/agent.ts）に書く
 export function inputBoxStateOf(terminal: string): InputBoxState {
   const screen = screenOf(terminal);
-  const box = screen === null ? null : inputBoxOf(screen);
-  if (screen === null || box === null) return { kind: "unreadable" };
-  if (inputBoxStashed(screen)) return { kind: "stashed" };
+  if (screen === null) return { kind: "unreadable", readFailed: true };
+  const box = inputBoxOf(screen);
+  // 退避の印を入力欄より先に見る。印があるのに入力欄が閉じていない画面で、止めると消える退避を見落とさないため
+  if (inputBoxStashed(screen)) return { kind: "stashed", box };
+  if (box === null) return { kind: "unreadable", readFailed: false };
   return inputBoxIsEmpty(box) ? { kind: "empty" } : { kind: "filled", box };
 }
