@@ -54,6 +54,8 @@ type Thread = {
 	question: string?,
 	questionText: string?,
 	choices: { Choice }?,
+	-- 古い pj ls には無い
+	questionPending: boolean?,
 }
 type Listing = { umbrella: string, tabs: { [string]: number }, threads: { Thread } }
 -- 回答欄の文と、それがどの thread への答えか。cursor は文字（code point）の位置で持ち、描くときに UTF-16 の位置へ直す
@@ -622,6 +624,9 @@ local function rowNodes(rows: { Thread }, current: Thread?, now: number): { Node
 		local label: { Span } = { ui.span(t.id, "dim") }
 		if t.questionText then
 			table.insert(label, ui.span(" 質問", "error strong"))
+		elseif t.questionPending then
+			-- 報告から coordinator が質問を書くまでの行。まだ答えるものが無いので、質問の error でなく目立たない色にする
+			table.insert(label, ui.span(" 質問を準備中", "muted strong"))
 		end
 		table.insert(label, titleSpan(t))
 		local note = if t.questionText then (t.question or "") else t.summary

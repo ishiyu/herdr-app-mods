@@ -13,7 +13,7 @@ const QUESTION = "# t002 の質問\n\n### A: 右\n";
 const listing = (threads: ListedThread[]) => ({ version: 1, project: P, umbrella: "", tabs: { 要対応: threads.length, 作業中: 0, 待ち: 0, 対応完了: 0 }, threads });
 const thread = (id: string, over: Partial<ListedThread> = {}) => ({
   id, title: `${id} の題名`, model: null, startedAt: "2026-12-05T00:00:00Z", tab: "要対応", group: "あなた待ち", terminal: null, status: null,
-  summary: "", report: null, question: null, questionText: null, ...over,
+  summary: "", report: null, question: null, questionText: null, questionPending: false, ...over,
 });
 
 // 偽の pj の振る舞いを書くフォルダを作り、App を偽の pj で動かす

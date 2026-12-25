@@ -7,7 +7,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { terminals, props, run, theme, readTextFile, openOverlay, home, watchFolder, exec } from "herdr";
 import * as fs from "fs/promises";
-import { GROUPS, TABS, threadIdsOf, threadOf, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, readPolicyText, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
+import { GROUPS, TABS, threadIdsOf, threadOf, tabOf, tabColorOf, tabCountsOf, tabLabel, rowsOf, signatureOf, unreadThreadIds, threadsChanged, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, readPolicyText, policyCount, policyLabel, age, hasQuestion, isQuestionPending, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, textKey } from "./state.js";
 import { choicesOf, withChoice, answerLine, answerStateFor, submitNewlineAt, isSendingFor, answerDraftFor } from "./answer.js";
 import { sectionsOf, inlineCodeRanges, recommendedOf, choiceHeadingRanges } from "./question-view.js";
 import { UmbrellaOverview } from "./umbrella-view.js";
@@ -358,6 +358,9 @@ export default class ProjectThreads extends View {
           .child(div().flex_none().text_color(t.dim).child(thread.id))
           .when(question, (el) => el.child(div().flex_none().text_size(11).font_semibold()
             .text_color(answerSent ? t.ansi2 : t.blocked).child(answerSent ? "回答を送信済み" : "質問")))
+          // 報告から coordinator が質問を書くまでの行。まだ答えるものが無いので、質問の赤でなく目立たない色にする
+          .when(isQuestionPending({ thread, group }), (el) => el.child(div().flex_none().text_size(11).font_semibold()
+            .text_color(t.muted).child("質問を準備中")))
           .child(div().flex_1().min_w(0).truncate().text_color(terminal === null ? t.muted : t.foreground).child(thread.title))
           .when(hovered, (el) => el
             // 押したときに開かなかった側（画面か詳細）を、ボタンで開けるようにする

@@ -1,6 +1,6 @@
 // host の約束（core/src/lib/host.ts の HostDriver）の Tern 版。中核は host/hosts.json の登録からこの module の default を読み込む。
-// 各関数の約束は HostDriver の説明のとおりで、ここには Tern での実現の仕方だけを書く。いまは読み取りの操作と一覧の変化の受け取り
-// （hostTerminals・hostEvents）を持ち、起動・停止（#157）・送信（#158）などは呼ぶと理由つきで投げる。
+// 各関数の約束は HostDriver の説明のとおりで、ここには Tern での実現の仕方だけを書く。いまは読み取り・起動・停止の操作と一覧の変化の
+// 受け取り（hostTerminals・hostEvents）を持ち、送信（#158）などは呼ぶと理由つきで投げる。
 // 失敗の理由は tern が stderr に出したものをそのまま通す（呼び出し側が捨てると決めた所だけ捨てる）。
 // 中核の host.ts は型だけを import する（hc 版と同じく、中核が読み込む途中で循環させないため）。
 // 中核の部品を実行時に import するのは core/src/lib/host-api.ts だけにする（hc 版と同じ）。hc 版の関数は import しない（host の実装どうしは独立）
@@ -9,9 +9,10 @@ import { constants } from "node:os";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { CHILD_MAX_BUFFER } from "../../../core/src/lib/host-api.ts";
-import type { HostDriver, HostFailure, ListTerminal, TerminalsRead } from "../../../core/src/lib/host.ts";
+import type { HostCaptured, HostDone, HostDriver, HostFailure, ListTerminal, TerminalsRead } from "../../../core/src/lib/host.ts";
 
-// #157 で、起動した thread のタブ名に thread.session=<会話の id> の印として付ける
+// hostLaunch が、起動した thread のタブ名に thread.session=<会話の id> の印として付ける。退避中（park）のブロックのタブ名は
+// tern ls --json に出ないので、hostFind は起動のコマンドの文字列でも探す
 const HOST_SESSION_LABEL = "thread.session";
 
 // Tern の agents の state から、中核の使い手（state.js・watch.ts・message.ts など）が比べる agent の状態への読み替え。
@@ -38,8 +39,10 @@ function hostStopCommand(terminal: string): string {
   return `tern close ${terminal}`;
 }
 
+// 退避中のブロックはタブ名が読めないので、印ではなく会話の id そのもので探させる（起動のコマンドの文字列に入っている）。
+// tern ls --json は整形された複数行の JSON で、grep では止めるのに要るブロックの番号が出ないので、jq で番号だけを出す
 function hostFindCommand(session: string): string {
-  return `tern ls --json | grep -F '${HOST_SESSION_LABEL}=${session}'`;
+  return `tern ls --json | jq -r '.sessions[] | (.tabs[].blocks[], .parked[]) | select((.command // "") | contains("${session}")) | .id'`;
 }
 
 // Tern の CLI は PATH に無いことが多い（/Applications/Tern.app/Contents/MacOS/tern）。Tern の pane の中では TERN_EXE に入っている
@@ -48,7 +51,11 @@ function ternExe(): string {
   return exe === "" ? "tern" : exe;
 }
 
-function tern(args: string[], stdout: "pipe" | "ignore", stderr: "inherit" | "ignore" = "inherit"): { code: number; stdout: string } {
+function tern(
+  args: string[],
+  stdout: "pipe" | "ignore" | "inherit",
+  stderr: "pipe" | "inherit" | "ignore" = "inherit",
+): { code: number; stdout: string; stderr: string } {
   const result = spawnSync(ternExe(), args, {
     stdio: ["ignore", stdout, stderr],
     encoding: "utf8",
@@ -57,7 +64,17 @@ function tern(args: string[], stdout: "pipe" | "ignore", stderr: "inherit" | "ig
   if (result.error) throw result.error;
   // bash と同じく、signal で終わったら 128 + 番号
   const code = result.status ?? 128 + (constants.signals[result.signal as NodeJS.Signals] ?? 0);
-  return { code, stdout: result.stdout ?? "" };
+  return { code, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
+function done(code: number): HostDone {
+  return code === 0 ? { ok: true } : { ok: false, code };
+}
+
+// hc 版の hcCaptured と同じ形。stdout と stderr は別のパイプで受けるので、stdout の後に stderr を並べる（出た順は保たない）
+function ternCaptured(args: string[]): HostCaptured {
+  const { code, stdout, stderr } = tern(args, "pipe", "pipe");
+  return code === 0 ? { ok: true } : { ok: false, code, output: `${stdout}${stderr}`.replace(/\n+$/, "") };
 }
 
 // 待つ間に止められる tern（hostTerminals・hostEvents）は、プロセスのまとまりを分けて起こし、まとまりごと止める。
@@ -117,8 +134,8 @@ function hostSelf(): string | null {
 
 // --- Tern に固有の読み替え（Tern の JSON の形を知るのはここだけ）
 
-type TernBlock = { id?: unknown; live?: unknown; exited?: unknown; cwd?: unknown };
-type TernSession = { tabs?: { blocks?: TernBlock[] }[]; parked?: TernBlock[] };
+type TernBlock = { id?: unknown; live?: unknown; exited?: unknown; cwd?: unknown; command?: unknown };
+type TernSession = { id?: unknown; tabs?: { name?: unknown; blocks?: TernBlock[] }[]; parked?: TernBlock[] };
 type TernAgent = { pane?: unknown; state?: unknown };
 
 // hostGet が返す様子。中核の使い手が読む欄（.state・.cwd・.status.state・.foreground.argv）を hc get の形にそろえる
@@ -160,10 +177,9 @@ function ternArray(args: string[], field: string | null, stderr: "inherit" | "ig
   return read;
 }
 
-// tern ls --json の sessions の、タブのブロックと退避中（park）のブロック。退避中のブロックはタブの blocks から消え、
-// セッションの parked に同じ形で入る。detached は形を確かめていないので読まない
-function blocksOf(sessions: unknown[]): TernBlock[] {
-  return (sessions as TernSession[]).flatMap((session) => [...(session.tabs ?? []).flatMap((tab) => tab.blocks ?? []), ...(session.parked ?? [])]);
+// 退避中（park）のブロックはタブの blocks から消え、セッションの parked に同じ形で入る。detached は形を確かめていないので読まない
+function blocksOf(session: TernSession): TernBlock[] {
+  return [...(session.tabs ?? []).flatMap((tab) => tab.blocks ?? []), ...(session.parked ?? [])];
 }
 
 // live はブロックが残っていることで、プログラムが動いているかは exited が null か。--keep-open で起動して終わったブロックは
@@ -190,7 +206,7 @@ function terminalOf(block: TernBlock, agents: TernAgent[]): ListTerminal & { sta
 function viewOf(terminal: string, stderr: "inherit" | "ignore"): { ok: true; view: TerminalView } | HostFailure {
   const listed = ternArray(["ls", "--json"], "sessions", stderr);
   if (!listed.ok) return listed;
-  const block = blocksOf(listed.items).find((b) => String(b.id) === terminal);
+  const block = (listed.items as TernSession[]).flatMap(blocksOf).find((b) => String(b.id) === terminal);
   if (block === undefined) {
     if (stderr === "inherit") console.error(`Tern に ${terminal} のブロックがありません`);
     return { ok: false, code: 3 };
@@ -261,7 +277,8 @@ async function hostTerminals(addresses: string[], timeoutMs: number): Promise<Te
     const wanted = new Set(addresses);
     return {
       ok: true,
-      terminals: blocksOf(sessions.items)
+      terminals: (sessions.items as TernSession[])
+        .flatMap(blocksOf)
         .filter((b) => wanted.has(String(b.id)))
         .map((b) => terminalOf(b, agentItems.items as TernAgent[])),
     };
@@ -423,7 +440,7 @@ function hostEvents(onChange: (terminals: ListTerminal[]) => void): { done: Prom
         finish({ code: 2, reason: sessions.reason });
         return;
       }
-      const changed = read.listing(blocksOf(sessions.items));
+      const changed = read.listing((sessions.items as TernSession[]).flatMap(blocksOf));
       if (changed !== null) onChange(changed);
     } while (again);
     reading = false;
@@ -445,6 +462,99 @@ function hostEvents(onChange: (terminals: ListTerminal[]) => void): { done: Prom
   return { done, stop };
 }
 
+// ls の失敗の理由（tern の stderr か ternArray の文）は stderr に流れているので、返す文はそこを指す
+function lsFailed(code: number): string {
+  return `Tern の一覧（tern ls --json）を読めませんでした（終了コード ${code}。理由は上の出力）`;
+}
+
+// thread は coordinator と同じセッションに置き、すぐタブから外す（park）。coordinator のセッションは、呼び出し元の TERN_PANE
+// （coordinator の Bash とその補助は coordinator の pane を受け継ぐ）が属するセッションで、表示中のセッションには倒さない。
+// park の失敗と、その扱い（タブのまま置く）は中核に持たせない（中核に Tern の名前を書かないため）
+function hostLaunch(cwd: string, session: string, argv: string[]): { ok: true; address: string } | { ok: false; output: string } {
+  const pane = process.env.TERN_PANE ?? "";
+  if (pane === "") {
+    return { ok: false, output: "Tern の pane の中で実行してください（TERN_PANE がありません）。thread を置く coordinator のセッションを決められません" };
+  }
+  const listed = ternArray(["ls", "--json"], "sessions", "inherit");
+  if (!listed.ok) return { ok: false, output: lsFailed(listed.code) };
+  const owner = (listed.items as TernSession[]).find((s) => blocksOf(s).some((b) => String(b.id) === pane));
+  if (owner === undefined) return { ok: false, output: `Tern の一覧に、この pane（${pane}）を含むセッションがありません` };
+
+  const created = tern(["new", "tab", String(owner.id), "--cwd", cwd, "--json", "--", ...argv], "pipe");
+  let block: string | null = null;
+  if (created.code === 0) {
+    try {
+      const id = (JSON.parse(created.stdout) as { block?: unknown } | null)?.block;
+      if (typeof id === "number") block = String(id);
+    } catch {
+      // 読めない出力は、下で番号の無い出力と同じ失敗にする
+    }
+  }
+  if (block === null) return { ok: false, output: created.stdout.replace(/\n+$/, "") };
+
+  const renamed = tern(["rename", block, `${HOST_SESSION_LABEL}=${session}`, "--json"], "ignore");
+  // ブロックは作られている。中核の stopUnconfirmedLaunch が hostFind（起動のコマンドの文字列で当たる）で探して止める
+  if (renamed.code !== 0) return { ok: false, output: `Tern でタブに会話の id の印を付けられませんでした（終了コード ${renamed.code}）` };
+
+  // ブロックのセッションを表示できるウィンドウが無いと park は失敗する。thread を起動できないより、タブが 1 つ増える方が損が小さい
+  const parked = tern(["park", block, "--json"], "pipe", "pipe");
+  if (parked.code !== 0) {
+    const reason = parked.stderr.split("\n").filter((line) => line.trim() !== "").at(-1) ?? `終了コード ${parked.code}`;
+    console.error(`Tern でタブから外せなかったので、thread はタブのまま置きます: ${reason}`);
+  }
+  return { ok: true, address: block };
+}
+
+// Tern にはブロックどうしの寿命を結ぶ仕組みが無いので、ブロックを作らずに裏のプロセスとして起こす。いまの使い手（見張り・引き継ぎの
+// 補助）はどれも自分で終わる。呼び出し元（coordinator の Bash ツール）が終わっても残るよう、プロセスのまとまりを分ける。
+// 補助の出力は捨てる（hc 版は terminal に残ったが、Tern ではブロックを作らないので出す先が無い）。rm は残る terminal が無いので使わない
+function hostRunChild(cwd: string, argv: string[]): HostDone {
+  const child = spawn(argv[0], argv.slice(1), { cwd, detached: true, stdio: "ignore" });
+  if (child.pid === undefined) {
+    // 詳しい理由（ENOENT など）は error のイベントで後から来る。リスナーが無いと未処理の error でプロセスが落ちる
+    child.once("error", (e) => console.error(`${argv[0]} を起動できなかった理由: ${e.message}`));
+    console.error(`${argv[0]} を ${cwd} で起動できませんでした（コマンドか作業フォルダがありません）`);
+    return { ok: false, code: 127 };
+  }
+  child.unref();
+  return { ok: true };
+}
+
+function hostFind(session: string): { ok: true; addresses: string[] } | HostFailure {
+  const listed = ternArray(["ls", "--json"], "sessions", "inherit");
+  if (!listed.ok) return listed;
+  const label = `${HOST_SESSION_LABEL}=${session}`;
+  const launchedFor = (command: unknown) =>
+    typeof command === "string" && (command.includes(`--session-id ${session}`) || command.includes(`--resume ${session}`));
+  const found = new Set<string>();
+  for (const s of listed.items as TernSession[]) {
+    for (const tab of s.tabs ?? []) {
+      for (const b of tab.blocks ?? []) if (tab.name === label || launchedFor(b.command)) found.add(String(b.id));
+    }
+    // 退避中のブロックのタブ名は ls に出ない
+    for (const b of s.parked ?? []) if (launchedFor(b.command)) found.add(String(b.id));
+  }
+  return { ok: true, addresses: [...found] };
+}
+
+// 作業中・退避中の Claude Code のブロックでも、確認のダイアログ無しに閉じる（Tern 1.0.4 の実機。ただし表示されていないセッションで確かめた）
+function hostKill(terminal: string, stdout: "inherit" | "ignore" = "inherit"): HostDone {
+  return done(tern(["close", terminal, "--json"], stdout).code);
+}
+
+// Tern は止めたブロックの終了を親に知らせないので、止めるだけでよい（coordinator は使わない）
+function hostKillQuietly(terminal: string): HostCaptured {
+  return ternCaptured(["close", terminal, "--json"]);
+}
+
+// Tern は閉じたブロックを残さないので、hostKillQuietly の後はもう無い。残るのは 0 でない終了コードで終わったブロックだけ
+function hostRemoveCaptured(terminal: string): HostCaptured {
+  const listed = ternArray(["ls", "--json"], "sessions", "inherit");
+  if (!listed.ok) return { ok: false, code: listed.code, output: lsFailed(listed.code) };
+  if (!(listed.items as TernSession[]).flatMap(blocksOf).some((b) => String(b.id) === terminal)) return { ok: true };
+  return ternCaptured(["close", terminal, "--json"]);
+}
+
 function notYet(name: string): never {
   throw new Error(`Tern の host では ${name} をまだ作っていません（#15 の子の issue で足します）`);
 }
@@ -462,15 +572,15 @@ export default {
   hostKeys: () => notYet("hostKeys"),
   hostSend: () => notYet("hostSend"),
   hostWait,
-  hostLaunch: () => notYet("hostLaunch"),
-  hostFind: () => notYet("hostFind"),
-  hostRunChild: () => notYet("hostRunChild"),
+  hostLaunch,
+  hostFind,
+  hostRunChild,
   hostTerminals,
   hostEvents,
   hostAttach: () => notYet("hostAttach"),
-  hostKill: () => notYet("hostKill"),
-  hostKillQuietly: () => notYet("hostKillQuietly"),
-  hostRemoveCaptured: () => notYet("hostRemoveCaptured"),
+  hostKill,
+  hostKillQuietly,
+  hostRemoveCaptured,
   // Tern には写しを読む画面が無く、一覧（pj ls --watch）は thread のフォルダの報告の印のファイルの変化で読み直すので、何もしない
   hostShowReport: () => ({ ok: true }),
 } satisfies HostDriver;
