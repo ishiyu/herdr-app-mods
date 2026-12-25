@@ -243,7 +243,6 @@ export function fromHuman(text: unknown): boolean {
   return !(
     text.startsWith("<task-notification>") ||
     text.startsWith("<agent-message") ||
-    text.startsWith("[project-threads keepalive]") ||
     text.startsWith("[local-projects keepalive]")
   );
 }

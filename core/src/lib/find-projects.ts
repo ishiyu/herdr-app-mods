@@ -1,13 +1,10 @@
 // いまある project のフォルダを探す。projects（一覧）と thread-count（起動本数）が同じ探し方をする。
-// project は <repo>/.local/local-projects/<名前> か、古い名前の <repo>/.local/hc-projects/<名前> にある。repo はすべて ghq の下に
+// project は <repo>/.local/local-projects/<名前> にある。repo はすべて ghq の下に
 // ある前提で、ghq の root から探す（ghq の外の repo の project は、自分の project のほかは載らない）
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { isReachableFile, visibleNames } from "./fs-glob.ts";
 import { compareCodePoints } from "./jq.ts";
-
-// 新しい名前を先に見る
-const PLACE_NAMES = ["local-projects", "hc-projects"];
 
 // ghq の root。ghq が無い・失敗するときも止めずに、出た行だけを使う（自分の project は ghq の外でも載せるため）。
 // 失敗の理由は ghq が stderr に出す
@@ -18,35 +15,30 @@ export function ghqRoots(): string[] {
   return (result.stdout ?? "").split("\n").filter((line) => line !== "");
 }
 
-// project のフォルダ（実パス）。先頭は ownDir（呼び出し側が実パスにして渡す）。並びは root の順 → 置き場の名前の順 → パス全体の
-// コードポイント順。worktree の .local は元の checkout への symlink のことがあり、古い名前のフォルダは新しい名前のフォルダへの
-// symlink のことがあるので、同じ実パスを 2 回入れない
+// project のフォルダ（実パス）。先頭は ownDir（呼び出し側が実パスにして渡す）。並びは root の順 → パス全体の
+// コードポイント順。worktree の .local は元の checkout への symlink のことがあるので、同じ実パスを 2 回入れない
 export function findProjects(ownDir: string, roots: string[]): string[] {
   const dirs = [ownDir];
   const seen = new Set(dirs);
   for (const root of roots) {
-    const repos: string[] = [];
+    const configs: string[] = [];
     for (const host of visibleNames(root)) {
       for (const owner of visibleNames(`${root}/${host}`)) {
-        for (const repo of visibleNames(`${root}/${host}/${owner}`)) repos.push(`${root}/${host}/${owner}/${repo}`);
-      }
-    }
-    for (const place of PLACE_NAMES) {
-      const configs: string[] = [];
-      for (const repo of repos) {
-        const placeDir = `${repo}/.local/${place}`;
-        for (const name of visibleNames(placeDir)) {
-          const config = `${placeDir}/${name}/project.json`;
-          if (isReachableFile(config)) configs.push(config);
+        for (const repo of visibleNames(`${root}/${host}/${owner}`)) {
+          const placeDir = `${root}/${host}/${owner}/${repo}/.local/local-projects`;
+          for (const name of visibleNames(placeDir)) {
+            const config = `${placeDir}/${name}/project.json`;
+            if (isReachableFile(config)) configs.push(config);
+          }
         }
       }
-      configs.sort(compareCodePoints);
-      for (const config of configs) {
-        const dir = realpathSync(config.slice(0, -"/project.json".length));
-        if (seen.has(dir)) continue;
-        seen.add(dir);
-        dirs.push(dir);
-      }
+    }
+    configs.sort(compareCodePoints);
+    for (const config of configs) {
+      const dir = realpathSync(config.slice(0, -"/project.json".length));
+      if (seen.has(dir)) continue;
+      seen.add(dir);
+      dirs.push(dir);
     }
   }
   return dirs;

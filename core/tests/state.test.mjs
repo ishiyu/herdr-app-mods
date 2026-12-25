@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { GROUPS, TABS, currentReportOf, threadIdsOf, threadOf, groupOf, tabOf, tabColorOf, tabCountsOf, tabLabel, summaryOf, signatureOf, unreadThreadIds, rowsOf, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, policyPathsOf, readPolicyText, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, threadsChanged, textKey } from "../src/state.js";
+import { GROUPS, TABS, currentReportOf, threadIdsOf, threadOf, groupOf, tabOf, tabColorOf, tabCountsOf, tabLabel, summaryOf, signatureOf, unreadThreadIds, rowsOf, contextLabel, umbrellaLabel, rulesOf, POLICY_FILES, policyReposOf, readPolicyText, policyCount, policyLabel, age, hasQuestion, questionCount, questionTitleOf, questionLabel, opensDetail, detailKindOf, reportSummaryText, threadsChanged, textKey } from "../src/state.js";
 
 const live = (status) => ({ address: "t7", state: "live", status, cwd: "/p/threads/t001" });
 // 報告の印（threads/<id>/report-current）を読んだ形
@@ -270,30 +270,15 @@ test("POLICY_FILES: bin/open が repo に置く雛形と同じ名前の、coordi
 
 test("policyReposOf: project を置いた repo を先頭に、worktree の元の repo を重ねずに並べる", () => {
   const project = "/g/herdr-app-config/.local/local-projects/pj-mod";
-  const texts = ["/g/herdr-app-mods=tmp-a\n", null, "/g/herdr-app-config=tmp-b\n/g/herdr-app-mods=tmp-c\n\n", "/g/other\nrelative\n"];
-  assert.deepEqual(policyReposOf(project, texts), ["/g/herdr-app-config", "/g/herdr-app-mods", "/g/other"]);
+  const texts = ["/g/app-b=tmp-a\n", null, "/g/herdr-app-config=tmp-b\n/g/app-b=tmp-c\n\n", "/g/other\nrelative\n"];
+  assert.deepEqual(policyReposOf(project, texts), ["/g/herdr-app-config", "/g/app-b", "/g/other"]);
 });
 
-test("policyReposOf: 置き場の古い名前（.local/hc-projects）の下の project でも、置いた repo を先頭にする", () => {
-  assert.deepEqual(policyReposOf("/g/herdr-app-config/.local/hc-projects/pj-mod", []), ["/g/herdr-app-config"]);
-  assert.deepEqual(policyReposOf("/g/herdr-app-config/.local/hc-projects/pj-mod/", []), ["/g/herdr-app-config"]);
-});
-
-test("policyPathsOf: 新しい名前の置き場を先に、古い名前の置き場を後に読む", () => {
-  assert.deepEqual(policyPathsOf("/g/app", "repo-thread-rules.md"), [
-    "/g/app/.local/local-projects/repo-thread-rules.md",
-    "/g/app/.local/hc-projects/repo-thread-rules.md",
-  ]);
-});
-
-test("readPolicyText: 新しい名前の置き場にあればそれを、無ければ古い名前の置き場を読む。どちらにも無ければ null", async () => {
+test("readPolicyText: 置き場（.local/local-projects）のファイルの中身を読む。空ならそのまま空、無ければ null", async () => {
   const reader = (files) => async (path) => files[path] ?? null;
-  const fresh = "/g/app/.local/local-projects/repo-thread-rules.md";
-  const old = "/g/app/.local/hc-projects/repo-thread-rules.md";
-  assert.equal(await readPolicyText(reader({ [fresh]: "新", [old]: "旧" }), "/g/app", "repo-thread-rules.md"), "新");
-  assert.equal(await readPolicyText(reader({ [old]: "旧" }), "/g/app", "repo-thread-rules.md"), "旧");
-  // 空のファイルも「ある」に数え、古い名前へ進まない
-  assert.equal(await readPolicyText(reader({ [fresh]: "", [old]: "旧" }), "/g/app", "repo-thread-rules.md"), "");
+  const path = "/g/app/.local/local-projects/repo-thread-rules.md";
+  assert.equal(await readPolicyText(reader({ [path]: "中身" }), "/g/app", "repo-thread-rules.md"), "中身");
+  assert.equal(await readPolicyText(reader({ [path]: "" }), "/g/app", "repo-thread-rules.md"), "");
   assert.equal(await readPolicyText(reader({}), "/g/app", "repo-thread-rules.md"), null);
 });
 

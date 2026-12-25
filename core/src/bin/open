@@ -14,8 +14,8 @@
 #                 省くと project.json の値のまま開く
 set -euo pipefail
 
-# 呼ばれたパスのまま（論理のパス）。古いパス <repo>/project-threads/bin/open から呼べば <repo>/project-threads になり、
-# open.ts が project.json の coordinator.bin や許可の規則に書く bin/ も古いパスになる
+# 呼ばれたパスのまま（論理のパス）。symlink を通したパスから呼べばその symlink を含むパスになり、
+# open.ts が project.json の coordinator.bin や許可の規則に書く bin/ も同じパスになる
 MOD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RECORD="$(mktemp)"
 rc=0

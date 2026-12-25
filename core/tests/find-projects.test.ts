@@ -19,21 +19,19 @@ function project(dir: string): string {
   return dir;
 }
 
-test("新しい名前の置き場を古い名前より先に、それぞれパスの順で拾い、自分の project を先頭に置く", () => {
+test("置き場の project をパスの順で拾い、自分の project を先頭に置く", () => {
   const root = tempDir();
   const own = project(join(tempDir(), "repo", ".local", "local-projects", "own"));
-  const oldB = project(join(root, "github.com", "acme", "b", ".local", "hc-projects", "pj"));
-  const newB = project(join(root, "github.com", "acme", "b", ".local", "local-projects", "pj"));
-  const newA = project(join(root, "github.com", "acme", "a", ".local", "local-projects", "pj"));
-  assert.deepEqual(findProjects(own, [root]), [own, newA, newB, oldB]);
+  const b = project(join(root, "github.com", "acme", "b", ".local", "local-projects", "pj"));
+  const a = project(join(root, "github.com", "acme", "a", ".local", "local-projects", "pj"));
+  assert.deepEqual(findProjects(own, [root]), [own, a, b]);
 });
 
-test("古い名前が新しい名前への symlink の repo と、.local が元の checkout への symlink の worktree で、同じ project を 1 回だけ実パスで返す", () => {
+test(".local が元の checkout への symlink の worktree で、同じ project を 1 回だけ実パスで返す", () => {
   const root = tempDir();
   const own = project(join(tempDir(), "own"));
   const app = join(root, "github.com", "acme", "app");
   const search = project(join(app, ".local", "local-projects", "search"));
-  symlinkSync("local-projects", join(app, ".local", "hc-projects"));
   mkdirSync(`${app}=feature-1`);
   symlinkSync(join(app, ".local"), join(`${app}=feature-1`, ".local"));
   assert.deepEqual(findProjects(own, [root]), [own, search]);

@@ -10,8 +10,8 @@
 // バックグラウンドの subagent の結果の受け渡し（<agent-message で始まる入力。2.1.353〜2.1.358 の記録で確認）でも、同じ理由で消さない。
 // この入力でも hook は動き、stdin には出どころを示す欄が無いので、本文の先頭で見分ける。ターンの合間に届くと記録には isMeta の
 // user の行として書かれ、report は人の入力に数えないので、消すと次の人の入力まで何度報告しても印が置かれない（mods の t109・t116）。
-// 見張りが prompt cache を延ばすために送る入力（[project-threads keepalive] か [local-projects keepalive] で始まる。bin/thread-keepalive）
-// でも、同じ理由で消さない。目印は古い形と新しい形の両方を受け付ける（送る側が新しい形に移る間、どちらも届く）。
+// 見張りが prompt cache を延ばすために送る入力（[local-projects keepalive] で始まる。bin/thread-keepalive）
+// でも、同じ理由で消さない。
 //
 // 消す前に、入力の id を input-id に書く。前のターンの判定を後ろのプロセスで行う turn-stopped-judge が、次の入力が来ていることを
 // 見分け、作業中の thread に done を付けない。順番を逆にすると、消した後・書く前に turn-stopped-judge が印を置き直し、入力に
@@ -31,7 +31,7 @@ import { claudeProjectDir, hookField, readHookInput } from "../lib/hook-input.ts
 import { clearCurrentReport, INPUT_ID_FILE, INPUT_SIZE_FILE, writeLine } from "../lib/report-mark.ts";
 
 // 印を消さない入力の先頭。lib/transcript.ts の fromHuman（人の入力に数えない入力）とそろえる
-const NOT_FROM_HUMAN = ["<task-notification>", "<agent-message", "[project-threads keepalive]", "[local-projects keepalive]"];
+const NOT_FROM_HUMAN = ["<task-notification>", "<agent-message", "[local-projects keepalive]"];
 
 function main(): number {
   const dir = claudeProjectDir();

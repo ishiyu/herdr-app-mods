@@ -283,7 +283,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
       }
       if (running.join("\n") === recorded) {
         console.error(
-          `この thread の会話（${o.session}）の claude は thread.json の terminal（${recorded}）で動いていますが、起動引数の prompt のパスがこの thread の prompt（${o.dir}/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、古い置き場の symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。`,
+          `この thread の会話（${o.session}）の claude は thread.json の terminal（${recorded}）で動いていますが、起動引数の prompt のパスがこの thread の prompt（${o.dir}/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、置き場への symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。`,
         );
       } else {
         console.error(

@@ -5,7 +5,6 @@ on:
     branches: [main, 'tmp/**']
     # テストが読まない md（repo の CLAUDE.md など）だけの変更では動かさない。後ろの行ほど優先される:
     # core/ の下の md（src/prompts/・src/templates/）と README.md はテストが読むので戻す。tui/・herdr-mod/ の下の md も戻す。
-    # 古いパスの symlink project-threads（→ core/src）は md ではないので '**' に入る
     paths:
       - '**'
       - '!**.md'

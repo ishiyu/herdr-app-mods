@@ -31,7 +31,7 @@ if (!process.env.HERDR_SESSION) {
   console.error(`Herdr アプリの terminal の外なので、進み具合のタブは開きません（取り直した結果は ${projectDir}/umbrella/status.json）`);
   process.exit(0);
 }
-// repo は物理のパスで決める。古いパス（repo の symlink project-threads → core/src）から呼んでも、実体のパスから .. をたどる
+// repo は物理のパスで決める。symlink を通したパス（core/src への symlink）から呼んでも、実体のパスから .. をたどる
 const repoDir = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "../../..");
 // jq -r '.name' と同じく、名前が無ければ null と渡す
 const name: unknown = JSON.parse(readFileSync(join(projectDir, "project.json"), "utf8")).name ?? null;

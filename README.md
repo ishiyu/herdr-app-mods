@@ -9,8 +9,6 @@ local projects（1 つの依頼を複数の Claude Code に分けて進める一
 | [tui](tui/) | terminal の中で動く一覧（下の「local projects の一覧を terminal で開く（tui）」） |
 | [herdr-mod](herdr-mod/) | Herdr アプリの一覧の mod（`src/`）と、Herdr の画面を開く処理（`src/bin/`）と、mod を置くスクリプト（`install.sh`） |
 
-repo の直下の `project-threads` は `core/src` への symlink。repo の外から古いパス（`<この repo>/project-threads/bin/…`）で呼ぶもの（各 project の `project.json` の `coordinator.bin`・動いている coordinator と thread の prompt・許可・hook・alias）のためだけに残している（#38 で外す）。repo の中のコード・テスト・文書はこの symlink を使わない。
-
 [Herdr](https://herdr.dev) の Mac アプリ向けの一覧の mod は、次の 1 つ。
 
 | mod | 内容 |
@@ -22,7 +20,7 @@ repo の直下の `project-threads` は `core/src` への symlink。repo の外�
 - 実行環境: node・Bun・pnpm。版は repo の直下の `package.json` の `devEngines` に 1 か所で書き、CI（`pnpm/setup`）もこの版で入れる。`core/src/bin` の TypeScript（`describe`・`report` など）は build せずに `bun` で動かす（`bun` を PATH から名前で呼ぶ）。型の検査は `pnpm -C core install` の後に `pnpm -C core typecheck`（`tsc --noEmit`。対象は `core/tsconfig.json`）
 - Herdr の一覧の mod: `herdr-mod/install.sh` で `~/.config/herdr-app/mods/local-projects/` に置き（`herdr-app-config/install.sh` からも呼ばれる）、`herdr-app check ~/.config/herdr-app/mods/local-projects` で確かめる。Herdr の mod は自分のフォルダの外を import できないので、`herdr-mod/src` の `main.js`・`umbrella-view.js`・`mod.json`・`package.json` と、それが import する中核の `core/src` の `state.js`・`answer.js`・`question-view.js`・`umbrella-model.js` を 1 つのフォルダに平らに写す（写すファイルの一覧はスクリプトの中に 1 か所で持つ）。置き先にあって写すものに無いファイルは消す（Herdr が書く `*.d.ts`・`jsconfig.json` は残す）。置き場は `HERDR_APP_HOME`（既定 `~/.config/herdr-app`）で変えられる。中核の一覧の判定を直したら、置き直すまで Herdr の一覧は古い判定のまま動く
 - terminal の一覧（TUI）: `pnpm -C tui install`（下の「local projects の一覧を terminal で開く（tui）」）
-- project を開く入口: `alias pj=<この repo>/core/src/bin/pj`。`pj open <名前>` で開く（`pj open <引数>` は `bin/open <引数>` と同じ）。Claude のアカウント（設定フォルダ。下の「local projects の Claude のアカウント（設定フォルダ）」）ごとに開く関数は、`pj-sub() { pj open "$1" --config-dir <設定フォルダの絶対パス> "${@:2}"; }` の形で `pj-sub`・`pj-team` を作る
+- project を開く入口: `alias pj=<この repo>/core/src/bin/pj`。`pj open <名前>` で開く（`pj open <引数>` は `bin/open <引数>` と同じ）。project は打った repo の置き場 `<repo>/.local/local-projects/<名前>/` に置き、置き場が無ければ `bin/open` が作る。Claude のアカウント（設定フォルダ。下の「local projects の Claude のアカウント（設定フォルダ）」）ごとに開く関数は、`pj-sub() { pj open "$1" --config-dir <設定フォルダの絶対パス> "${@:2}"; }` の形で `pj-sub`・`pj-team` を作る
 
 ## local projects の一覧を terminal で開く（tui）
 
@@ -57,7 +55,7 @@ coordinator と thread が user に聞かずに進めてよい操作と、進め
 - `bin/open` は新しい project を作るとき、その repo に `repo-coordinator-rules.md`・`repo-thread-rules.md` が無ければ雛形を置く。全 project 共通のファイルと、既にある repo・project を置いていない repo のファイルは手で作る: `mkdir -p ~/.config/local-projects && cp core/src/templates/coordinator-rules.md core/src/templates/thread-rules.md ~/.config/local-projects/`、`mkdir -p <repo>/.local/local-projects && cp core/src/templates/repo-coordinator-rules.md core/src/templates/repo-thread-rules.md <repo>/.local/local-projects/`
 - 一覧の pane のヘッダの「方針 N ▸」（N は項目の数。無ければ「方針 未設定」）を押すと、project を置いた repo と、thread の `worktrees.txt`（片付け済みを含む）に出てくる repo の、coordinator 用と thread 用の欄を開く。全 project 共通のファイルは出さない。開いたときと 30 秒ごとに読み直す
 
-書き方の例（`herdr-app-mods/.local/local-projects/repo-coordinator-rules.md`）:
+書き方の例（`local-projects/.local/local-projects/repo-coordinator-rules.md`）:
 
 ```markdown
 ## 自律的にやってよいこと
@@ -140,18 +138,6 @@ thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submit
 - 続きの入力が 2 件、ごく短い間に重なると見分けられない。2 件目の入力の hook が記録の大きさを測ってから 2 件目が順番待ちに入るまで（Claude Code 2.1.355 で約 40 ミリ秒）の間に、1 件目だけが thread に渡り、その時点で前の依頼を報告すると、2 件目が残っていても印が付く。その後に 2 件目を報告せずに終えるか terminal が消えると、`cleanup` の「消せる」に入りうる。2 件をまとめて順番待ちに入れた場合（間が 0.2 秒でも）は一緒に渡るので起きない
 - `cleanup` は、terminal が無い・止まっている thread でも、`input-id` があれば印で続きの依頼を見分けて残す。`input-id` の無い thread（入力で印を消す版より前に報告した）は、terminal が動いているときだけ見る
 
-## local projects の置き場の名前の変更
-
-project と repo 固有の決まりの置き場は `<repo>/.local/local-projects/`。`bin/open` は、`.local/local-projects/` があればそこを、無くて名前を変える前の置き場があればそちらを使い、どちらも無ければ `.local/local-projects/` を作る（`core/src/bin/open.ts` の `dataDirOf`）。置き場を移す前の repo で新しい名前の側に project や決まりの雛形を作ると、一覧と thread の prompt が新しい側の空の雛形を先に読み、user が前の置き場に書いた repo 固有の決まりが隠れるため。
-
-名前の変更の段 2 では、送る側も新しい名前にした。plugin は `pj`（command は `/pj:clear` など）、見張りと補助のスクリプトの知らせの目印は `[local-projects …]`、coordinator・thread の claude に渡すテレメトリの属性（`OTEL_RESOURCE_ATTRIBUTES`）の鍵は `local_projects.project`・`local_projects.thread`・`local_projects.role`。受け取る側は前の名前も受け付ける（段 3 の #38 で外す）。
-
-取り込んだ後に user が行うこと:
-
-1. `core/src/bin/migrate-data-dir --dry-run` で、置き場を移す repo を見る。引数を省くと `ghq root --all` の下の repo をすべて見て、repo のパスを渡すとその repo だけを見る
-2. `core/src/bin/migrate-data-dir` を流す。repo ごとに前の名前の置き場を `.local/local-projects` へ移し、前の名前を `local-projects` への相対の symlink にする。前のパスを書いた会話の記録・memory・prompt は書き換えず、symlink を通して読ませる。worktree の `.local`（元の checkout の `.local` への symlink）は元の checkout と同じものとして 1 回だけ扱う。既に symlink になっている repo は飛ばすので、何度流してもよい。両方の名前が実体のフォルダの repo は触らずに理由を出し、ほかの repo を移してから 1 で終わる。中身を 1 つにまとめ、前の名前のフォルダを消してから流し直す
-3. 動いている coordinator をすべて、「終わらせて」と頼んで終え（取り込む前に開いた coordinator は前の名前の plugin を読み込んでいるので、新しい command の名前は通らない）、`pj open <名前> --new` で開き直す。`--new` が要るのは、置き場を移すと coordinator の作業フォルダのパスが変わり、`--continue` が前の会話を見つけられないため。開き直すと見張りも起動し直し、前の名前の目印の知らせは届かなくなる
-
 ## local projects のキャッシュ切れの引き継ぎ
 
 claude の prompt cache は、最後の要求から 1 時間で切れる。切れた会話に送ると、次の要求で会話全体を cache に書き直し、入力単価の 2 倍がかかる（300k の会話なら入力 600k トークン分）。起動直後の thread は約 80k なので、大きな会話は再開せず、最後の報告を材料に新しい thread で続けるほうが安い。
@@ -193,7 +179,7 @@ coordinator（opus）の prompt cache が切れると、次の入力で会話の
 thread に続きを頼む・質問の答えを送るときに cache が切れていると、受けたターンが会話の全体を書き直すか、context が大きければ `bin/message` が新しい thread に引き継ぐ（作業の文脈を失う）。見張りが `bin/thread-keepalive` を呼び、報告した thread にも coordinator と同じ時間帯・同じ時刻（最後の応答から 50〜55 分）に延ばす入力を送る。
 
 - 送る相手: needs-you・blocked・waiting を報告した thread は時間帯の終わりまで延ばし続ける。done を報告した thread は、報告から 60 分の間の機会（報告の直後の 1 回）だけ延ばす。報告していない thread と、引き継いだ thread（superseded）には送らない。決めた根拠は、直近 14 日の thread 479 本の記録をなぞって、送り方ごとに延ばす費用と、避けられた書き直し・引き継ぎを比べた結果（pj-mod の t155）
-- 本文は `[local-projects keepalive]` で始まり、ツールを呼ばず、report も打たず「.」だけを返すよう求める（thread の prompt にも同じ行がある）。この入力（名前を変える前の古い目印で始まる入力も同じ）では、UserPromptSubmit の hook（`bin/prompt-submitted`）が報告の印を消さず、Stop の hook（`bin/turn-stopped`）が done の付け直しの判定で人の入力に数えないので、一覧の見出しと cleanup の判定は変わらない。延ばしたターンの間（数秒）だけ、thread は作業中と出る
+- 本文は `[local-projects keepalive]` で始まり、ツールを呼ばず、report も打たず「.」だけを返すよう求める（thread の prompt にも同じ行がある）。この入力では、UserPromptSubmit の hook（`bin/prompt-submitted`）が報告の印を消さず、Stop の hook（`bin/turn-stopped`）が done の付け直しの判定で人の入力に数えないので、一覧の見出しと cleanup の判定は変わらない。延ばしたターンの間（数秒）だけ、thread は作業中と出る
 - 送らないとき: coordinator と同じもの（時間帯の外・55 分を過ぎた・cache の寿命が 1h でない・API のエラー・作業中や許可待ち・退避がある）に加え、thread の claude が動いていないとき、入力欄が空でないとき。thread の claude は次の入力の候補を切って起動するので、入力欄に中身があれば人の書きかけとみて、Ctrl+S で退避してまでは送らない。作業中・書きかけ・退避のときは周期ごとに見直す
 - 止め方: coordinator と同じ設定（`coordinator-keepalive.txt`）。thread だけを止める設定は無い
 - 記録: coordinator と同じ `keepalive.log` に、相手の列を thread の id にして残す。done の報告から 60 分を過ぎた機会は `skipped done`、claude が動いていない機会は `skipped not-running`。thread ごとの扱っている機会は `threads/<id>/keepalive-state`、次に見る時刻（epoch 秒）は `threads/<id>/keepalive-due` に置く。見張りは次に見る時刻を過ぎた thread があるときだけ補助を起動する
@@ -238,7 +224,7 @@ coordinator の prompt は会話の初回から毎回の入力に載る。まれ
 
 coordinator は `bin/projects <自分の project>` で、いまある project の一覧を読む。user の依頼や thread の報告が別の project の領分だと分かったら、送り先の候補と理由を添えて回送を提案する（送るのは user が頼むか承認したときだけ）。
 
-- 探す場所: `ghq root --all` の下の `<host>/<owner>/<repo>/.local/local-projects/<名前>/project.json`（置き場を移す前の repo では古い名前の置き場も探す）。worktree の `.local` が元の checkout への symlink でも、実パスで重ねない。ghq の外の repo の project は、自分の project のほかは載らない
+- 探す場所: `ghq root --all` の下の `<host>/<owner>/<repo>/.local/local-projects/<名前>/project.json`。worktree の `.local` が元の checkout への symlink でも、実パスで重ねない。ghq の外の repo の project は、自分の project のほかは載らない
 - 1 project ごとに、名前（自分には「（自分）」）・フォルダ・repo（`owner/repo`）・coordinator が動いているか（`relay` が送れるかと同じ判定）・説明を出す。自分の project を先頭に置く
 - 説明は `project.json` の `description`（1 行）。coordinator が user に頼まれて `bin/describe <project> "<1 行>"`（外すときは `--clear`）で書く。空の project には、umbrella の題名と最近の thread の題名 3 件（片付けた thread を含む）が代わりに出る
 - 読むのは、会話を始めるとき（coordinator を開いた直後と `/clear` の直後）の 1 回と、回送を提案する直前の 1 回だけ。user の入力のたびには読まない（project ごとに数行出るので、読むたびに context を使う）
@@ -275,6 +261,10 @@ coordinator と opus の thread は、Opus 5.5（`claude-opus-5-5`）・effort h
 - `--settings` の `env` は、coordinator と thread が Bash で起動したプロセスにも引き継がれる。`next-actions`・`cleanup` の `claude -p`（haiku）も受け取るが、haiku の版は変わらない。coordinator・thread が Bash で `claude --model opus` を起動すると、その claude も 5.5 で動く
 - 効くのは、開き直した coordinator と、次に起動・再開する thread から。model が変わったターンは会話の cache を読めず、会話の全体を書き直す分だけ費用が増える（取り込んだ後に開き直した coordinator と、再開した thread の最初のターン）
 - 新しい Opus に戻すときは、`PINNED_OPUS_MODEL`（`core/src/lib/launch-thread.ts`）の値を変えるか、`core/src/bin/open.ts` と `core/src/lib/launch-thread.ts` の `launchThread` の `--settings` の `env` から `ANTHROPIC_DEFAULT_OPUS_MODEL` を消す
+
+## local projects の coordinator・thread のテレメトリの属性
+
+coordinator・thread の claude と `next-actions` の `claude -p` には、`--settings` の `env` で `OTEL_RESOURCE_ATTRIBUTES` を渡す（`core/src/lib/otel.ts`）。鍵は `local_projects.project`（project の名前）と、`local_projects.role`（`coordinator`・`next-actions`）か `local_projects.thread`（thread の id）。テレメトリを送る手元で、thread・coordinator の会話を手元の対話の会話と見分けるのに使う（dot-claude の `scripts/telemetry/query.sh` が読む）。テレメトリを送らない環境では使われない
 
 ## local projects の thread の skill の一覧
 

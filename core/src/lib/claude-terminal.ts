@@ -15,8 +15,8 @@ export type ClaudeWith = "running" | "stopped" | "unreadable";
 // hostGet の JSON が、前面で <prompt> を渡された claude が動いている terminal か。
 // state が live、foreground.argv[0] の最後の名前が claude、かつ argv の要素のうち最後の名前が prompt の
 // ファイル名と同じもの（改行を含む要素は除く。thread の最初のメッセージが最後の要素に入る）の中に、prompt のパスと同じ文字列か、
-// フォルダの実体のパスが prompt のフォルダの実体のパスと同じものがあること。実体で比べるのは、古い置き場（.local/hc-projects。
-// 新しい置き場への symlink）を通したパスで起動した claude も動いているとみなすため。prompt のファイル自体は symlink にしないので、
+// フォルダの実体のパスが prompt のフォルダの実体のパスと同じものがあること。実体で比べるのは、置き場への symlink を
+// 通したパスで起動した claude も動いているとみなすため。prompt のファイル自体は symlink にしないので、
 // フォルダまでたどる
 export function claudeWithIn(terminal: unknown, prompt: string): boolean {
   if (typeof terminal !== "object" || terminal === null) return false;

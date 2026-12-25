@@ -285,34 +285,6 @@ test_open_keeps_existing_repo_rules() {
   eq "user が書いた thread 用" "$(cat "$REPO/.local/local-projects/repo-thread-rules.md")" "既にある repo-thread-rules.md"
 }
 
-# 置き場を移す前の repo（古い名前の .local/hc-projects だけがある）では、既にある project を古い名前の側で開き、新しい名前の側に
-# 何も作らない。新しい側に決まりの雛形を作ると、state.js の policyPathsOf が新しい側を先に読み、user が古い側に書いた決まりが隠れる
-test_open_uses_old_place_name_before_migration() {
-  open_project 2>/dev/null || ng "open が失敗"
-  mv "$REPO/.local/local-projects" "$REPO/.local/hc-projects"
-  PROJECT="$REPO/.local/hc-projects/demo"
-  echo "user が書いた thread 用" > "$REPO/.local/hc-projects/repo-thread-rules.md"
-  open_project 2>/dev/null || ng "移す前の repo で open が失敗"
-  [[ ! -e "$REPO/.local/local-projects" ]] || ng "新しい名前の側に作った: $(find "$REPO/.local/local-projects")"
-  eq "$PROJECT" "$(cat "$STUB_STATE/claude-cwd")" "claude の作業フォルダ"
-  [[ "$(jq -r 'index("--continue")' "$STUB_STATE/claude-args.json")" != "null" ]] || ng "既にある project として開いていない"
-  eq "user が書いた thread 用" "$(cat "$REPO/.local/hc-projects/repo-thread-rules.md")" "既にある repo-thread-rules.md"
-  # 新しい project も古い名前の側に作る
-  (cd "$REPO" && HC_TERMINAL_ID=t100 HOME="$T/home" "$BIN/open" other) 2>/dev/null || ng "移す前の repo で新しい project の open が失敗"
-  [[ -f "$REPO/.local/hc-projects/other/project.json" ]] || ng "古い名前の側に新しい project を作っていない"
-  [[ ! -e "$REPO/.local/local-projects" ]] || ng "新しい project を新しい名前の側に作った"
-}
-
-# 置き場を移した後の repo（古い名前は新しい名前への symlink）では、新しい名前の側で開く
-test_open_prefers_new_place_name_after_migration() {
-  mkdir -p "$REPO/.local/local-projects"
-  ln -s local-projects "$REPO/.local/hc-projects"
-  open_project 2>/dev/null || ng "open が失敗"
-  eq "$REPO/.local/local-projects/demo" "$(cat "$STUB_STATE/claude-cwd")" "claude の作業フォルダ"
-  eq "$REPO/.local/local-projects/demo/coordinator-prompt.md" \
-    "$(jq -r '.[index("--append-system-prompt-file") + 1]' "$STUB_STATE/claude-args.json")" "prompt のファイル"
-}
-
 test_open_again_continues_and_replaces_list_pane() {
   open_project 2>/dev/null
   : > "$STUB_LOG"
@@ -332,16 +304,16 @@ test_open_again_continues_and_replaces_list_pane() {
   eq "claude-opus-5-5" "$(jq -r '.[index("--settings") + 1] | fromjson | .env.ANTHROPIC_DEFAULT_OPUS_MODEL' "$STUB_STATE/claude-args.json")" "開き直しでも Opus の版を固定する"
 }
 
-# repo の外（各 project の coordinator.bin・動いている coordinator の prompt・alias）は古いパス <repo>/project-threads/bin を
-# 呼び続ける。repo の symlink project-threads（→ core/src）を通しても、一覧の pane を開く herdr-mod/src/bin/open-list に届く
-test_open_from_old_path_opens_list_pane() {
-  local old_bin
-  old_bin="$(cd "$BIN/../../.." && pwd)/project-threads/bin"
-  (cd "$REPO" && HC_TERMINAL_ID=t100 HERDR_SESSION=s1 HOME="$T/home" "$old_bin/open" demo 2>/dev/null) || ng "古いパスの open が失敗"
+# core/src への symlink を通したパスで open を呼んでも、一覧の pane を開く herdr-mod/src/bin/open-list に届く
+test_open_via_symlink_opens_list_pane() {
+  local link_bin
+  ln -s "$(cd "$BIN/.." && pwd)" "$T/linked-src"
+  link_bin="$T/linked-src/bin"
+  (cd "$REPO" && HC_TERMINAL_ID=t100 HERDR_SESSION=s1 HOME="$T/home" "$link_bin/open" demo 2>/dev/null) || ng "symlink を通したパスの open が失敗"
   logged '"do","pane.split","--direction","right","--pane","pOWN","--mod","local-projects","--props","{\"project\":\"'"$PROJECT"'\"}"'
   eq "pLIST" "$(jq -r .listPane "$PROJECT/project.json")" "一覧の pane"
-  # coordinator.bin は呼ばれたパスのまま（論理のパス）。古いパスから開いた project には古いパスが書かれる
-  eq "$old_bin" "$(jq -r .coordinator.bin "$PROJECT/project.json")" "coordinator.bin"
+  # coordinator.bin は呼ばれたパスのまま（論理のパス）。symlink を通したパスから開いた project にはそのパスが書かれる
+  eq "$link_bin" "$(jq -r .coordinator.bin "$PROJECT/project.json")" "coordinator.bin"
 }
 
 # threadConnectors を書くのは作るときだけ。欄の無い既存の project も、user が on にした project も、開き直しで変えない
@@ -850,20 +822,17 @@ test_open_without_coordinator_skills_file_copies_template() {
   eq '{"dropped":"name-only"}' "$(coordinator_skill_overrides)" "雛形の一覧で名前だけにする skill"
 }
 
-# 取り込みの日に user が設定のフォルダを新しい名前（local-projects）へ移し、古い名前（project-threads）をそれへの symlink にする。
-# その形で開いて thread を起動しても、雛形から作る処理は user が書いた一覧を上書きしない
-test_open_keeps_skills_files_in_renamed_config_dir() {
+# 開いて thread を起動しても、雛形から作る処理は user が書いた一覧を上書きしない
+test_open_and_start_keep_user_skills_files() {
   mkdir -p "$XDG_CONFIG_HOME/local-projects"
   echo "kept-by-coordinator" > "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt"
   echo "kept-by-thread" > "$XDG_CONFIG_HOME/local-projects/thread-skills.txt"
-  ln -s local-projects "$XDG_CONFIG_HOME/project-threads"
   local err
   err="$(open_project 2>&1 >/dev/null)" || ng "open が失敗: $err"
   start_thread >/dev/null 2>>"$T/start-err" || ng "start が失敗: $(cat "$T/start-err")"
   eq "kept-by-coordinator" "$(cat "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt")" "coordinator の skill の一覧"
   eq "kept-by-thread" "$(cat "$XDG_CONFIG_HOME/local-projects/thread-skills.txt")" "thread の skill の一覧"
   [[ "$err$(cat "$T/start-err")" != *"雛形から"* ]] || ng "雛形から作った: $err$(cat "$T/start-err")"
-  [[ -L "$XDG_CONFIG_HOME/project-threads" ]] || ng "古い名前の symlink を置き換えた"
 }
 
 # 読めない・作れないときは、黙って飛ばさず、project も作らずに止め、user の対応を出す
@@ -1369,9 +1338,8 @@ test_report_marks_after_last_input_reaches_transcript() {
   # 人の入力でない行だけが後ろにある
   queue_prompt "E もして"
   {
-    transcript_lines notice meta "human:[project-threads keepalive] 見張りの入力"
+    transcript_lines notice meta
     jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "<task-notification>\n<task-id>b1</task-id>\n</task-notification>", commandMode: "task-notification"}}'
-    jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "[project-threads keepalive] 見張りの入力", commandMode: "prompt"}}'
     transcript_lines "human:[local-projects keepalive] 見張りの入力"
     jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "[local-projects keepalive] 見張りの入力", commandMode: "prompt"}}'
     jq -nc '{type: "user", isSidechain: true, promptId: "id:sub", message: {role: "user", content: "subagent への指示"}}'
@@ -1672,16 +1640,16 @@ test_start_appends_running_threads_to_brief() {
   eq "$brief" "$(jq -r '.foreground.argv | last' "$STUB_STATE/get-t906.json")" "最初のメッセージは添えた後の brief"
 }
 
-# 古い置き場を通したパスで起動した thread も、動いている thread として brief に添える（old_place_link）
-test_start_lists_running_thread_started_via_old_place() {
+# 置き場への symlink を通したパスで起動した thread も、動いている thread として brief に添える（place_link）
+test_start_lists_running_thread_started_via_place_link() {
   open_project 2>/dev/null
   start_thread >/dev/null
-  old_place_link
-  argv_via_old_place t900
+  place_link
+  argv_via_place_link t900
   echo t901 > "$STUB_STATE/next-address"
   start_thread >/dev/null || ng "2 本目の start が失敗"
   [[ "$(cat "$PROJECT/threads/t002/brief.md")" == *$'\n- t001「README の修正」: worktree の記録なし\n'* ]] ||
-    ng "古い置き場を通したパスで起動した thread を載せていない: $(cat "$PROJECT/threads/t002/brief.md")"
+    ng "置き場への symlink を通したパスで起動した thread を載せていない: $(cat "$PROJECT/threads/t002/brief.md")"
 }
 
 # 動いている thread が無ければ、brief に何も足さない
@@ -2332,31 +2300,31 @@ test_message_tells_prompt_mismatch_on_recorded_terminal() {
   fails "$BIN/message" "$PROJECT" t001 "続きをお願い"
   not_logged '"run"'
   not_logged '"send"'
-  [[ "$ERR" == *"この thread の会話（${session}）の claude は thread.json の terminal（t900）で動いていますが、起動引数の prompt のパスがこの thread の prompt（$PROJECT/threads/t001/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、古い置き場の symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。"* ]] ||
+  [[ "$ERR" == *"この thread の会話（${session}）の claude は thread.json の terminal（t900）で動いていますが、起動引数の prompt のパスがこの thread の prompt（$PROJECT/threads/t001/system-prompt.md）と実体で一致しないので（thread のフォルダを移したか、置き場への symlink を外した）、動いている thread とみなせませんでした。もう 1 本は起動していません。user に伝えて判断を仰いでください。"* ]] ||
     ng "理由が出ていない: $ERR"
   [[ "$ERR" != *"記録の無い terminal"* ]] || ng "記録の terminal を記録の無い terminal と出した: $ERR"
 }
 
-# project のフォルダを古い置き場（.local/hc-projects。新しい置き場への symlink）を通したパスで起動した claude も、動いているとみなす。
+# project のフォルダを置き場への symlink（.local/linked-projects）を通したパスで起動した claude も、動いているとみなす。
 # 起動引数の prompt のパスは文字列では thread・project のフォルダのパスと違うが、フォルダの実体が同じ
-old_place_link() {
-  ln -s local-projects "$REPO/.local/hc-projects"
+place_link() {
+  ln -s local-projects "$REPO/.local/linked-projects"
 }
-# <terminal> の claude の起動引数のうち、新しい置き場を指す文字列を、古い置き場を通したパスに書き換える
-argv_via_old_place() { # <terminal>
-  jq '.foreground.argv |= map(if type == "string" then sub("/\\.local/local-projects/"; "/.local/hc-projects/") else . end)' \
+# <terminal> の claude の起動引数のうち、置き場を指す文字列を、置き場への symlink を通したパスに書き換える
+argv_via_place_link() { # <terminal>
+  jq '.foreground.argv |= map(if type == "string" then sub("/\\.local/local-projects/"; "/.local/linked-projects/") else . end)' \
     "$STUB_STATE/get-$1.json" > "$STUB_STATE/argv.json"
   mv "$STUB_STATE/argv.json" "$STUB_STATE/get-$1.json"
-  jq -e --arg old "$REPO/.local/hc-projects/" 'any(.foreground.argv[]; type == "string" and startswith($old))' "$STUB_STATE/get-$1.json" >/dev/null ||
-    ng "古い置き場を通したパスにしていない: $(cat "$STUB_STATE/get-$1.json")"
+  jq -e --arg linked "$REPO/.local/linked-projects/" 'any(.foreground.argv[]; type == "string" and startswith($linked))' "$STUB_STATE/get-$1.json" >/dev/null ||
+    ng "置き場への symlink を通したパスにしていない: $(cat "$STUB_STATE/get-$1.json")"
 }
 
 # 動いている thread には、--resume で起こし直さずに送る
-test_message_sends_to_thread_started_via_old_place() {
+test_message_sends_to_thread_started_via_place_link() {
   open_project 2>/dev/null
   start_thread >/dev/null
-  old_place_link
-  argv_via_old_place t900
+  place_link
+  argv_via_place_link t900
   : > "$STUB_LOG"
   "$BIN/message" "$PROJECT" t001 "案 1 で進めて" >/dev/null || ng "message が失敗"
   logged '["hc","send","t900","<hc from=\"t100\">案 1 で進めて</hc>"]'
@@ -3086,13 +3054,13 @@ test_report_keeps_record_when_coordinator_is_not_claude() {
   logged '"label","t900","report=blocked"'
 }
 
-# 古い置き場を通したパスで起動した coordinator にも報告を送る（old_place_link）
-test_report_sends_to_coordinator_started_via_old_place() {
+# 置き場への symlink を通したパスで起動した coordinator にも報告を送る（place_link）
+test_report_sends_to_coordinator_started_via_place_link() {
   open_project 2>/dev/null
   start_thread >/dev/null
   coordinator_alive
-  old_place_link
-  argv_via_old_place t100
+  place_link
+  argv_via_place_link t100
   : > "$STUB_LOG"
   local out
   out="$(report_as t900 needs-you "案を選んでほしい")" || ng "report が失敗"
@@ -5785,7 +5753,8 @@ test_message_hands_off_clears_report_of_stopped_thread() {
   [[ "$log" == *'["hc","label","t900","report=","report.at="]'*'["hc","kill","t900"]'* ]] || ng "ラベルを止める前に消していない: $log"
 }
 
-# 前の thread が古いパスの prompt で起動していると（#61 の前）、動いている claude を見つけられず止めずに引き継ぐ（#68）。
+# 前の thread の起動引数の prompt のパスが、この thread の prompt と実体で一致しないと（thread のフォルダを移したなど）、動いている
+# claude を見つけられず止めずに引き継ぐ（#68）。
 # そのときも前の報告の印とラベルを消し、一覧と sidebar の要対応に出し続けない
 test_message_hands_off_clears_report_of_thread_it_could_not_stop() {
   open_project 2>/dev/null
@@ -5793,7 +5762,7 @@ test_message_hands_off_clears_report_of_thread_it_could_not_stop() {
   report_as t900 needs-you "案を選んでほしい" >/dev/null
   set_status t900 done
   local moved
-  moved="$(jq '.foreground.argv |= map(if endswith("/threads/t001/system-prompt.md") then "/x/.local/hc-projects/demo/threads/t001/system-prompt.md" else . end)' "$STUB_STATE/get-t900.json")"
+  moved="$(jq '.foreground.argv |= map(if endswith("/threads/t001/system-prompt.md") then "/x/.local/linked-projects/demo/threads/t001/system-prompt.md" else . end)' "$STUB_STATE/get-t900.json")"
   printf '%s\n' "$moved" > "$STUB_STATE/get-t900.json"
   answered_ago t001 56 300000
   next_thread t901 "$NEW_SESSION"
@@ -6563,35 +6532,6 @@ test_projects_skips_symlinked_worktree_and_keeps_own_outside_ghq() {
   [[ "$out" != *"app=feature-1"* ]] || ng "worktree のパスで出した: $out"
 }
 
-# project は置き場の新しい名前（.local/local-projects）の下にも、古い名前（.local/hc-projects）の下にもある。古い名前が新しい名前
-# への symlink（置き場を移した repo）でも、同じ project を 2 回出さない
-test_projects_lists_projects_under_both_place_names() {
-  echo "$T/ghq" > "$STUB_STATE/ghq-roots"
-  # 自分の project は置き場を移す前の repo（古い名前だけがある）にある
-  mkdir -p "$T/ghq/github.com/me/tools/.local/hc-projects/pj"
-  echo '{"name":"pj","coordinator":{}}' > "$T/ghq/github.com/me/tools/.local/hc-projects/pj/project.json"
-  mkdir -p "$T/ghq/github.com/acme/app/.local/local-projects/search" "$T/ghq/github.com/acme/web/.local/local-projects/shop"
-  echo '{"name":"search","coordinator":{}}' > "$T/ghq/github.com/acme/app/.local/local-projects/search/project.json"
-  echo '{"name":"shop","coordinator":{}}' > "$T/ghq/github.com/acme/web/.local/local-projects/shop/project.json"
-  ln -s local-projects "$T/ghq/github.com/acme/web/.local/hc-projects"
-  local out rest
-  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/hc-projects/pj")" || ng "projects が失敗"
-  [[ "$out" == *"- search
-  フォルダ: $T/ghq/github.com/acme/app/.local/local-projects/search
-  repo: acme/app
-"* ]] || ng "新しい名前の下の project が無い: $out"
-  [[ "$out" == *"- shop
-  フォルダ: $T/ghq/github.com/acme/web/.local/local-projects/shop
-  repo: acme/web
-"* ]] || ng "symlink の先の project が無い: $out"
-  rest="${out#*- shop}"
-  [[ "$rest" != *"- shop"* ]] || ng "同じ project を 2 回出した: $out"
-  [[ "$out" == "- pj（自分）
-  フォルダ: $T/ghq/github.com/me/tools/.local/hc-projects/pj
-  repo: me/tools
-"* ]] || ng "古い名前の下の自分の project: $out"
-}
-
 # ほかの repo の project.json が壊れている・オブジェクトでない・欄の型が違っても一覧は止めず、その欄が無いとみなして出す
 test_projects_tolerates_broken_project_json() {
   echo "$T/ghq" > "$STUB_STATE/ghq-roots"
@@ -6616,93 +6556,6 @@ test_projects_tolerates_broken_project_json() {
 test_projects_rejects_bad_input() {
   fails "$BIN/projects"
   fails "$BIN/projects" "$T/nowhere"
-}
-
-# --- migrate-data-dir
-
-# ghq の root の下に、置き場を移す前の repo（acme/app）と、その worktree（.local が元の checkout の .local への symlink）を作る
-migrate_fixture() {
-  echo "$T/ghq" > "$STUB_STATE/ghq-roots"
-  MIGRATE_APP="$T/ghq/github.com/acme/app"
-  mkdir -p "$MIGRATE_APP/.local/hc-projects/search/threads/t001" "$MIGRATE_APP=feature-1"
-  echo '{"name":"search","coordinator":{}}' > "$MIGRATE_APP/.local/hc-projects/search/project.json"
-  echo "user が書いた決まり" > "$MIGRATE_APP/.local/hc-projects/repo-thread-rules.md"
-  ln -s "$MIGRATE_APP/.local" "$MIGRATE_APP=feature-1/.local"
-}
-
-# 移した後は古い名前が新しい名前への相対の symlink になり、元の checkout と worktree のどちらから、古いパスでも新しいパスでも
-# 同じ project が読め、一覧は 1 つに数える。もう一度流しても何も変えない
-test_migrate_data_dir_moves_old_place_and_links_it() {
-  migrate_fixture
-  local app="$MIGRATE_APP" out path
-  out="$("$BIN/migrate-data-dir")" || ng "migrate-data-dir が失敗"
-  eq "$app/.local/hc-projects -> $app/.local/local-projects" "$out" "移した置き場"
-  [[ -L "$app/.local/hc-projects" ]] || ng "古い名前が symlink になっていない"
-  eq "local-projects" "$(readlink "$app/.local/hc-projects")" "symlink の先（相対）"
-  [[ -d "$app/.local/local-projects" && ! -L "$app/.local/local-projects" ]] || ng "新しい名前が実体のフォルダでない"
-  for path in "$app/.local/local-projects" "$app/.local/hc-projects" "$app=feature-1/.local/local-projects" "$app=feature-1/.local/hc-projects"; do
-    eq "search" "$(jq -r .name "$path/search/project.json")" "$path の下の project"
-    eq "user が書いた決まり" "$(cat "$path/repo-thread-rules.md")" "$path の下の決まり"
-  done
-  ghq_project me/tools pj '{"name":"pj","coordinator":{}}'
-  out="$(STUB_LOG_FD9='' "$BIN/projects" "$T/ghq/github.com/me/tools/.local/local-projects/pj")" || ng "projects が失敗"
-  eq 1 "$(grep -c '^- search$' <<<"$out")" "一覧に出た search の数"
-  out="$("$BIN/migrate-data-dir")" || ng "2 回目の migrate-data-dir が失敗"
-  eq "" "$out" "2 回目に移したもの"
-  eq "local-projects" "$(readlink "$app/.local/hc-projects")" "2 回目の後の symlink の先"
-  [[ ! -e "$app/.local/local-projects/local-projects" ]] || ng "2 回目に新しい名前の下に作った"
-}
-
-# --dry-run は何をするかだけを出す。worktree の .local は元の checkout と同じフォルダなので 1 回だけ出す
-test_migrate_data_dir_dry_run_changes_nothing() {
-  migrate_fixture
-  local app="$MIGRATE_APP" out
-  out="$("$BIN/migrate-data-dir" --dry-run)" || ng "migrate-data-dir --dry-run が失敗"
-  eq "$app/.local/hc-projects -> $app/.local/local-projects" "$out" "移すもの"
-  [[ -d "$app/.local/hc-projects" && ! -L "$app/.local/hc-projects" ]] || ng "--dry-run で古い名前を動かした"
-  [[ ! -e "$app/.local/local-projects" ]] || ng "--dry-run で新しい名前を作った"
-}
-
-# 両方の名前が実体のフォルダの repo は触らずに理由を出し、ほかの repo は移してから非 0 で終える
-test_migrate_data_dir_skips_repo_with_both_places() {
-  migrate_fixture
-  # acme/api は acme/app より先に見る
-  local api="$T/ghq/github.com/acme/api"
-  mkdir -p "$api/.local/hc-projects/old" "$api/.local/local-projects/new"
-  fails "$BIN/migrate-data-dir"
-  [[ "$ERR" == *"$api/.local: hc-projects と local-projects の両方があるので触っていません"* ]] || ng "理由を出していない: $ERR"
-  [[ -d "$api/.local/hc-projects/old" && ! -L "$api/.local/hc-projects" ]] || ng "両方がある repo の古い名前を触った"
-  [[ -d "$api/.local/local-projects/new" && ! -e "$api/.local/local-projects/old" ]] || ng "両方がある repo の新しい名前を触った"
-  [[ -L "$MIGRATE_APP/.local/hc-projects" ]] || ng "ほかの repo を移していない"
-}
-
-# repo を渡したら、その repo だけを見る（ghq の root を探さない）
-test_migrate_data_dir_only_given_repo() {
-  migrate_fixture
-  local web="$T/ghq/github.com/acme/web" out
-  mkdir -p "$web/.local/hc-projects/shop"
-  out="$("$BIN/migrate-data-dir" "$web")" || ng "migrate-data-dir <repo> が失敗"
-  eq "$web/.local/hc-projects -> $web/.local/local-projects" "$out" "移した置き場"
-  [[ -L "$web/.local/hc-projects" ]] || ng "渡した repo を移していない"
-  [[ -d "$MIGRATE_APP/.local/hc-projects" && ! -L "$MIGRATE_APP/.local/hc-projects" ]] || ng "渡していない repo を移した"
-  not_logged '["ghq"'
-}
-
-# mv と ln の間に古いパスへ書かれ、古い名前が実体のフォルダとして作り直されたら、symlink にできなかったとして非 0 で終える
-test_migrate_data_dir_fails_when_old_place_recreated() {
-  migrate_fixture
-  mv() {
-    /bin/mv "$@" && mkdir -p "$1/search"
-  }
-  export -f mv
-  fails "$BIN/migrate-data-dir"
-  [[ "$ERR" == *"$MIGRATE_APP/.local: 移している間に hc-projects が作り直され"* ]] || ng "理由を出していない: $ERR"
-  [[ -d "$MIGRATE_APP/.local/local-projects/search/threads/t001" ]] || ng "移したものが新しい名前の側に無い"
-}
-
-test_migrate_data_dir_rejects_bad_input() {
-  fails "$BIN/migrate-data-dir" --force
-  fails "$BIN/migrate-data-dir" "$T/nowhere"
 }
 
 # --- thread-count
@@ -7906,21 +7759,21 @@ test_handoff_exit_starts_helper_and_tells_reopen_command() {
 }
 
 # coordinator に読ませる文（開き直し方の行・memory の整理の知らせ）の bin/ は、open が書いた coordinator.bin（coordinator の
-# 許可の規則と同じパス。古いパスから開いた project では古いパス）。無ければ handoff 自身の bin/
+# 許可の規則と同じパス。symlink を通したパスから開いた project ではそのパス）。無ければ handoff 自身の bin/
 test_handoff_texts_use_coordinator_bin() {
   open_project 2>/dev/null
   coordinator_alive
   local updated out
-  updated="$(jq '.coordinator.bin = "/old/project-threads/bin"' "$PROJECT/project.json")"
+  updated="$(jq '.coordinator.bin = "/elsewhere/bin"' "$PROJECT/project.json")"
   printf '%s\n' "$updated" > "$PROJECT/project.json"
   write_progress
   out="$(handoff_as t100 --exit "$PROJECT")" || ng "handoff --exit が失敗"
-  [[ "$out" == *'`/old/project-threads/bin/pj open demo --new`'* ]] || ng "開き直し方の行が coordinator.bin を使っていない: $out"
+  [[ "$out" == *'`/elsewhere/bin/pj open demo --new`'* ]] || ng "開き直し方の行が coordinator.bin を使っていない: $out"
   printf '# memory の整理候補\n' > "$PROJECT/memory-cleanup.md"
   printf 'done\n' > "$STUB_STATE/wait-states"
   : > "$STUB_LOG"
   after_turn || ng "補助が失敗"
-  logged "\`/old/project-threads/bin/memory $PROJECT check\` の出力のとおり"
+  logged "\`/elsewhere/bin/memory $PROJECT check\` の出力のとおり"
   updated="$(jq 'del(.coordinator.bin)' "$PROJECT/project.json")"
   printf '%s\n' "$updated" > "$PROJECT/project.json"
   write_progress
@@ -8868,12 +8721,12 @@ test_thread_keepalive_sends_to_thread_waiting_for_answer() {
   eq "t001 sent - 51 180000" "$(thread_keepalive_records)" "延長の記録"
 }
 
-# 古い置き場を通したパスで起動した thread の cache も延ばす（old_place_link）
-test_thread_keepalive_extends_thread_started_via_old_place() {
+# 置き場への symlink を通したパスで起動した thread の cache も延ばす（place_link）
+test_thread_keepalive_extends_thread_started_via_place_link() {
   open_project 2>/dev/null
   thread_keepalive_due needs-you 300
-  old_place_link
-  argv_via_old_place t900
+  place_link
+  argv_via_place_link t900
   : > "$STUB_LOG"
   HC_TERMINAL_ID=t0w watch_once >/dev/null || ng "watch が失敗"
   logged "$THREAD_KEEPALIVE_SENT"
@@ -9093,10 +8946,7 @@ thread_keepalive_prompt_keeps_report_mark() { # <延ばす入力の目印>
   run_stop_hook "$transcript" || ng "延ばす入力のターンで hook が失敗"
   eq "" "$(report_mark_at)" "延ばす入力に返事だけしたターン"
 }
-test_thread_keepalive_prompt_keeps_report_mark() {
-  thread_keepalive_prompt_keeps_report_mark "[project-threads keepalive]"
-}
-# 送る側が新しい目印に移る間は、古い目印と新しい目印のどちらも届く
+# 見張りが送る目印は [local-projects keepalive]（bin/thread-keepalive）
 test_thread_keepalive_prompt_with_new_tag_keeps_report_mark() {
   thread_keepalive_prompt_keeps_report_mark "[local-projects keepalive]"
 }
@@ -9142,11 +8992,13 @@ test_overview_fetches_and_opens_tab() {
   [[ "$out" == *"完了 0・着手中 0・未着手 0"* && "$out" == *"タブ「進み具合 · demo」に開きました"* ]] || ng "出力: $out"
 }
 
-test_overview_from_old_path_opens_tab() {
+# core/src への symlink を通したパスで overview を呼んでも、repo の herdr-mod/src/bin/open-overview に届く
+test_overview_via_symlink_opens_tab() {
   overview_project
-  local old_bin out
-  old_bin="$(cd "$BIN/../../.." && pwd)/project-threads/bin"
-  out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$old_bin/overview" "$PROJECT")" || ng "古いパスの overview が失敗した: $out"
+  local link_bin out
+  ln -s "$(cd "$BIN/.." && pwd)" "$T/linked-src"
+  link_bin="$T/linked-src/bin"
+  out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$link_bin/overview" "$PROJECT")" || ng "symlink を通したパスの overview が失敗した: $out"
   logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"local-projects\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
 }
 
@@ -10328,15 +10180,13 @@ test_herdr_install_removes_stale_files_and_keeps_herdr_files() {
   eq "{}" "$(cat "$dst/jsconfig.json")" "Herdr が書くエディタ設定"
 }
 
-test_herdr_install_replaces_symlink_and_keeps_old_mod() {
-  mkdir -p "$T/herdr-app/mods/project-threads" "$T/linked"
-  echo old > "$T/herdr-app/mods/project-threads/main.js"
+test_herdr_install_replaces_symlink() {
+  mkdir -p "$T/herdr-app/mods" "$T/linked"
   echo linked > "$T/linked/main.js"
   ln -s "$T/linked" "$T/herdr-app/mods/local-projects"
   install_herdr_mod >/dev/null || ng "install.sh が失敗"
   [[ -d "$T/herdr-app/mods/local-projects" && ! -L "$T/herdr-app/mods/local-projects" ]] || ng "symlink を実体に置き換えていない"
   eq "linked" "$(cat "$T/linked/main.js")" "symlink の先は書き換えない"
-  eq "old" "$(cat "$T/herdr-app/mods/project-threads/main.js")" "古い名前の置き場 mods/project-threads/"
 }
 
 test_herdr_install_fails_without_herdr_app_home() {

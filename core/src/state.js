@@ -380,7 +380,7 @@ export function age(ms) {
 }
 
 // 自律的にやってよいこと・確認すること。全 project 共通は ~/.config/local-projects/ の coordinator-rules.md と thread-rules.md、
-// repo 固有は <repo の元の checkout> の置き場（.local/local-projects/。移す前の repo では古い名前）の下の POLICY_FILES（policyPathsOf）。
+// repo 固有は <repo の元の checkout> の置き場（.local/local-projects/）の下の POLICY_FILES（policyPathOf）。
 // どれも見出し 2 つの Markdown で、user が手で書く
 export const POLICY_ALLOW = "自律的にやってよいこと";
 export const POLICY_CONFIRM = "確認すること";
@@ -389,19 +389,17 @@ export const POLICY_FILES = [
   { file: "repo-thread-rules.md", label: "thread 用" },
 ];
 
-// repo 固有の決まりのファイルを探すパスを、読む順に返す。置き場は新しい名前（.local/local-projects）に移る途中で、
-// 移す前の repo では bin/open も古い名前の側に雛形を置く（open.ts の dataDirOf）。新しい名前にあればそれを、無ければ古い名前を読む。
-// thread の prompt（bin/render-prompt.ts）と一覧の方針（herdr-mod）が同じ順で読む
+// repo 固有の決まりのファイルのパス。thread の prompt（bin/render-prompt.ts）と一覧の方針（herdr-mod）が同じパスを読む
 /**
  * @param {string} repo
  * @param {string} file
- * @returns {string[]}
+ * @returns {string}
  */
-export function policyPathsOf(repo, file) {
-  return [`${repo}/.local/local-projects/${file}`, `${repo}/.local/hc-projects/${file}`];
+export function policyPathOf(repo, file) {
+  return `${repo}/.local/local-projects/${file}`;
 }
 
-// policyPathsOf の順に read（無ければ null を返す読み方）で読み、最初に読めた中身を返す。どこにも無ければ null
+// policyPathOf のパスを read（無ければ null を返す読み方）で読む。中身があればその文字、無ければ null
 /**
  * @param {(path: string) => Promise<string | null>} read
  * @param {string} repo
@@ -409,11 +407,7 @@ export function policyPathsOf(repo, file) {
  * @returns {Promise<string | null>}
  */
 export async function readPolicyText(read, repo, file) {
-  for (const path of policyPathsOf(repo, file)) {
-    const text = await read(path);
-    if (text !== null) return text;
-  }
-  return null;
+  return read(policyPathOf(repo, file));
 }
 
 // 見出しの行なら [深さ, 文字]、そうでなければ null
@@ -476,7 +470,7 @@ export function rulesOf(text) {
   return { allow: itemsOf(sectionLines(lines, POLICY_ALLOW)), confirm: itemsOf(sectionLines(lines, POLICY_CONFIRM)) };
 }
 
-// project が扱う repo の元の checkout。project を置いた repo（<repo>/.local/<local-projects か hc-projects>/<名前>）を先頭に、
+// project が扱う repo の元の checkout。project を置いた repo（<repo>/.local/local-projects/<名前>）を先頭に、
 // thread の worktrees.txt に記録された worktree（<repo>=tmp-<slug>）の元の repo を、出てきた順に重ねずに並べる
 /**
  * @param {string} project
@@ -484,7 +478,7 @@ export function rulesOf(text) {
  * @returns {string[]}
  */
 export function policyReposOf(project, worktreeTexts) {
-  const repos = [project.replace(/\/\.local\/(?:hc|local)-projects\/[^/]+\/?$/, "")];
+  const repos = [project.replace(/\/\.local\/local-projects\/[^/]+\/?$/, "")];
   for (const text of worktreeTexts) {
     for (const line of (text ?? "").split("\n")) {
       const path = line.trim().replace(/\/+$/, "");

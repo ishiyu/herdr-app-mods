@@ -51,8 +51,8 @@ export default class ProjectThreads extends View {
     // project.json の umbrella（bin/umbrella が書く）。ヘッダに出す
     this.umbrella = "";
     this.umbrellaError = null;
-    // project が扱う repo ごとの、自律的にやってよいこと・確認すること（<repo>/.local/local-projects/ か .local/hc-projects/ の
-    // POLICY_FILES。state.js の policyPathsOf）。ヘッダの「方針」で開閉する。全 project 共通の決まり（~/.config/local-projects/ の下）は出さない
+    // project が扱う repo ごとの、自律的にやってよいこと・確認すること（<repo>/.local/local-projects/ の
+    // POLICY_FILES。state.js の policyPathOf）。ヘッダの「方針」で開閉する。全 project 共通の決まり（~/.config/local-projects/ の下）は出さない
     this.policies = [];
     this.policyError = null;
     this.policyOpen = false;

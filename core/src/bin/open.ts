@@ -1,4 +1,4 @@
-// project を開く本体: 無ければ repo の置き場（dataDirOf）の <name>/ を作り、coordinator の claude の起動に要るものをそろえて、
+// project を開く本体: 無ければ repo の置き場（<repo>/.local/local-projects）の <name>/ を作り、coordinator の claude の起動に要るものをそろえて、
 // 起動の記録を入口に返す。hc の terminal の中で実行する。Herdr アプリの terminal の中なら、右に thread の一覧の pane も開く
 // （<repo>/herdr-mod/src/bin/open-list）。
 // 入口 open（bash）が子として起動し、記録を読んで claude を exec する。Node・Bun にはプロセスを置き換える exec が無く、open の
@@ -6,7 +6,7 @@
 // 前面のプロセスが claude になる）を入口の bash で保つため。
 //
 // usage: bun open.ts <MOD_DIR> <入口の PID> <起動の記録のファイル> <name> [--new] [--config-dir <絶対パス> | --config-dir default]
-//   MOD_DIR       入口が呼ばれたパスから決めた論理のパス（古いパス <repo>/project-threads/bin/open から呼べば <repo>/project-threads）
+//   MOD_DIR       入口が呼ばれたパスから決めた論理のパス（symlink を通したパスから呼べば、その symlink を含むパス）
 //   入口の PID    exec の後に coordinator の claude の PID になる。見張りと常駐に渡す
 //   起動の記録    NUL で区切って順に、coordinator の CLAUDE_CONFIG_DIR（空なら外す）・作業フォルダ・claude の引数を書く
 //   --new         前回の coordinator の会話を引き継がず、新しい会話で開く
@@ -80,15 +80,6 @@ function parseArgs(args: string[]): Args {
   return parsed;
 }
 
-// repo の project と repo 固有の決まりを置くフォルダ（置き場）。新しい名前（.local/local-projects）があればそれ、無くて古い名前
-// （.local/hc-projects）があればそれ、どちらも無ければ新しい名前（作るのは呼び出し側）。置き場を移す前の repo で新しい名前の側に
-// project や決まりの雛形を作ると、state.js の policyPathsOf が新しい側を先に読み、user が古い側に書いた repo 固有の決まりが
-// 空の雛形に隠れる。project のフォルダと決まりの雛形の両方をここで決める
-function dataDirOf(repo: string): string {
-  if (!isDirectory(`${repo}/.local/local-projects`) && isDirectory(`${repo}/.local/hc-projects`)) return `${repo}/.local/hc-projects`;
-  return `${repo}/.local/local-projects`;
-}
-
 function repoRootOf(): string {
   const result = spawnSync("git", ["rev-parse", "--show-toplevel"], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
   const failure = spawnFailure(result);
@@ -136,7 +127,7 @@ function main(args: string[]): void {
   // thread の報告は host がこの terminal に届ける。host の外では届け先が無い
   const ownTerminal = hostSelf();
   if (ownTerminal === null) process.exit(1);
-  const dataDir = dataDirOf(repoRootOf());
+  const dataDir = `${repoRootOf()}/.local/local-projects`;
   const projectDir = `${dataDir}/${a.name}`;
   const configFile = `${projectDir}/project.json`;
 
@@ -272,8 +263,8 @@ function main(args: string[]): void {
   // （残っていると 2 枚になる）。開けなくても project は開く（一覧が出ないだけ。理由は open-list が出す）。
   // 一覧を開かなかったとき（Herdr アプリの外・開けなかった）は listPane の記録を消す。古い番号を残すと、Herdr アプリの再起動などで
   // その番号が別の pane に使われた後に、次に開くときに関係の無い pane を閉じうる（前回の一覧の pane が残って 2 枚になることはある）
-  // repo は物理のパスで決める。MOD_DIR は論理のパスなので、古いパス（repo の symlink project-threads → core/src）から
-  // 呼ぶと <repo>/project-threads になり、MOD_DIR からの .. の数では repo に届かない。realpathSync(`${modDir}/../..`) は .. を
+  // repo は物理のパスで決める。MOD_DIR は論理のパスなので、symlink を通したパス（core/src への symlink）から
+  // 呼ぶとその symlink のパスになり、MOD_DIR からの .. の数では repo に届かない。realpathSync(`${modDir}/../..`) は .. を
   // symlink を解く前に字面で詰めるので、MOD_DIR の実体から 2 つ上をたどる
   const repoDir = dirname(dirname(realpathSync(modDir)));
   let listPane: string | null = null;

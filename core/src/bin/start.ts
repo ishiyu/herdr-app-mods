@@ -35,8 +35,8 @@ import { repoCheckoutOf } from "../lib/repo-checkout.ts";
 import { rulesDir } from "../lib/rules-dir.ts";
 import { renderPrompt } from "./render-prompt.ts";
 
-// prompt の {bin} と許可の規則・hook の command のパスを作る。本体の .ts の場所から決めるので、古いパス（repo の symlink
-// project-threads/bin/start）から呼んでも実体（core/src/bin）になる。prompt と settings は同じ値から作るので食い違わない
+// prompt の {bin} と許可の規則・hook の command のパスを作る。本体の .ts の場所から決めるので、symlink を通したパスから
+// 呼んでも実体（core/src/bin）になる。prompt と settings は同じ値から作るので食い違わない
 const MOD_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const USAGE = ["<project のフォルダ> <題名> <brief のファイル> [--model opus|sonnet] [--chrome] [--lean] [--repo <パス>]... [--handoff-from <id>]"];

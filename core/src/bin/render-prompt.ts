@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { isFileOrThrow } from "../lib/project-config.ts";
 import { repoCheckoutOf } from "../lib/repo-checkout.ts";
 import { isBlank } from "../lib/text.ts";
-import { policyPathsOf } from "../state.js";
+import { policyPathOf } from "../state.js";
 
 export type Context = {
   bin: string;
@@ -101,8 +101,7 @@ function threadRulesSection(rulesDir: string, repos: string[]): string {
   const common = rulesSectionsOfFile(`${rulesDir}/thread-rules.md`);
   if (common !== "") out += `\n### 全 project 共通\n\n${common}\n`;
   for (const repo of repos) {
-    const path = policyPathsOf(repo, "repo-thread-rules.md").find(isFileOrThrow);
-    const body = path === undefined ? "" : rulesSectionsOfFile(path);
+    const body = rulesSectionsOfFile(policyPathOf(repo, "repo-thread-rules.md"));
     if (body !== "") out += `\n### repo 固有: ${repo}\n\n${body}\n`;
   }
   return out === "" ? "" : `\n## 決まり\n${out.slice(0, -1)}`;

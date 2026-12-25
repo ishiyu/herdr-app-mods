@@ -26,21 +26,21 @@ test("起動引数に prompt のパスがそのままあれば動いていると
   assert.equal(claudeWithIn(live(["claude"]), prompt), false);
 });
 
-test("古い置き場（新しい置き場への symlink）を通したパスで起動した claude も、フォルダの実体が同じなら動いているとみなす", () => {
+test("置き場への symlink を通したパスで起動した claude も、フォルダの実体が同じなら動いているとみなす", () => {
   const repo = tempDir();
   mkdirSync(join(repo, ".local/local-projects/demo/threads/t001"), { recursive: true });
-  symlinkSync("local-projects", join(repo, ".local/hc-projects"));
+  symlinkSync("local-projects", join(repo, ".local/linked-projects"));
   const prompt = join(repo, ".local/local-projects/demo/threads/t001/system-prompt.md");
-  const viaOld = join(repo, ".local/hc-projects/demo/threads/t001/system-prompt.md");
-  assert.equal(claudeWithIn(live(["claude", "--append-system-prompt-file", viaOld, "brief"]), prompt), true);
-  // 逆向き（prompt の側が古い置き場を通したパス）も同じ
-  assert.equal(claudeWithIn(live(["claude", "--append-system-prompt-file", prompt]), viaOld), true);
+  const viaLink = join(repo, ".local/linked-projects/demo/threads/t001/system-prompt.md");
+  assert.equal(claudeWithIn(live(["claude", "--append-system-prompt-file", viaLink, "brief"]), prompt), true);
+  // 逆向き（prompt の側が symlink を通したパス）も同じ
+  assert.equal(claudeWithIn(live(["claude", "--append-system-prompt-file", prompt]), viaLink), true);
   // 同じファイル名でも、実体の違うフォルダ（別の thread）の prompt なら動いているとはみなさない
   mkdirSync(join(repo, ".local/local-projects/demo/threads/t002"));
-  const other = join(repo, ".local/hc-projects/demo/threads/t002/system-prompt.md");
+  const other = join(repo, ".local/linked-projects/demo/threads/t002/system-prompt.md");
   assert.equal(claudeWithIn(live(["claude", "--append-system-prompt-file", other]), prompt), false);
   // ファイル名が違う要素（coordinator の prompt）は候補にしない
-  const coordinator = join(repo, ".local/hc-projects/demo/threads/t001/coordinator-prompt.md");
+  const coordinator = join(repo, ".local/linked-projects/demo/threads/t001/coordinator-prompt.md");
   assert.equal(claudeWithIn(live(["claude", "--append-system-prompt-file", coordinator]), prompt), false);
 });
 

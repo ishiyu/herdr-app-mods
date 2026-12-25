@@ -80,7 +80,6 @@ test("humanInputAfter はバイト数より後ろの人の入力（user の行�
       { type: "user", message: { content: '<agent-message from="a1">\n[Subagent hand-back] 報告\n</agent-message>' } },
       { type: "attachment", attachment: { type: "queued_command", prompt: '<agent-message from="a1">\n[Subagent hand-back] 報告\n</agent-message>' } },
       { type: "user", message: { content: "[local-projects keepalive] 延ばす" } },
-      { type: "user", message: { content: "[project-threads keepalive] 延ばす" } },
       { type: "user", isMeta: true, message: { content: [{ type: "text", text: "Caveat" }] } },
       { type: "user", isSidechain: true, message: { content: "subagent への指示" } },
       { type: "attachment", attachment: { type: "queued_command", prompt: "[local-projects keepalive] 延ばす" } },
