@@ -29,7 +29,8 @@
 // 報告（superseded）を待たずに、ほかの thread と同じく判定する。
 // 一時フォルダは、場所が確かなときだけ消す。確かでないときは理由を出して、残りの片付けを続ける。
 // 移した後に、報告の写し（reports/<時刻>-<status>.md）を減らす。中身が後の写しか report.md にそのまま含まれる写しを消し、
-// それでも 2 つ以上残れば、haiku に summary.md を書かせてから、最後の写しのほかを消す。要約に失敗したら写しは残す。
+// それでも 2 つ以上残れば、project の coordinator の agent に summary.md を書かせてから、最後の写しのほかを消す。要約に失敗したら
+// （agent が要約を作れないときを含む）写しは残す。
 // thread を消した後に、回送の写し（relay が添付を写した relays/<回送 id>/）のうち、届いてから 7 日を過ぎ、片付けていない
 // thread の brief.md のどれにも書かれていないものを消す。一覧には、消せる thread を消した後に当てはまる写しを出す。
 //
@@ -77,13 +78,11 @@
 //        cleanup <project のフォルダ> --deleted [<thread の id>...]
 //        cleanup <project のフォルダ> --pr-merged <thread の id>   （見張りの bin/pr-watch が呼ぶ）
 //        cleanup <project のフォルダ> --handoff   （handoff の補助が呼ぶ）
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
-  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -95,7 +94,14 @@ import {
 import { constants, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { scratchpadOf, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts";
+import {
+  type HeadlessAgent,
+  headlessAgentOf,
+  scratchpadOf,
+  summaryOpOf,
+  turnEnded,
+  useAgentConfigOf,
+} from "../lib/agent/agent.ts";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { usage } from "../lib/cli.ts";
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
@@ -114,13 +120,10 @@ const USAGE = [
   "<project のフォルダ> --deleted [<thread の id>...]",
 ];
 
-// 要約は 1 本あたり数十秒かかるので、複数の thread の分を同時に回す。claude を起動しすぎないよう、この数ずつにする
+// 要約は 1 本あたり数十秒かかるので、複数の thread の分を同時に回す。agent を起動しすぎないよう、この数ずつにする
 const SUMMARY_JOBS = 4;
-// 要約 1 本の打ち切り（秒）。haiku で 10〜30 秒の見込み。ここで止まると片付け全体が待つので、next-actions より短くする
+// 要約 1 本の打ち切り（秒）。1 本は 10〜30 秒の見込み（Claude Code での実測）。ここで止まると片付け全体が待つので、next-actions より短くする
 const SUMMARY_TIMEOUT = 120;
-// 要約 1 本の費用の上限（ドル）。数十 KB の写しなら $0.01〜0.05 の見込みで、大きすぎる写しを渡したときの歯止め
-const SUMMARY_BUDGET = "0.3";
-const SUMMARY_MODEL = "haiku";
 const SUMMARY_PROMPT = `あなたは local projects の bin/cleanup から非対話で呼ばれ、片付ける thread の要約を Markdown で書きます。ツールは使えません。
 入力は、thread への依頼（brief.md）と、thread が作業の区切りごとに残した報告の写し（古い順）です。thread は報告のたびに前の内容を書き直すことがあり、この要約を書いた後に、最後の写しのほかは消えます。途中の写しにしか無い調査の結果・選択肢・決定を残すことが目的です。
 
@@ -138,14 +141,10 @@ const SUMMARY_PROMPT = `あなたは local projects の bin/cleanup から非対
 - 入力に書かれていないことは書かない。推測で補わない。当てはまるものが無い節には「なし」と書く
 - ハッシュ・パス・コマンド・数値は入力のまま写す
 - 前置きや結びの文は書かない。全体で 60 行以内にする`;
-// 要約の打ち切りは perl の alarm（終了コード 142）で行う。JS の timer は、判定の git・gh を spawnSync で待つ間は動かず、
-// 打ち切りが遅れるため
-const ALARM_SCRIPT = 'alarm shift; exec @ARGV or die "exec: $!\\n"';
-const TIMED_OUT = 128 + constants.signals.SIGALRM;
 
 // 一覧の「捨てると失うコミットがある thread」に出す、失うコミットの件名の数（新しい順）
 const DISCARD_SHOWN = 3;
-// 引き継ぎの片付けは haiku の要約で数十秒〜2 分かかるので、それを待てる長さにする
+// 引き継ぎの片付けは要約で数十秒〜2 分かかるので、それを待てる長さにする
 const LOCK_WAIT_SEC = 180;
 // 見張りの知らせの目印。--merged の出力でも、どの入力で結果が届くかを示すのに使う（bin/pr-watch と同じ）
 const PR_TAG = "[local-projects pr]";
@@ -289,11 +288,15 @@ function judgeReports(dir: string): ReportsJudgment {
   return { drops, keeps };
 }
 
-// 一覧に出す、報告の写しをどうするかの説明。何もしないときは空
-function reportsText({ drops, keeps }: ReportsJudgment): string {
+// 一覧に出す、報告の写しをどうするかの説明。何もしないときは空。agent は要約を頼む agent
+function reportsText({ drops, keeps }: ReportsJudgment, agent: HeadlessAgent): string {
   const drop = drops.length;
   const keep = keeps.length;
-  const summary = `${SUMMARY_MODEL} で summary.md を作って、最後の 1 つのほかを消す（要約に失敗したら残す）`;
+  const op = summaryOpOf(agent);
+  const summary =
+    "reason" in op
+      ? `summary.md を作らずに残す（${op.reason}）`
+      : `${op.model} で summary.md を作って、最後の 1 つのほかを消す（要約に失敗したら残す）`;
   if (keep >= 2 && drop > 0) return `報告の写し ${drop + keep} つのうち、後の写しか report.md に中身が含まれる ${drop} つを消し、残る ${keep} つから ${summary}`;
   if (keep >= 2) return `報告の写し ${keep} つから ${summary}`;
   if (drop > 0) return `報告の写し ${drop + keep} つのうち、後の写しか report.md に中身が含まれる ${drop} つを消す`;
@@ -474,12 +477,15 @@ class Cleanup {
   readonly discardMode: boolean;
   // thread の terminal を止めるときに hc へ呼び出し元として渡す terminal（removeThread）。空なら渡さない
   readonly coordinatorTerminal: string;
+  // 要約を頼む agent（project の coordinator の agent）
+  readonly agent: HeadlessAgent;
 
-  constructor(projectDir: string, deletedMode: boolean, discardMode: boolean, coordinatorTerminal: string) {
+  constructor(projectDir: string, deletedMode: boolean, discardMode: boolean, coordinatorTerminal: string, agent: HeadlessAgent) {
     this.projectDir = projectDir;
     this.deletedMode = deletedMode;
     this.discardMode = discardMode;
     this.coordinatorTerminal = coordinatorTerminal;
+    this.agent = agent;
     this.deletedDir = `${projectDir}/threads/.deleted`;
     this.listed = `${projectDir}/${deletedMode ? "cleanup-deleted-listed" : "cleanup-listed"}`;
     this.lockDir = `${projectDir}/cleanup.lock`;
@@ -776,7 +782,7 @@ class Cleanup {
     this.judgeScratchpad(id, j);
     if (j.scratch !== "") j.addAction(`Claude の一時フォルダ ${j.scratch}（scratchpad など）を消す`, "");
     else if (j.scratchNote !== "") j.addAction(`Claude の一時フォルダは消さない（${j.scratchNote}）`);
-    const reports = reportsText(judgeReports(this.threadDir(id)));
+    const reports = reportsText(judgeReports(this.threadDir(id)), this.agent);
     if (reports !== "") j.addAction(reports, "");
     const predecessors = this.predecessorsOf(id);
     if (predecessors.length > 0) j.addAction(`引き継ぎ元の ${predecessors.join("・")} も一緒に片付ける`);
@@ -858,7 +864,7 @@ class Cleanup {
       this.running = [];
     }
     const index = this.lines.length - 1;
-    const result = summarizeThread(dir, id, title, files, index).catch((e: unknown) => {
+    const result = summarizeThread(this.agent, dir, id, title, files, index).catch((e: unknown) => {
       // 結果の行は「要約の結果が分からない」にし、理由はここで出す
       console.error(`cleanup: ${(e as Error).message}`);
       return "";
@@ -1075,7 +1081,7 @@ class Cleanup {
       else if (skip === "summary.md がある") summarized++;
       else {
         listed.push(id);
-        listedLines.push(`- ${this.deletedLabel(id)}: ${reportsText(reports)}`);
+        listedLines.push(`- ${this.deletedLabel(id)}: ${reportsText(reports, this.agent)}`);
       }
     }
     console.log(`写しを減らせる片付け済みの thread（${listed.length} 件）:`);
@@ -1426,86 +1432,36 @@ function activeIdsOf(progress: string): string[] {
   return ids;
 }
 
-// 残った写しから haiku に summary.md を書かせ、書けたことを確かめてから最後の写しのほかを消す。結果の説明を 1 行で返す。
-// 失敗したら写しは消さない。claude の stdin と stdout は一時フォルダのファイルにつなぐ（判定の spawnSync でイベントループが
-// 止まっている間も、大きな入出力でパイプが詰まらないように）
-async function summarizeThread(dir: string, id: string, title: string, files: string[], index: number): Promise<string> {
+// 残った写しから agent に要約を作らせて summary.md に書き、書けたことを確かめてから最後の写しのほかを消す。結果の説明を 1 行で
+// 返す。失敗したら（agent が要約を作れないときを含む）写しは消さない
+async function summarizeThread(agent: HeadlessAgent, dir: string, id: string, title: string, files: string[], index: number): Promise<string> {
   if (summaryDir === null) throw new Error("要約の一時フォルダを作る前に要約を起こそうとしました");
+  const op = summaryOpOf(agent);
+  if ("reason" in op) return `要約を作れなかった（${op.reason}）ので、報告の写しは残した`;
   const last = files[files.length - 1];
   let input = `thread ${id}「${title}」を片付ける前に、次のファイルを要約してください。`;
   if (isFileOrThrow(`${dir}/brief.md`)) input += `\n\n<file name="brief.md">\n${readText(`${dir}/brief.md`)}\n</file>`;
   for (const file of files) input += `\n\n<file name="reports/${basename(file)}">\n${readText(file)}\n</file>`;
   const names = files.map((file) => basename(file)).join("、");
-  const inputPath = join(summaryDir, `${index}.in`);
-  const outputPath = join(summaryDir, `${index}.out`);
-  writeFileSync(inputPath, `${input}\n`);
-  const inputFd = openSync(inputPath, "r");
-  const outputFd = openSync(outputPath, "w");
-  const started = Date.now();
-  let child: ReturnType<typeof spawn>;
-  try {
-    // ツールを持たせず、user の設定（hook など）と MCP とスキルを読まない。system prompt を差し替えるので、入力はほぼ写しだけになる
-    child = spawn(
-      "perl",
-      [
-        "-e",
-        ALARM_SCRIPT,
-        String(SUMMARY_TIMEOUT),
-        "claude",
-        "-p",
-        "--model",
-        SUMMARY_MODEL,
-        "--output-format",
-        "json",
-        "--system-prompt",
-        SUMMARY_PROMPT,
-        "--tools",
-        "",
-        "--setting-sources",
-        "",
-        "--strict-mcp-config",
-        "--disable-slash-commands",
-        "--no-session-persistence",
-        "--max-budget-usd",
-        SUMMARY_BUDGET,
-      ],
-      { cwd: dir, stdio: [inputFd, outputFd, "inherit"] },
-    );
-  } finally {
-    closeSync(inputFd);
-    closeSync(outputFd);
-  }
-  const ran = await new Promise<number>((resolveRan, rejectRan) => {
-    child.on("error", rejectRan);
-    child.on("close", (code, signal) => resolveRan(code ?? 128 + (signal === null ? 0 : constants.signals[signal])));
+  const done = await op.run({
+    cwd: dir,
+    input,
+    systemPrompt: SUMMARY_PROMPT,
+    timeoutSec: SUMMARY_TIMEOUT,
+    scratch: join(summaryDir, String(index)),
   });
-  // 終わった時刻は、claude が出力のファイルに最後に書いた時刻で取る。close を受けるのは、後の thread の判定の spawnSync が
-  // 終わってからなので、受けた時刻で測ると、その判定の時間まで足される
-  const elapsed = Math.max(0, Math.floor((statSync(outputPath).mtimeMs - started) / 1000));
-  if (ran === TIMED_OUT) return `要約を作れなかった（${SUMMARY_TIMEOUT} 秒で打ち切った）ので、報告の写しは残した`;
-  const output = readFileSync(outputPath, "utf8").replace(/\n+$/, "");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(output);
-  } catch {
-    parsed = null;
-  }
-  if (!isObject(parsed)) return `要約を作れなかった（claude -p が exit ${ran}: ${headChars(output, 200)}）ので、報告の写しは残した`;
-  if (ran !== 0 || parsed.is_error === true) {
-    const subtype = jqTruthy(parsed.subtype) ? jqRaw(parsed.subtype) : `exit ${ran}`;
-    const reason = headChars(jqTruthy(parsed.result) ? jqRaw(parsed.result) : "", 200).replace(/\n+$/, "");
-    return `要約を作れなかった（claude -p が ${subtype.replace(/\n+$/, "")}: ${reason}）ので、報告の写しは残した`;
-  }
-  const result = typeof parsed.result === "string" ? parsed.result.replace(/\n+$/, "") : "";
-  if (isBlank(result)) return "要約を作れなかった（claude -p の出力が空）ので、報告の写しは残した";
-  const cost = typeof parsed.total_cost_usd === "number" ? `$${Math.round(parsed.total_cost_usd * 1000) / 1000}` : "費用は不明";
+  if (!done.ok) return `要約を作れなかった（${done.reason}）ので、報告の写しは残した`;
+  const model = op.model;
+  const elapsed = done.elapsedSec;
+  const result = done.text;
+  const cost = done.costUsd === null ? "費用は不明" : `$${Math.round(done.costUsd * 1000) / 1000}`;
   const at = new Date().toISOString().replace("T", " ").replace(/\.\d{3}Z$/, " UTC");
   // 書き終えてから置き換え、置き換えたファイルが空でないことを確かめるまで写しを消さない
   const summary = `${dir}/summary.md`;
   try {
     writeFileSync(
       `${summary}.tmp`,
-      `# ${id}「${title}」の要約\n\n${at} に bin/cleanup が ${SUMMARY_MODEL} で、brief.md と報告の写し ${files.length} つ（${names}）から作った（${elapsed} 秒、${cost}）。最後の写し（reports/${basename(last)}）のほかの写しは、この要約を書いた後に消した。\n\n${result}\n`,
+      `# ${id}「${title}」の要約\n\n${at} に bin/cleanup が ${model} で、brief.md と報告の写し ${files.length} つ（${names}）から作った（${elapsed} 秒、${cost}）。最後の写し（reports/${basename(last)}）のほかの写しは、この要約を書いた後に消した。\n\n${result}\n`,
     );
     renameSync(`${summary}.tmp`, summary);
   } catch (e) {
@@ -1556,6 +1512,8 @@ async function main(args: string[]): Promise<number> {
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
   useAgentConfigOf(projectDir);
   useHostOf(projectDir);
+  // 要約を頼む agent。止める前に投げて終わらないよう、coordinatorTerminal と同じく起動の直後に 1 回だけ読む
+  const agent = headlessAgentOf(projectDir);
   // 起動の直後に 1 回だけ読む。止める直前に読み直すと、起動の後に project.json が書き換えられたとき、worktree を消した後に
   // 投げて終わる経路ができるため。project.json は上の useAgentConfigOf が先に読み、読めなければそこで終わっている
   const coordinatorTerminal = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
@@ -1568,7 +1526,7 @@ async function main(args: string[]): Promise<number> {
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     process.on(signal, () => process.exit(128 + constants.signals[signal]));
   }
-  const cleanup = new Cleanup(projectDir, mode === "deleted", mode === "discard", coordinatorTerminal);
+  const cleanup = new Cleanup(projectDir, mode === "deleted", mode === "discard", coordinatorTerminal, agent);
   switch (mode) {
     case "deleted":
       return rest.length === 0 ? cleanup.listDeleted() : cleanup.pruneDeleted(rest);
