@@ -1,8 +1,9 @@
 // prompt の雛形・command の雛形・中核の利用者向けの文に差し込む Claude Code の語と段落（中核の AgentTerms）。描いた文がいままでの
-// Claude Code の文と同じバイト列になる値にする。モデル・指示のファイル・設定フォルダの欄・plugin の名前は、実装のほかの所が使う定数から
+// Claude Code の文と同じバイト列になる値にする。モデル（要約の model は画面なしの要約の操作と同じ値）・指示のファイル・設定フォルダの欄・plugin の名前は、実装のほかの所が使う定数から
 // 作り、写しを持たない
 import type { AgentTerms } from "../../../core/src/lib/agent/agent.ts";
 import { CONFIG_DIR_FIELD } from "./config-dir.ts";
+import { summaryHeadless } from "./headless.ts";
 import { lightThreadModel, threadModels } from "./launch.ts";
 import { COMMANDS_PLUGIN_NAME, INSTRUCTIONS_FILE } from "./project-files.ts";
 
@@ -20,7 +21,7 @@ export const terms: AgentTerms = {
   connectorExamples: "Datadog・Slack・Claude Docs など",
   threadModel: threadModels()[0],
   lightThreadModel: lightThreadModel(),
-  summaryModel: "haiku",
+  summaryModel: summaryHeadless.model,
   clearCommand: "/clear",
   exitCommand: "/exit",
   commandLoader: "Skill ツールで",

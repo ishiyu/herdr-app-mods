@@ -10399,9 +10399,7 @@ test_core_has_no_agent_implementation() {
     awk '{ line = $0; gsub(/agentTerms\.[A-Za-z]+/, "", line); print line }' |
     grep -E "$agent_words" |
     # AgentTerms の型のキーの名前（値は agent の実装が持つ）
-    grep -vE '^[^:]*/lib/agent/agent\.ts:[0-9]+:  scratchpad: string;$' |
-    # cleanup.ts（要約）と next-actions.ts の claude -p の起動と文は、#170 で agent の実装に移すまで残す
-    grep -vE '^[^:]*/(cleanup|next-actions)\.ts:[0-9]+:.*(claude -p|"claude"|"haiku"|claude plugin)' || true)"
+    grep -vE '^[^:]*/lib/agent/agent\.ts:[0-9]+:  scratchpad: string;$' || true)"
   eq "" "$found" "中核の TS の文にある Claude Code の語"
   # bash の入口と部品。prompt-submitted と turn-stopped は、Claude Code の hook の入口（agent/src/claude/hooks/）へ渡すだけの転送で、
   # 古いパスを --settings に持ったまま動いている thread のために残す（#172 で消す）。中身が転送だけであることを別に確かめて外す。

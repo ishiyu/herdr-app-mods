@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { summaryHeadless } from "../src/claude/headless.ts";
 import { threadModels, lightThreadModel } from "../src/claude/launch.ts";
 import { terms } from "../src/claude/terms.ts";
 
@@ -18,8 +19,9 @@ test("command の名前と user が打つ形は、command の plugin の名前�
   assert.equal(terms.typedCommandNote("umbrella …"), `（\`${PLUGIN_NAME}:\` を省いた \`/umbrella …\` は command にならない）`);
 });
 
-test("model の名前は起動の引数と同じ定数から作る", () => {
+test("model の名前は起動の引数・画面なしの要約の操作と同じ定数から作る", () => {
   assert.equal(terms.threadModel, threadModels()[0]);
   assert.equal(terms.lightThreadModel, lightThreadModel());
-  assert.deepEqual([terms.threadModel, terms.lightThreadModel], ["opus", "sonnet"]);
+  assert.equal(terms.summaryModel, summaryHeadless.model);
+  assert.deepEqual([terms.threadModel, terms.lightThreadModel, terms.summaryModel], ["opus", "sonnet", "haiku"]);
 });
