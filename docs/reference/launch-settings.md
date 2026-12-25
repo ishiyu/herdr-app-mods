@@ -29,7 +29,7 @@ claude.ai の connector（Datadog・Slack・Claude Docs など）は、使わな
 
 ## local projects の Claude のアカウント（設定フォルダ）
 
-1 台の Mac で 2 つの Claude アカウントを使い分けるときは、アカウントごとに Claude Code の設定フォルダを分け（`CLAUDE_CONFIG_DIR`）、project ごとにどちらで動かすかを決める。coordinator・thread・その Bash から起動する `claude -p`（`next-actions`・`cleanup` の要約）が同じアカウントで動き、費用と利用の上限もそのアカウントに付く。
+1 台の Mac で 2 つの Claude アカウントを使い分けるときは、アカウントごとに Claude Code の設定フォルダを分け（`CLAUDE_CONFIG_DIR`）、project ごとにどちらで動かすかを決める。coordinator・thread・その Bash から起動する `claude -p`（`next-actions`・`cleanup` の要約。coordinator の agent が Claude Code のときの実装、`agent/src/claude/headless.ts`）が同じアカウントで動き、費用と利用の上限もそのアカウントに付く。
 
 - 設定は `project.json` の `claudeConfigDir`（設定フォルダの絶対パス）。欄が無ければ既定のアカウント（`~/.claude`）
 - 決めるのは `bin/open <name> --config-dir <絶対パス>`（作るときも、既にある project でも）。既定のアカウントに戻すときは `--config-dir default`。省くと `project.json` の値のまま開く。フォルダは先に `CLAUDE_CONFIG_DIR=<パス> claude auth login` でログインして作っておく
