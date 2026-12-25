@@ -403,6 +403,58 @@ test_open_rejects_bad_name() {
   fails open_project --config-dir
 }
 
+# 入口の open を、起動の記録（引数の値を NUL で終えて並べたもの）を書いて終わる偽物の open.ts の後ろで動かす。記録の形は
+# open.ts の writeLaunchRecord
+open_with_record() { # <記録の値...>
+  mkdir -p "$T/fake-bun"
+  printf '%s\0' "$@" > "$T/launch-record"
+  # bun <open.ts> <MOD_DIR> <PID> <起動の記録のファイル> ...
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\ncat %q > "$4"\n' "$T/launch-record" > "$T/fake-bun/bun"
+  chmod +x "$T/fake-bun/bun"
+  (cd "$REPO" && PATH="$T/fake-bun:$PATH" "$BIN/open" demo)
+}
+
+# 入口は記録の作業フォルダに移り、環境変数を付けて外してから、記録のプログラムを引数のまま exec する（何を起動するかを知らない）
+test_open_applies_launch_record() {
+  mkdir -p "$T/work"
+  # shellcheck disable=SC2016
+  LAUNCH_UNSET=kept open_with_record "$T/work" 2 "LAUNCH_SET=a=b c" "LAUNCH_EMPTY=" 1 LAUNCH_UNSET \
+    bash -c 'printf "%s|%s|%s|%s|%s\n" "$PWD" "$LAUNCH_SET" "$LAUNCH_EMPTY" "${LAUNCH_UNSET-unset}" "$1" > "$0"' "$T/launched" "" ||
+    ng "open が失敗"
+  local cwd set empty unset arg
+  IFS="|" read -r cwd set empty unset arg < "$T/launched"
+  eq "$(cd "$T/work" && pwd)" "$cwd" "作業フォルダ"
+  eq "a=b c" "$set" "付けた環境変数（値に = と空白を含む）"
+  eq "" "$empty" "空の値で付けた環境変数"
+  eq "unset" "$unset" "外した環境変数"
+  eq "" "$arg" "空の引数"
+}
+
+# 記録の形が違えば（値の数が足りない・数の欄が 0 以上の整数でない）、何も起動せずに終了コード 1
+test_open_rejects_malformed_launch_record() {
+  local record rc
+  mkdir -p "$T/work"
+  while IFS= read -r record; do
+    rc=0
+    # shellcheck disable=SC2086
+    ERR="$(open_with_record $record touch "$T/launched" 2>&1 >/dev/null)" || rc=$?
+    eq 1 "$rc" "記録（${record}）の終了コード"
+    [[ "$ERR" == "open.ts が書いた起動の記録（"*" 個）の形が違うので、coordinator を起動していません" ]] || ng "記録（${record}）の理由: $ERR"
+    [[ ! -e "$T/launched" ]] || ng "記録（${record}）でプログラムを起動した"
+  done <<EOF
+$T/work
+$T/work x 0
+$T/work -1 0
+$T/work 0 x
+$T/work 2 A=1 0
+$T/work 0 5 A
+EOF
+  # プログラムが無い
+  ERR="$(open_with_record "$T/work" 0 0 2>&1 >/dev/null)" && ng "プログラムの無い記録で成功した"
+  [[ "$ERR" == "open.ts が書いた起動の記録（3 個）の形が違うので、coordinator を起動していません" ]] || ng "プログラムの無い記録の理由: $ERR"
+}
+
 # 別の terminal（t101）から open を打つ
 open_from_other_terminal() {
   (cd "$REPO" && HC_TERMINAL_ID=t101 HERDR_SESSION=s1 HOME="$T/home" "$BIN/open" demo "$@")
@@ -10099,6 +10151,26 @@ test_ts_calls_claude_code_only_through_agent() {
   # 画面の入力欄の読み方・書きかけの退避のキー・前面のプログラムが claude かの判定
   found="$(grep -nE '"ctrl\+s"|❯|[!=]== "claude"' "$BIN"/*.ts "$BIN"/../lib/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "agent の層の外にある Claude Code の画面とキーの知識"
+  # thread と coordinator の起動の引数・--settings・hook の登録
+  found="$(grep -nE "[\"'\`]claude[\"'\`]|\"--settings\"|\"--resume\"|\"--session-id\"|\"--continue\"|--append-system-prompt|UserPromptSubmit|SessionStart|PINNED_OPUS|UNUSED_TOOLS|ANTHROPIC_|\"--effort\"|--plugin-dir|disableClaudeAiConnectors|autoMemoryEnabled|promptSuggestionEnabled" "$BIN"/*.ts "$BIN"/../lib/*.ts |
+    grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' |
+    # cleanup.ts（要約）と next-actions.ts は、local projects の道具が Claude Code を 1 回だけ呼ぶ claude -p（と plugin list）。
+    # thread を別の agent で動かしても Claude Code のまま使うので、agent の層に入れない
+    grep -vE '^[^:]*/(cleanup|next-actions)\.ts:' || true)"
+  eq "" "$found" "agent の層の外にある Claude Code の起動と hook の登録の知識"
+  # bash の入口と部品。turn-stopped は Claude Code の Stop の hook の入口で、CLAUDE_PROJECT_DIR を読む。動いている claude の
+  # --settings にパスが入っているので、層の下に動かせない。_*.sh はコマンドが source する部品で shebang を持たないので、
+  # shebang を見ずに足す
+  local file name bash_files=()
+  for file in "$BIN"/*; do
+    [[ -f "$file" && "${file##*/}" != _*.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" && "${file##*/}" != turn-stopped ]] && bash_files+=("$file")
+  done
+  bash_files+=("$BIN"/_*.sh)
+  for name in open pj answer _lib.sh _host.sh; do
+    [[ " ${bash_files[*]} " == *" $BIN/$name "* ]] || ng "検査する bash のファイルに $name が無い: ${bash_files[*]}"
+  done
+  found="$(grep -nE 'claude|CLAUDE_' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
+  eq "" "$found" "agent の層の外にある Claude Code の知識（bash）"
 }
 
 # --- TS のコマンドの共通の部品（lib/cli.ts の usage・reject と、lib/project-config.ts の isFileOrThrow）

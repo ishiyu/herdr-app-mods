@@ -1,4 +1,4 @@
-// thread の claude の UserPromptSubmit の hook（lib/launch-thread.ts の launchThread が --settings で渡す）。入力を受けた時点で前の報告は済んだ
+// thread の claude の UserPromptSubmit の hook（lib/agent/claude-code/launch.ts の threadLaunchSettings が --settings に組み立てる）。入力を受けた時点で前の報告は済んだ
 // ことになるので、報告の印（report-current。lib/report-mark.ts の clearCurrentReport）を消す。消さないと、user が thread の画面に直接
 // 答えて、thread が報告せずにターンを終えたとき、一覧が前の報告の見出しと要約を出したままになり、cleanup も done の後の続きの依頼に
 // 気づかない。

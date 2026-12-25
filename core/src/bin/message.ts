@@ -33,14 +33,14 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSy
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { contextTokensOf, draftBeforeStop, isAgentWith, lastApiCallEpoch, sendKeepingDraft, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts";
+import { contextTokensOf, draftBeforeStop, isAgentWith, lastApiCallEpoch, sendKeepingDraft, threadEffort, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { localDateHourMinute, parseUtcStamp, utcStamp } from "../lib/clock.ts";
 import { formatTokens } from "../lib/handoff-proposal.ts";
 import { hostGet, hostKill, hostSendUnsigned, hostStatus } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
-import { launchThread, threadEffort } from "../lib/launch-thread.ts";
+import { launchThread } from "../lib/launch-thread.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { CURRENT_REPORT_FILE, clearCurrentReport, showReportOrWarn } from "../lib/report-mark.ts";
 
@@ -419,7 +419,7 @@ function main(args: string[]): void {
     display: `${name}/${threadId} ${title}`,
     message: wrapped,
     session: sessionId,
-    extraArgs: ["--resume", sessionId],
+    resume: true,
   });
   if (launched === null) process.exit(1);
   terminal = launched;

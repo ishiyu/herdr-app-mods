@@ -22,13 +22,13 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { useAgentConfigOf } from "../lib/agent/agent.ts";
+import { threadEffort, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
 import { concurrentThreadsSection } from "../lib/concurrent-threads.ts";
 import { jqRaw } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
-import { launchThread, threadEffort } from "../lib/launch-thread.ts";
+import { launchThread } from "../lib/launch-thread.ts";
 import { newThreadDir } from "../lib/new-thread-dir.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { repoCheckoutOf } from "../lib/repo-checkout.ts";
@@ -136,7 +136,7 @@ function main(args: string[]): void {
     // bash の $(cat …) と同じく、末尾の改行を全部落とす
     message: readFileSync(`${dir}/brief.md`, "utf8").replace(/\n+$/, ""),
     session,
-    extraArgs: ["--session-id", session],
+    resume: false,
   });
   if (terminal === null) {
     // 起動できなかった thread を一覧に残さない。消さずに .deleted/ へ移し、id を次の起動に使い直させない。止められなかった
