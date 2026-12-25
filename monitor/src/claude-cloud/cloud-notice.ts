@@ -5,8 +5,7 @@
 // 送れた知らせは <project>/notices.jsonl（中核の lib/notices.ts）にも 1 件 1 行で足し、status が後から見せる。
 // 送り方は中核の bin/pr-watch と同じ: 送り手の印（<hc from>）で包まず、目印で始まる入力にし、中核の sendToCoordinator
 // （相手が coordinator の agent であることを確かめてから、user の書きかけと混ぜずに送る）で送る。
-// 入口は拡張子の無い cloud-notice（常駐がパスを名前で起動するため）で、import されたら動く。中核の core/src/bin/cloud-notice も
-// ここを import する転送の入口（取り込む前から動いている常駐が、そのパスを起動し続けるため）。
+// 入口は拡張子の無い cloud-notice（常駐がパスを名前で起動するため）で、import されたら動く。
 //
 // usage: cloud-notice <project のフォルダ> [<知らせの 1 件>...]
 // 終了コード: 送った・送るものが無い 0、送れずに残した 1、残すこともできなかった 2。常駐（common.ts の
