@@ -1,4 +1,4 @@
-// host の層（src/lib/host.ts）。偽の hc を PATH の先頭に置き、渡す引数・終了コード 3 の扱い・hostTerminals の形・hc events の
+// host の hc 版（src/herdr/host.ts）。偽の hc を PATH の先頭に置き、渡す引数・終了コード 3 の扱い・hostTerminals の形・hc events の
 // 読み替えを確かめる。bin のコマンドを通した呼ばれ方は tests/run.sh の偽物の hc（stubs/hc）で確かめる
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import {
-  applyHcMessage,
-  hcEventsReader,
+import host, { applyHcMessage, hcEventsReader, listTerminal } from "../src/herdr/host.ts";
+
+const {
   HOST_SESSION_LABEL,
   hostAttach,
   hostEvents,
@@ -20,8 +20,6 @@ import {
   hostKill,
   hostKillCaptured,
   hostLaunch,
-  hostList,
-  hostRemove,
   hostRunChild,
   hostScreen,
   hostSelf,
@@ -31,8 +29,7 @@ import {
   hostStatus,
   hostTerminals,
   hostWait,
-  listTerminal,
-} from "../src/lib/host.ts";
+} = host;
 
 // 偽の hc。呼ばれた引数をタブ区切りの 1 行で log に足し、HC_TERMINAL_ID を env に足す。応答は $FAKE_HC の下のファイルで決める:
 //   get-<terminal>.json  hc get の stdout。無ければ not_found を出して 3 で終わる（exit-get があれば exit-get に従う）
@@ -140,10 +137,8 @@ test("各関数は決まった引数で hc を呼ぶ", () => {
   hostRunChild("/work", ["watch", "p"]);
   hostRunChild("/work", ["watch", "p"], true);
   hostFind("s-1");
-  hostList();
   hostAttach("t1");
   hostKill("t1");
-  hostRemove("t1");
   hostShowReport("t1", "done", "2026-01-01T00:00:00Z");
   hostShowReport("t1");
   assert.deepEqual(calls(), [
@@ -157,10 +152,8 @@ test("各関数は決まった引数で hc を呼ぶ", () => {
     ["run", "--bg", "--no-notify", "--json", "--cwd", "/work", "--", "watch", "p"],
     ["run", "--bg", "--rm", "--no-notify", "--json", "--cwd", "/work", "--", "watch", "p"],
     ["ls", "--json", "--label", "thread.session=s-1"],
-    ["ls", "--json"],
     ["attach", "t1"],
     ["kill", "t1"],
-    ["rm", "t1"],
     ["label", "t1", "report=done", "report.at=2026-01-01T00:00:00Z"],
     ["label", "t1", "report=", "report.at="],
   ]);
@@ -168,10 +161,10 @@ test("各関数は決まった引数で hc を呼ぶ", () => {
 
 test("hostKill は stdout に ignore を渡すと hc の出力を捨て、渡さなければ通す", () => {
   put("out-kill", '{"ok":true}\n');
-  const host = fileURLToPath(new URL("../src/lib/host.ts", import.meta.url));
+  const path = fileURLToPath(new URL("../src/herdr/host.ts", import.meta.url));
   // hc の stdout は呼び出し元の stdout に出るので、子のプロセスで呼んで子の stdout を見る
   const killOutput = (args: string) => {
-    writeFileSync(join(fake, "kill.ts"), `import { hostKill } from ${JSON.stringify(host)};\nhostKill(${args});\n`);
+    writeFileSync(join(fake, "kill.ts"), `import host from ${JSON.stringify(path)};\nhost.hostKill(${args});\n`);
     return execFileSync(process.execPath, [join(fake, "kill.ts")], { encoding: "utf8" });
   };
   assert.equal(killOutput('"t1", "ignore"'), "");
@@ -182,12 +175,12 @@ test("hostKillCaptured・hostRemoveCaptured は hc の出力を呼び出し元�
   put("out-kill", '{"address":"t1","state":"finished"}\n');
   put("out-rm", '{"error":{"kind":"still_running"}}\n');
   put("exit-rm", "1");
-  const host = fileURLToPath(new URL("../src/lib/host.ts", import.meta.url));
+  const path = fileURLToPath(new URL("../src/herdr/host.ts", import.meta.url));
   // 子のプロセスで呼び、子の stdout に hc の出力が出ていないことと、返した値を見る
   writeFileSync(
     join(fake, "captured.ts"),
-    `import { hostKillCaptured, hostRemoveCaptured } from ${JSON.stringify(host)};\n` +
-      `process.stderr.write(JSON.stringify([hostKillCaptured("t1"), hostRemoveCaptured("t1")]));\n`,
+    `import host from ${JSON.stringify(path)};\n` +
+      `process.stderr.write(JSON.stringify([host.hostKillCaptured("t1"), host.hostRemoveCaptured("t1")]));\n`,
   );
   const child = spawnSync(process.execPath, [join(fake, "captured.ts")], { encoding: "utf8" });
   assert.equal(child.stdout, "");
@@ -239,12 +232,9 @@ test("hostLaunch は番号を返し、失敗したら hc の出力を返す", ()
   assert.deepEqual(hostLaunch("/w", "s", ["claude"]), { ok: false, output: '{"error":{"kind":"unavailable"}}' });
 });
 
-test("hostFind・hostList は動いている terminal を返し、hostList は空の出力を 1 つも無いと読まずに失敗する", () => {
+test("hostFind は印の付いた terminal を返す", () => {
   put("out-ls", JSON.stringify({ terminals: [{ address: "t1", cwd: "/a", state: "live" }, { address: "t2", state: "finished" }, { address: "t3", state: "live" }] }));
   assert.deepEqual(hostFind("s"), { ok: true, addresses: ["t1", "t2", "t3"] });
-  assert.deepEqual(hostList(), { ok: true, terminals: [{ address: "t1", cwd: "/a" }, { address: "t3", cwd: "" }] });
-  put("out-ls", "");
-  assert.equal(hostList().ok, false);
 });
 
 test("hostTerminals は渡した terminal のうち一覧にあるものだけを読み、読む間に無くなったもの（3）は飛ばして一覧の形で返す", async () => {
@@ -281,11 +271,11 @@ test("hostTerminals は hc が失敗したら、hc の stderr を理由に返す
 test("hostTerminals はうまくいったとき、hc の stderr をどこにも出さない", () => {
   put("out-ls", JSON.stringify({ terminals: [] }));
   put("err-ls", "warning: 古い設定\n");
-  const host = fileURLToPath(new URL("../src/lib/host.ts", import.meta.url));
+  const path = fileURLToPath(new URL("../src/herdr/host.ts", import.meta.url));
   // hc の stderr を受け継ぐと子の stderr に出るので、子のプロセスで呼んで子の stderr を見る
   writeFileSync(
     join(fake, "terminals.ts"),
-    `import { hostTerminals } from ${JSON.stringify(host)};\nprocess.stdout.write(JSON.stringify(await hostTerminals(["t1"], 10000)));\n`,
+    `import host from ${JSON.stringify(path)};\nprocess.stdout.write(JSON.stringify(await host.hostTerminals(["t1"], 10000)));\n`,
   );
   const child = spawnSync(process.execPath, [join(fake, "terminals.ts")], { encoding: "utf8" });
   assert.equal(child.stderr, "");

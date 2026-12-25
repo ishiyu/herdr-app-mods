@@ -70,3 +70,10 @@ test("登録ファイルが読めない・配列でない・空・module が文�
   assert.throws(() => loadRegistered(path), (e: Error) => e.message.startsWith(`登録ファイル ${join(dir, "things.json")} を読めません: `));
   assert.throws(() => loadRegistered(relative(REPO_ROOT, join(dir, "missing.json"))), (e: Error) => e.message.includes("missing.json を読めません: "));
 });
+
+test("中核の host の登録ファイルは、先頭の実装が読める", () => {
+  const entries = registeredEntries("host/hosts.json");
+  assert.ok(entries.length > 0);
+  const driver = loadRegistered<{ hostSelf: unknown }>("host/hosts.json");
+  assert.equal(typeof driver.hostSelf, "function");
+});

@@ -1,0 +1,14 @@
+{
+  // 実装が import する中核のファイル（core/src/lib/host.ts の型など）は、tsc が import を辿ってこの設定で検査する。
+  // 中核と同じ strict の設定にそろえる
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "module": "nodenext",
+    "target": "esnext",
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "tests/*.test.ts"]
+}

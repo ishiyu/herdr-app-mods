@@ -218,7 +218,7 @@ test("フォルダを組み立てて読むものは、その下のファイル�
   assert.deepEqual(run(["core/src/prompts/commands/relay.md"]).tests, ["test_message_sends", "test_open_makes_project"]);
 });
 
-test("偽物・選び方・workflow・herdr-mod/・package.json を変えたら全件", () => {
+test("偽物・選び方・workflow・herdr-mod/・host/・package.json を変えたら全件", () => {
   for (const path of [
     "core/tests/stubs/hc",
     "core/tests/select-tests.ts",
@@ -226,6 +226,9 @@ test("偽物・選び方・workflow・herdr-mod/・package.json を変えたら�
     // Herdr の画面の側は bin/open などが組み立てたパスで呼ぶので、名前の参照では拾えない
     "herdr-mod/src/bin/open-list",
     "herdr-mod/src/mod.json",
+    // 中核は host/hosts.json の登録から host の実装を読み込むので、名前の参照では拾えない
+    "host/hosts.json",
+    "host/src/herdr/host.ts",
     // node・bun・pnpm の版
     "package.json",
   ]) {
