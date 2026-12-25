@@ -7439,6 +7439,18 @@ test_handoff_starts_helper_after_progress() {
   [[ "$out" == *"「引き継ぎ中なので /clear の後に扱います」とだけ返してください"* ]] || ng "/clear までに届いた報告の扱いが出力に無い: $out"
 }
 
+# 補助を起動できなければ clear せずに失敗し、理由が host の出力にあることを host の名前で伝える
+test_handoff_fails_when_helper_cannot_start() {
+  open_project 2>/dev/null
+  coordinator_alive
+  write_progress
+  touch "$STUB_STATE/run-fails"
+  : > "$STUB_LOG"
+  fails handoff_as t100 "$PROJECT"
+  [[ "$ERR" == *"引き継ぎの補助を起動できませんでした（理由は上の hc の出力）。clear はしていません"* ]] || ng "起動できない理由が出ていない: $ERR"
+  not_logged '"send"'
+}
+
 test_handoff_refuses_without_fresh_progress() {
   open_project 2>/dev/null
   coordinator_alive

@@ -305,7 +305,7 @@ async function main(args: string[]): Promise<void> {
   // 終了の知らせは coordinator の入力に入らない（入ると clear の後の会話に混ざる）
   // 補助は coordinator の claude が終わっても残る（terminal の program はシェルのまま）が、/exit を打った後に自分で終わる
   const helper = [`${MOD_DIR}/bin/handoff`, "--after-turn", project, ownTerminal, ...(exitMode ? ["--exit"] : [])];
-  if (!hostRunChild(project, helper, true).ok) reject("引き継ぎの補助を起動できませんでした（理由は上の ${hostName()} の出力）。clear はしていません");
+  if (!hostRunChild(project, helper, true).ok) reject(`引き継ぎの補助を起動できませんでした（理由は上の ${hostName()} の出力）。clear はしていません`);
   if (exitMode) {
     console.log(
       `このターンが終わったら、終わった thread の片付けを待ってから /exit で claude を終えます（片付けの結果は progress の末尾に足し、開き直した会話が読みます）。ほかの作業を始めずに、開き直すときに打つコマンド ${reopenCommand(basename(project), coordinatorBinOf(project))} を user に伝えてターンを終えてください。/exit までに thread の報告が届いたら、「引き継ぎ中なので、開き直した後の会話で扱います」とだけ返してください（報告は status.json に残り、開き直した会話が拾います）`,
