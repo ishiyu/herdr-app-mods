@@ -240,6 +240,14 @@ test("JSON でない・形の違う tern の出力は、理由を出して終了
   putAgents([]);
   put("out-process", "oops\n");
   assert.deepEqual(hostGet("7", "ignore"), { ok: false, code: 2 });
+  put("out-process", "null\n");
+  assert.match(
+    errorsOf(() => {
+      got = hostGet("7");
+    }),
+    /^tern process 7 --json の出力を JSON のオブジェクトとして読めません: null/,
+  );
+  assert.deepEqual(got, { ok: false, code: 2 });
 });
 
 test("hostScreen は tern capture の stdout を返し、失敗したらその終了コード", () => {

@@ -123,11 +123,15 @@ function viewOf(terminal: string, stderr: "inherit" | "ignore"): { ok: true; vie
   if (state === "live") {
     const { code, stdout } = tern(["process", terminal, "--json"], "pipe", stderr);
     if (code !== 0) return { ok: false, code };
-    let parsed: { foreground?: { argv?: unknown } | null };
+    let parsed: { foreground?: { argv?: unknown } | null } | null = null;
     try {
-      parsed = JSON.parse(stdout);
+      const value: unknown = JSON.parse(stdout);
+      if (typeof value === "object" && value !== null && !Array.isArray(value)) parsed = value;
     } catch {
-      if (stderr === "inherit") console.error(`tern process ${terminal} --json の出力を JSON として読めません: ${stdout.slice(0, 200)}`);
+      // 下で、オブジェクトでない出力と同じ失敗にする
+    }
+    if (parsed === null) {
+      if (stderr === "inherit") console.error(`tern process ${terminal} --json の出力を JSON のオブジェクトとして読めません: ${stdout.slice(0, 200)}`);
       return { ok: false, code: 2 };
     }
     foreground = parsed.foreground ? { argv: parsed.foreground.argv } : null;

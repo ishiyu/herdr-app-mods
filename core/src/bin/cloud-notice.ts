@@ -14,6 +14,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { isAgentWith, sendKeepingDraft } from "../lib/agent/agent.ts";
 import { usage } from "../lib/cli.ts";
+import { useHostOf } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { appendNotices } from "../lib/notices.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
@@ -27,6 +28,8 @@ function main(args: string[]): number {
     usage(["<project のフォルダ> [<知らせの 1 件>...]"], { exitCode: 2 });
   }
   const projectDir = resolve(args[0]);
+  // 常駐から起こされ、coordinator の terminal の環境を受け継がないので、host は project.json で決める
+  useHostOf(projectDir);
   const pendingFile = `${projectDir}/cloud-notice-pending`;
 
   const notes = [

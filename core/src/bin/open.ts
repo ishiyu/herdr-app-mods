@@ -151,7 +151,16 @@ function main(args: string[]): void {
     const recorded = jqRawOrEmpty(jqField(readProjectConfig(configFile).coordinator, "terminal"));
     const recordedHost = useHostOf(projectDir);
     if (recorded !== "" && (recordedHost !== detected || recorded !== ownTerminal)) {
-      const running = isAgentWith(recorded, `${projectDir}/coordinator-prompt.md`);
+      // 記録された host のコマンドを起動できない（その host の外で開いた。Tern の CLI は Tern の pane の外では PATH に無いことが
+      // 多い）ときも、読めないときと同じく断る。開き直す先を利用者が選べるよう、記録された host の名前と理由を出す
+      let running: ReturnType<typeof isAgentWith>;
+      try {
+        running = isAgentWith(recorded, `${projectDir}/coordinator-prompt.md`);
+      } catch (e) {
+        reject(
+          `project ${a.name} の coordinator の terminal ${recorded} を、project.json に記録された host（${recordedHost}）から読めなかったので、開いていません（${(e as Error).message}）。その host の terminal の中で open をもう一度実行してください`,
+        );
+      }
       if (running === "running") {
         reject(
           `project ${a.name} の coordinator が terminal ${recorded} で動いているので、開いていません（2 つ目を開くと、報告や知らせが新しい方にしか届かなくなります）。続けるなら terminal ${recorded} に移ってください。この terminal で開くなら、terminal ${recorded} の coordinator を /pj:exit で終えてから、open をもう一度実行してください`,

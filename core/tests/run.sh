@@ -428,6 +428,18 @@ test_open_from_other_host_checks_recorded_terminal() {
   logged '["hc","get","t100"'
 }
 
+# 記録された host のコマンドを起動できない（その host の外で開いた）ときも、動いているか分からないので断り、記録された host の名前と
+# 開き直す先を示す
+test_open_refuses_when_recorded_host_cannot_run() {
+  snapshot_opened_project
+  jq '.host = "tern"' "$PROJECT/project.json" > "$T/project.json" && mv "$T/project.json" "$PROJECT/project.json"
+  cp "$PROJECT/project.json" "$T/project-before.json"
+  fails bash -c "cd '$REPO' && HC_TERMINAL_ID=t101 TERN_EXE='$T/no-tern' HOME='$T/home' '$BIN/open' demo"
+  refused_open_kept_project
+  [[ "$ERR" == *"project.json に記録された host（tern）から読めなかったので、開いていません"* ]] || ng "記録された host から読めない理由が出ていない: $ERR"
+  [[ "$ERR" == *"その host の terminal の中で open をもう一度実行してください"* ]] || ng "開き直す先を示していない: $ERR"
+}
+
 test_open_rejects_bad_name() {
   fails open_project "Bad_Name"
   fails open_project demo --fresh
