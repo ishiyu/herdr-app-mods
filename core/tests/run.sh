@@ -10290,6 +10290,47 @@ test_core_does_not_know_hc() {
   eq "" "$found" "Tern のコマンドを起動するか Tern の環境変数を読む中核の bash"
 }
 
+# host の実装（host/src/<名前>/）が中核を実行時に import するのは lib/host-api.ts だけにする。中核の部品のファイルを動かしたり
+# 名前を変えたりしたときに、実装が黙って壊れないように。中核の lib/host.ts からは import type {…} from で型だけを読む
+# （実行時に読むと、lib/host.ts が実装を読み込む途中で循環する）。host/tests/ は見ない（agent の実装の検査も src/ だけを見る）
+test_host_imports_core_only_through_host_api() {
+  local found file host_files=()
+  # bash 3.2 に ** が無いので find で集める
+  while IFS= read -r file; do host_files+=("$file"); done < <(find "$BIN/../../../host/src" -name '*.ts' -type f)
+  [[ " ${host_files[*]} " == *"/host/src/herdr/host.ts "* && " ${host_files[*]} " == *"/host/src/tern/host.ts "* ]] ||
+    ng "検査する host の実装に herdr/host.ts・tern/host.ts が無い: ${host_files[*]}"
+  # import {…} from が複数行にまたがるので、行ではなくファイル全体から集める
+  found="$(bun -e '
+    const { readFileSync } = require("node:fs");
+    const { dirname, resolve } = require("node:path");
+    const [core, ...files] = process.argv.slice(1).map((p) => resolve(p));
+    const api = `${core}/src/lib/host-api.ts`;
+    const forms = [
+      /\b(import|export)\s+(type\s+)?([^;"'\''`]*?)\bfrom\s*["'\'']([^"'\'']+)["'\'']/g,
+      /\bimport\s*["'\'']([^"'\'']+)["'\'']/g,
+      /\b(?:import|require)\s*\(\s*["'\'']([^"'\'']+)["'\'']\s*\)/g,
+    ];
+    let apiImports = 0;
+    for (const file of files) {
+      const code = readFileSync(file, "utf8").split("\n").filter((line) => !/^\s*\/\//.test(line)).join("\n");
+      for (const [i, form] of forms.entries()) {
+        for (const m of code.matchAll(form)) {
+          const spec = i === 0 ? m[4] : m[1];
+          if (!spec.startsWith(".")) continue;
+          const target = resolve(dirname(file), spec);
+          if (target === api) apiImports++;
+          if (!target.startsWith(`${core}/`) || target === api) continue;
+          if (i === 0 && m[1] === "import" && m[2] !== undefined && m[3].trimStart().startsWith("{")) continue;
+          console.log(`${file}: ${m[0].replace(/\s+/g, " ")}`);
+        }
+      }
+    }
+    // 正規表現が何も拾わなくなる壊れ方で、違反が無いように見えないように
+    if (apiImports === 0) console.log("lib/host-api.ts を import する host の実装が 1 つも見つからない");
+    ' "$BIN/../.." "${host_files[@]}")" || ng "host の実装の import を集められない"
+  eq "" "$found" "lib/host-api.ts のほかの中核を実行時に import する host の実装"
+}
+
 # 中核は thread と coordinator の中で動く agent（Claude Code）の実装を持たない。実装は中核の外（agent/src/claude/）に置き、中核は
 # agent/agents.json の登録から読み込む（lib/agent/agent.ts）。omp で動かすときに、中核を変えずに実装を足せば済むように。
 # 実装が中核を実行時に import するのは lib/agent-api.ts だけにする。中核の部品のファイルを動かしたときに、実装が黙って壊れないように。
