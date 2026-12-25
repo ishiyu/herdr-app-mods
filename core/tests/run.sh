@@ -9732,17 +9732,17 @@ test_pj_ls_json_lists_threads_with_tabs() {
     tabs: {"要対応": 1, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
       {id: "t002", title: "題 t002", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "許可待ち", terminal: "t902",
        status: "blocked", summary: "", report: null, question: "どちらで進めるか",
-       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n"},
+       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n", choices: []},
       {id: "t007", title: "題 t007", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t907",
-       status: "working", summary: "", report: null, question: null, questionText: null},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null},
       {id: "t001", title: "題 t001", model: "opus", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t901",
-       status: "working", summary: "", report: null, question: null, questionText: null},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null},
       {id: "t004", title: "題 t004", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "報告済み", terminal: "t904",
        status: "idle", summary: "終えた",
-       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null},
+       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null, choices: null},
       {id: "t003", title: "題 t003", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "停止", terminal: null,
        status: null, summary: "最後の報告 done: 直した",
-       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null}]}')" \
+       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null, choices: null}]}')" \
     "$(jq -Sc . <<<"$out")" "pj ls --json"
   logged '["hc","ls","--json"]'
   not_logged '"get","t905"'
@@ -9823,6 +9823,17 @@ test_pj_ls_fails_with_one_line_on_unreadable_files() {
   fails pj_ls "$PROJECT" --json
   [[ "$ERR" == "threads/ を読めません: "*"no such file or directory"* && "$ERR" != *$'\n'* ]] || ng "threads/ が無い理由: $ERR"
   not_logged '"hc"'
+}
+
+# 質問の選択肢（### A: <案の名前>）を、Luau で動く Tern のプラグインが answer.js を使わずにボタンにできるよう、判定まで済ませて出す。
+# 全角のコロンも選択肢の見出し
+test_pj_ls_json_lists_question_choices() {
+  make_project
+  pj_thread t001 t901
+  printf '# どちらで進めるか\n\n### A: 順に実装する\n\n本文\n\n### B：まとめて実装する\n' > "$PROJECT/threads/t001/question.md"
+  local out
+  out="$(pj_ls "$PROJECT" --json)" || ng "pj ls が失敗"
+  eq '[{"key":"A","name":"順に実装する"},{"key":"B","name":"まとめて実装する"}]' "$(jq -c '.threads[0].choices' <<<"$out")" "choices"
 }
 
 # status.json に欠けた項目があっても、report の項目を消さずに null で出す
