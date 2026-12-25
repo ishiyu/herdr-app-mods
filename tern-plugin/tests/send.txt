@@ -1,4 +1,4 @@
-# 回答欄から送り、pj answer が断った理由（stderr の最後の行）が出て、回答欄の文が残る。
+# 詳細の画面の回答欄から送り、pj answer が断った理由（stderr の最後の行）が出て、詳細の画面に残り、回答欄の文が残る。
 # fixture の project には coordinator が無いので、pj answer は coordinator に触らずに断る。
 #   tern plugin test <repo>/tern-plugin <repo>/tern-plugin/tests/send.txt --out <フォルダ>
 # headless の Tern では、ライトとダークの 2 回のうち片方で pj answer の終わりの知らせが届かず、「送信中…」のまま 20 秒で
@@ -8,10 +8,13 @@ ready
 run "bash \"$(git rev-parse --show-toplevel)/tern-plugin/tests/make-fixture.sh\" \"$TMPDIR/demo\" && cd \"$TMPDIR/demo/threads\""
 palette "local projects の一覧を開く"
 key Enter
-plugins expect "t002 の質問"
+plugins expect "質問のある thread"
 key Enter
+expect-node "[data-id='main.head.back']"
+expect-node "[data-id='dock.answer'].focused"
 type "日本語の答え"
 key Enter
 plugins expect "coordinator が記録にありません"
 plugins expect "日本語の答え"
+expect-node "[data-id='main.head.back']"
 shot send-failed

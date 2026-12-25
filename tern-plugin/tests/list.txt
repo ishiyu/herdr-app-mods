@@ -1,4 +1,4 @@
-# 一覧を開く・タブを切り替える・選択肢のボタンで回答欄に「A。」を入れる。
+# 一覧を開く・タブを切り替える・行を押す・Enter で詳細の画面へ・Esc と「← 一覧」で一覧の画面へ・選択肢の記号とボタンで回答欄に「A。」を入れる。
 # repo の中（直下など）を作業フォルダにして流す（シナリオのシェルはそこで始まり、git で repo の場所を知る）:
 #   tern plugin test <repo>/tern-plugin <repo>/tern-plugin/tests/list.txt --out <フォルダ>
 # 使い捨ての project は make-fixture.sh が、headless の Tern の使い捨ての TMPDIR に作る
@@ -6,22 +6,50 @@ ready
 run "bash \"$(git rev-parse --show-toplevel)/tern-plugin/tests/make-fixture.sh\" \"$TMPDIR/demo\" && cd \"$TMPDIR/demo/threads\""
 palette "local projects の一覧を開く"
 key Enter
-plugins expect "t002 の質問"
+plugins expect "質問のある thread"
+expect-node "[data-id='main.tabs']"
 shot list-open
 type "4"
 plugins expect "報告済みの thread"
 shot tab-switched
+# 質問の無い行は押すと選ぶだけで、一覧の画面に残る
+click "[data-id='main.g1.t001']"
+expect-node "[data-id='main.g1.t001'].sel"
+expect-node "[data-id='main.tabs']"
+# 質問のある行は押すと詳細の画面を開いて回答欄へ
 type "1"
-plugins expect "t002 の質問"
-# Enter で回答欄へ。空のまま Enter で送ると pj answer を呼ばずに断る
+plugins expect "質問のある thread"
+click "[data-id='main.g1.t002']"
+expect-node "[data-id='main.head.back']"
+expect-node "[data-id='dock.answer'].focused"
+key Escape
+expect-node "[data-id='main.tabs']"
+# Enter で詳細の画面を開き、回答欄へ。詳細の画面にはタブが無く、「← 一覧」と質問の本文がある
 key Enter
+expect-node "[data-id='main.head.back']"
+expect-node "[data-id='dock.answer'].focused"
+plugins expect "一覧をどこに置くかを決めたい"
+shot detail
+# 空のまま Enter で送ると pj answer を呼ばずに断る
 key Enter
 plugins expect "回答欄が空です"
+# Esc で一覧の画面に戻る
 key Escape
-# 一覧で選択肢の記号（小文字でよい）を押すと回答欄の先頭に入り、続けて補足を打てる。ボタンは先頭の記号を置き換え、補足を残す
+expect-node "[data-id='main.tabs']"
+shot back-to-list
+# 一覧で選択肢の記号（小文字でよい）を押すと、詳細の画面を開いて回答欄の先頭に入り、続けて補足を打てる。
+# ボタンは先頭の記号を置き換え、補足を残す
 type "b"
+expect-node "[data-id='main.head.back']"
+expect-node "[data-id='dock.answer'].focused"
 type "補足"
 plugins expect "B。補足"
 click "[data-id='dock.choices.choice-A']"
 plugins expect "A。補足"
 shot choice
+# 「← 一覧」で一覧の画面に戻り、同じ thread を開き直すと書きかけが戻る
+click "[data-id='main.head.back']"
+expect-node "[data-id='main.tabs']"
+key Enter
+expect-node "[data-id='dock.answer'].focused"
+plugins expect "A。補足"
