@@ -32,6 +32,7 @@ const {
 // 応答は $FAKE_TERN の下のファイルで決める。<コマンド> は最初の引数（agents wait だけは agents-wait）:
 //   hang-<コマンド>  あれば、子（/bin/sh）を起こして 60 秒待つ（tern が固まった形）。子の番号を hang-pid に書く
 //   after-hang-<コマンド>  あれば、ほかのコマンドの hang の子が hang-pid を書くまで待ってから応答する
+//   gate-<コマンド>  あれば、テストがそのファイルを消すまで待ってから応答する
 //   out-<コマンド>   そのコマンドの stdout
 //   exit-<コマンド>  あれば、理由を stderr に出して、その中身の終了コードで終わる
 // events は exit-events が無ければ、$FAKE_TERN/events を頭から流し続ける（テストが行を足す）
@@ -42,6 +43,7 @@ printf '%s\\n' "$line" >> "$FAKE_TERN/log"
 cmd="$1"
 if [[ "$1" == agents && "\${2-}" == wait ]]; then cmd=agents-wait; fi
 if [[ -f "$FAKE_TERN/after-hang-$cmd" ]]; then while [[ ! -s "$FAKE_TERN/hang-pid" ]]; do /bin/sleep 0.05; done; fi
+while [[ -f "$FAKE_TERN/gate-$cmd" ]]; do /bin/sleep 0.05; done
 if [[ -f "$FAKE_TERN/hang-$cmd" ]]; then /bin/sh -c 'echo $$ > "$1"; exec /bin/sleep 60' sh "$FAKE_TERN/hang-pid"; fi
 if [[ -f "$FAKE_TERN/out-$cmd" ]]; then cat "$FAKE_TERN/out-$cmd"; fi
 if [[ -f "$FAKE_TERN/exit-$cmd" ]]; then echo "tern $cmd failed" >&2; exit "$(cat "$FAKE_TERN/exit-$cmd")"; fi
@@ -622,6 +624,28 @@ test("hostEvents は events を受けてから ls を読み、行を当てた一
   }
   // tern events は終わらずに流すものなので、止めたら失敗の終了コード
   assert.equal((await events.done).code, 1);
+});
+
+test("hostEvents は ls を読んでいる間に届いた pane_spawned を捨てず、読み終えた後に ls をもう 1 回読む", async () => {
+  putLs([liveBlock(7)]);
+  put("gate-ls", "");
+  const seen: ListTerminal[][] = [];
+  const events = hostEvents((terminals) => seen.push(terminals));
+  const lsCalls = () => calls().filter((c) => c[0] === "ls").length;
+  try {
+    await until("最初の ls の呼び出し", () => lsCalls() === 1);
+    ternEvent({ event: "pane_spawned", pane: 9, by: 369 });
+    // 行が届いて読み直しを頼むまで待ってから、最初の ls に応答させる
+    await sleep(500);
+    putLs([liveBlock(7), liveBlock(9, "/new")]);
+    unlinkSync(join(fake, "gate-ls"));
+    await until("読み直した一覧", () =>
+      lastIs(seen, [{ address: "7", state: "live", status: null, cwd: "/work" }, { address: "9", state: "live", status: null, cwd: "/new" }]),
+    );
+    await until("ls の 2 回目", () => lsCalls() === 2);
+  } finally {
+    events.stop();
+  }
 });
 
 test("hostEvents は events が終わったら、0 でも失敗の終了コードで終え、tern の stderr を出して最後の行を理由にする", async () => {

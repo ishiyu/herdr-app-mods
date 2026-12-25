@@ -197,7 +197,8 @@ const [project, ...options] = process.argv.slice(2);
 try {
   useHostOf(project);
 } catch (e) {
-  fail((e as Error).message);
+  // JSON として読めないときの文にはファイルの名前が入らないので、一覧の失敗（project-file.ts）と同じ前置きを付ける
+  fail(`project.json を読めません: ${(e as Error).message}`);
 }
 if (options.includes("--watch")) await listForever(project);
 else await listOnce(project, options.includes("--json"));

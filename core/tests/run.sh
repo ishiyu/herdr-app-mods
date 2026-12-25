@@ -10027,7 +10027,11 @@ test_pj_ls_selects_host_of_project() {
   jq '.host = ""' "$PROJECT/project.json" > "$T/project.json" && mv "$T/project.json" "$PROJECT/project.json"
   : > "$STUB_LOG"
   fails pj_ls "$PROJECT" --json
-  eq "$PROJECT/project.json の host が空でない文字列ではありません: \"\"" "$ERR" "host を読めない理由"
+  eq "project.json を読めません: $PROJECT/project.json の host が空でない文字列ではありません: \"\"" "$ERR" "host を読めない理由"
+  not_logged '"hc"'
+  echo '{"name":' > "$PROJECT/project.json"
+  fails pj_ls "$PROJECT" --json
+  [[ "$ERR" == "project.json を読めません: "* ]] || ng "JSON として読めない project.json の理由にファイルの名前が無い: $ERR"
   not_logged '"hc"'
 }
 
