@@ -9,6 +9,8 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$(cd "$HERE/../src/bin" && pwd)"
+# クラウドのセッションの見張りの部品（monitor/monitors.json に登録した claude-cloud）。中核のテストを、登録から読む部品を通して流す
+CLOUD="$(cd "$HERE/../../monitor/src/claude-cloud" && pwd)"
 HERDR_DIR="$(cd "$HERE/../../herdr-mod/src/bin" && pwd)"
 # herdr-mod/install.sh は repo からのパスを含む形で書く。テストの選び方（select-tests.ts）は repo の直下からのパスで
 # 参照を探すので、こう書くと、install.sh が写す中核のファイル（core/src/state.js など）の変更から install.sh のテストに届く
@@ -5316,7 +5318,7 @@ test_cleanup_deleted_reports_missing_thread() {
 
 # --- クラウドのセッション: 知らせの常駐の起動（open）・知らせの送信（cloud-notice）・読む先が github の見回り（cloud-watch.mjs --once）・
 #     読む先が workers のときのマージ・close の書き込み（pr-watch）。読む先が workers の常駐の本体は、使い捨ての相手に
-#     つなぐ単体テスト（tests/cloud-watch-workers.test.mjs）で確かめる
+#     つなぐ単体テスト（monitor/tests/cloud-watch-workers.test.mjs）で確かめる
 
 # 読む先の設定（cloud-watch.conf）に行を書く
 set_cloud_watch() { # <設定の行>...
@@ -5337,7 +5339,7 @@ CLOUD_HEAD='[local-projects cloud] クラウドのセッションの知らせで
 test_open_starts_cloud_watch_by_source() {
   # open は開くたびに claude の PID が変わるので、起動の記録はその都度組み立てる
   started() {
-    logged '["hc","run","--bg","--no-notify","--json","--cwd","'"$PROJECT"'","--","'"$BIN"'/cloud-watch.mjs","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
+    logged '["hc","run","--bg","--no-notify","--json","--cwd","'"$PROJECT"'","--","'"$CLOUD"'/cloud-watch.mjs","'"$PROJECT"'","'"$(cat "$STUB_STATE/claude-pid")"'"]'
   }
   open_project 2>/dev/null
   started
@@ -5370,21 +5372,21 @@ test_open_starts_cloud_watch_by_source() {
 test_cloud_notice_keeps_pending_until_sent() {
   open_project 2>/dev/null
   : > "$STUB_LOG"
-  fails "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した"
+  fails "$CLOUD/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した"
   not_logged '"send"'
   eq "実装 #1（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "残した知らせ"
   # 知らせを渡さずに呼んでも（常駐の送り直し）、送れなければ残したまま
-  fails "$BIN/cloud-notice" "$PROJECT"
+  fails "$CLOUD/cloud-notice" "$PROJECT"
   eq "実装 #1（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "送り直しで残した知らせ"
   coordinator_alive
   touch "$STUB_STATE/send-fails"
-  fails "$BIN/cloud-notice" "$PROJECT" "実装 #2（o/r）の draft PR #5 ができて終わった"
+  fails "$CLOUD/cloud-notice" "$PROJECT" "実装 #2（o/r）の draft PR #5 ができて終わった"
   eq "実装 #1（o/r）のセッションが着手した
 実装 #2（o/r）の draft PR #5 ができて終わった" "$(cat "$PROJECT/cloud-notice-pending")" "送れなかった後の知らせ"
   [[ ! -e "$PROJECT/notices.jsonl" ]] || ng "送れなかった知らせを notices.jsonl に記録した"
   rm "$STUB_STATE/send-fails"
   : > "$STUB_LOG"
-  HC_TERMINAL_ID=t555 "$BIN/cloud-notice" "$PROJECT" || ng "送り直しが失敗"
+  HC_TERMINAL_ID=t555 "$CLOUD/cloud-notice" "$PROJECT" || ng "送り直しが失敗"
   logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した / 実装 #2（o/r）の draft PR #5 ができて終わった"'
   logged '["send-from",""]'
   [[ ! -e "$PROJECT/cloud-notice-pending" ]] || ng "送った後も残っている"
@@ -5392,7 +5394,7 @@ test_cloud_notice_keeps_pending_until_sent() {
   eq "cloud 実装 #1（o/r）のセッションが着手した
 cloud 実装 #2（o/r）の draft PR #5 ができて終わった" "$(jq -r '"\(.kind) \(.text)"' "$PROJECT/notices.jsonl")" "記録した知らせ"
   : > "$STUB_LOG"
-  "$BIN/cloud-notice" "$PROJECT" || ng "送るものが無いのに失敗"
+  "$CLOUD/cloud-notice" "$PROJECT" || ng "送るものが無いのに失敗"
   not_logged '"send"'
 }
 
@@ -5400,20 +5402,20 @@ cloud 実装 #2（o/r）の draft PR #5 ができて終わった" "$(jq -r '"\(.
 test_cloud_notice_reads_last_pending_line_without_newline() {
   open_project 2>/dev/null
   printf '%s\n%s' "実装 #1（o/r）のセッションが着手した" "実装 #2（o/r）のセッションが着手した" > "$PROJECT/cloud-notice-pending"
-  fails "$BIN/cloud-notice" "$PROJECT" "実装 #3（o/r）のセッションが着手した"
+  fails "$CLOUD/cloud-notice" "$PROJECT" "実装 #3（o/r）のセッションが着手した"
   eq "実装 #1（o/r）のセッションが着手した
 実装 #2（o/r）のセッションが着手した
 実装 #3（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "残した知らせ"
 }
 
-# 送れずに残すこともできなかった（予期しない失敗）ときは 1 ではなく 2 で終える。常駐（cloud-watch/common.ts の runCloudNotice）は
+# 送れずに残すこともできなかった（予期しない失敗）ときは 1 ではなく 2 で終える。常駐（monitor/src/claude-cloud/common.ts の runCloudNotice）は
 # 1 を「残した」と読んで知らせを作り直さないので、1 で終えると残していない知らせを失う。cloud-notice-pending がフォルダだと、
 # 読むときは飛ばし、送れずに書くときの置き換えが失敗する
 test_cloud_notice_exits_2_when_it_cannot_keep_notice() {
   open_project 2>/dev/null
   mkdir "$PROJECT/cloud-notice-pending"
   : > "$STUB_LOG"
-  "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  "$CLOUD/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
   eq 2 "$?" "残せなかったときの終了コード"
   [[ "$(cat "$T/err")" == "cloud-notice: "* ]] || ng "理由が出ていない: $(cat "$T/err")"
   not_logged '"send"'
@@ -5427,7 +5429,7 @@ test_cloud_notice_counts_as_sent_when_notices_cannot_be_recorded() {
   echo "実装 #1（o/r）のセッションが着手した" > "$PROJECT/cloud-notice-pending"
   mkdir "$PROJECT/notices.jsonl"
   : > "$STUB_LOG"
-  "$BIN/cloud-notice" "$PROJECT" "実装 #2（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  "$CLOUD/cloud-notice" "$PROJECT" "実装 #2（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
   eq 0 "$?" "記録できなかったときの終了コード"
   logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した / 実装 #2（o/r）のセッションが着手した"'
   [[ ! -e "$PROJECT/cloud-notice-pending" ]] || ng "送ったのに cloud-notice-pending に残した"
@@ -5441,10 +5443,21 @@ test_cloud_notice_counts_as_sent_when_pending_cannot_be_removed() {
   coordinator_alive
   mkdir "$PROJECT/cloud-notice-pending"
   : > "$STUB_LOG"
-  "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
+  "$CLOUD/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> "$T/err" > /dev/null
   eq 0 "$?" "送った後に消せなかったときの終了コード"
   logged '"send","t100","'"$CLOUD_HEAD"'実装 #1（o/r）のセッションが着手した"'
   [[ "$(cat "$T/err")" == *"送りましたが"*"消せませんでした"* ]] || ng "理由が出ていない: $(cat "$T/err")"
+}
+
+# 中核の bin/cloud-notice は monitor/src/claude-cloud/cloud-notice.ts への転送の入口。取り込む前に起動した常駐はこのパスを
+# 起動し続けるので、送れなければ同じく cloud-notice-pending に残し、常駐が「残した」と読む 1 で終える
+test_cloud_notice_forwarder_keeps_pending() {
+  open_project 2>/dev/null
+  : > "$STUB_LOG"
+  "$BIN/cloud-notice" "$PROJECT" "実装 #1（o/r）のセッションが着手した" 2> /dev/null > /dev/null
+  eq 1 "$?" "転送の入口で送れなかったときの終了コード"
+  not_logged '"send"'
+  eq "実装 #1（o/r）のセッションが着手した" "$(cat "$PROJECT/cloud-notice-pending")" "転送の入口で残した知らせ"
 }
 
 # thread の外の PR のマージ・close を Workers の issue の表に書く。トークンは引数に載せない。書けなければ残して次に書き直し、
@@ -5522,7 +5535,7 @@ test_pr_watch_skips_cloud_hub_without_config() {
 
 # 読む先が github の常駐を 1 回だけ見回らせる。偽の gh（stubs/gh の gh-rest.json）を PATH から使わせる
 cloud_once() {
-  "$BIN/cloud-watch.mjs" --once "$PROJECT"
+  "$CLOUD/cloud-watch.mjs" --once "$PROJECT"
 }
 # <分> 分前の時刻（ISO 8601、UTC）
 iso_ago() { # <分>
@@ -5711,7 +5724,7 @@ test_cloud_watch_rejects_bad_config() {
   set_cloud_watch SOURCE=workers
   fails cloud_once
   [[ "$ERR" == *"--once は読む先が github のときだけ"* ]] || ng "理由が違う: $ERR"
-  fails "$BIN/cloud-watch.mjs" "$PROJECT"
+  fails "$CLOUD/cloud-watch.mjs" "$PROJECT"
   [[ "$ERR" == *"usage:"* ]] || ng "引数の誤りを出していない: $ERR"
   eq 0 "$(gh_calls)" "gh の回数"
 }
@@ -10194,7 +10207,7 @@ test_core_has_no_agent_implementation() {
   for file in lib/agent/agent.ts lib/agent-api.ts lib/host.ts; do
     [[ " ${ts_files[*]} " == *" $BIN/../$file "* ]] || ng "検査する TS のファイルに $file が無い: ${ts_files[*]}"
   done
-  found="$(grep -nE 'agent/src/' "${ts_files[@]}" "$BIN"/../cloud-watch/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  found="$(grep -nE 'agent/src/' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "agent の実装を参照する中核の TS"
   [[ ! -e "$BIN/../lib/agent/claude-code" ]] || ng "中核に agent の実装の置き場 lib/agent/claude-code が残っている"
   # 会話の記録・設定フォルダ・hook の入力の知識
@@ -10259,35 +10272,91 @@ test_core_has_no_agent_implementation() {
   eq "" "$found" "lib/agent-api.ts のほかの中核を実行時に import する agent の実装"
 }
 
+# 中核は claude.ai のクラウドのセッションの知識を持たない。見張りの部品は中核の外（monitor/src/claude-cloud/）に置き、中核は
+# monitor/monitors.json の登録から読み込む（lib/monitor.ts）。部品が中核を実行時に import するのは lib/monitor-api.ts だけにする。
+# 中核の部品のファイルを動かしたときに、部品が黙って壊れないように。コメントの行は数えない（中核のコメントは部品の置き場を指す）
+test_core_has_no_cloud_monitor() {
+  local found file ts_files=() monitor_files=() leftovers=()
+  # bash 3.2 に ** が無いので find で集める
+  while IFS= read -r file; do ts_files+=("$file"); done < <(find "$BIN" -maxdepth 1 -name '*.ts' -type f; find "$BIN/../lib" -name '*.ts' -type f)
+  for file in open.ts pr-watch.ts ../lib/monitor.ts ../lib/monitor-api.ts; do
+    [[ " ${ts_files[*]} " == *" $BIN/$file "* ]] || ng "検査する TS のファイルに $file が無い: ${ts_files[*]}"
+  done
+  found="$(grep -nE 'cloud-watch|cloudHub|CLOUD_HUB|cloud-notice|cloud-session-hub' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+  eq "" "$found" "中核の TS にあるクラウドのセッションの知識"
+  [[ ! -e "$BIN/../cloud-watch" ]] || ng "中核にクラウドのセッションの常駐の置き場 cloud-watch/ が残っている"
+  # bin/cloud-notice だけは除く。取り込む前に起動した常駐が知らせのたびにこのパスを起動するので、monitor/src/claude-cloud/ の
+  # cloud-notice.ts へ転送する入口として、全部の coordinator を開き直すまで残す（test_cloud_notice_forwarder_keeps_pending）
+  for file in "$BIN"/cloud-*; do
+    [[ -e "$file" && "$file" != "$BIN/cloud-notice" ]] && leftovers+=("$file")
+  done
+  eq "" "${leftovers[*]:-}" "中核の bin/ に残ったクラウドのセッションのファイル"
+  # 監視の部品が import する中核のファイル。import {…} from が複数行にまたがるので、行ではなくファイル全体から集める。
+  # 許すのは lib/monitor-api.ts と、型だけを読む import type {…} from（実行時に読まない）
+  while IFS= read -r file; do monitor_files+=("$file"); done < <(find "$BIN/../../../monitor/src" -name '*.ts' -type f)
+  [[ " ${monitor_files[*]} " == *"/monitor/src/claude-cloud/monitor.ts "* && " ${monitor_files[*]} " == *"/monitor/src/claude-cloud/cloud-notice.ts "* ]] ||
+    ng "検査する監視の部品に monitor.ts・cloud-notice.ts が無い: ${monitor_files[*]}"
+  found="$(bun -e '
+    const { readFileSync } = require("node:fs");
+    const { dirname, resolve } = require("node:path");
+    const [core, ...files] = process.argv.slice(1).map((p) => resolve(p));
+    const api = `${core}/src/lib/monitor-api.ts`;
+    const forms = [
+      /\b(import|export)\s+(type\s+)?([^;"'\''`]*?)\bfrom\s*["'\'']([^"'\'']+)["'\'']/g,
+      /\bimport\s*["'\'']([^"'\'']+)["'\'']/g,
+      /\b(?:import|require)\s*\(\s*["'\'']([^"'\'']+)["'\'']\s*\)/g,
+    ];
+    let apiImports = 0;
+    for (const file of files) {
+      const code = readFileSync(file, "utf8").split("\n").filter((line) => !/^\s*\/\//.test(line)).join("\n");
+      for (const [i, form] of forms.entries()) {
+        for (const m of code.matchAll(form)) {
+          const spec = i === 0 ? m[4] : m[1];
+          if (!spec.startsWith(".")) continue;
+          const target = resolve(dirname(file), spec);
+          if (target === api) apiImports++;
+          if (!target.startsWith(`${core}/`) || target === api) continue;
+          if (i === 0 && m[1] === "import" && m[2] !== undefined && m[3].trimStart().startsWith("{")) continue;
+          console.log(`${file}: ${m[0].replace(/\s+/g, " ")}`);
+        }
+      }
+    }
+    // 正規表現が何も拾わなくなる壊れ方で、違反が無いように見えないように
+    if (apiImports === 0) console.log("lib/monitor-api.ts を import する監視の部品が 1 つも見つからない");
+    ' "$BIN/../.." "${monitor_files[@]}")" || ng "監視の部品の import を集められない"
+  eq "" "$found" "lib/monitor-api.ts のほかの中核を実行時に import する監視の部品"
+}
+
 # --- TS のコマンドの共通の部品（lib/cli.ts の usage・reject と、lib/project-config.ts の isFileOrThrow）
 
 # 引数なしで呼んだときの usage の文字と終了コードは、部品を lib/cli.ts にまとめる前（6320be5）と同じ。
 # resend-reports だけは終了コードが 2（呼び出し元の watch・report は終了コードを見ない）
 test_ts_commands_keep_usage_text_and_exit_code() {
-  local name expected code
-  while IFS="@" read -r name code expected; do
-    "$BIN/$name" 2> "$T/err" > /dev/null
+  local command name expected code
+  while IFS="@" read -r command code expected; do
+    name="${command##*/}"
+    "$command" 2> "$T/err" > /dev/null
     eq "$code" "$?" "$name の usage の終了コード"
     eq "$(printf '%b' "$expected")" "$(cat "$T/err")" "$name の usage"
   done <<EOF
-describe@1@usage: $BIN/describe <project のフォルダ> <何を扱う project かを 1 行で>\n       $BIN/describe <project のフォルダ> --clear
-umbrella@1@usage: $BIN/umbrella <project のフォルダ> <owner/repo#番号 | issue の URL>\n       $BIN/umbrella <project のフォルダ> --clear
-connectors@1@usage: $BIN/connectors <project のフォルダ> [on | off]
-ask@1@usage: $BIN/ask <project のフォルダ> <題名> <質問のファイル>
-close-question@1@usage: $BIN/close-question <project のフォルダ> <thread の id> (<結末> | --answer <thread に送った本文>)
-memory@1@usage: $BIN/memory <project のフォルダ> (archive <名前>... | summary <名前> <新しい要約>... | apply (all | <番号> | <番号>-<番号>)... [--except <番号>...] | apply none | check | long)
-next-actions@1@usage: $BIN/next-actions <project のフォルダ>
-report@1@usage: $BIN/report <done|blocked|needs-you|waiting> <要約> [--within <分>] [--detail-file <Markdown のファイル>]\n  --within は waiting のときだけ必須（完了見込みまでの分数）\n  --detail-file は done のときは必須（見出し「確認した根拠」「前提との食い違い」の欄が要る）
-projects@1@usage: $BIN/projects <自分の project のフォルダ>
-thread-count@1@usage: $BIN/thread-count <自分の project のフォルダ> [日数（1〜366。既定 14）]
-resend-reports@2@usage: $BIN/resend-reports <project のフォルダ> [<thread の id>]
-overview@1@usage: $BIN/overview <project のフォルダ>
-umbrella-status@1@usage: $BIN/umbrella-status <project のフォルダ>
-message@1@usage: $BIN/message <project のフォルダ> <thread の id> [--chrome] (<本文> | --file <本文のファイル>)
-relay@1@usage: $BIN/relay <送り元の project のフォルダ> <送り先の project のフォルダ> (<本文> | --file <本文のファイル>) [--attach <ファイルかフォルダの絶対パス>]...
-relay-received@1@usage: $BIN/relay-received <自分の project のフォルダ> <送り元の project のフォルダ> <回送 id> <何の依頼として受け取り、どう進めるかを 1 行で>
-cloud-notice@2@usage: $BIN/cloud-notice <project のフォルダ> [<知らせの 1 件>...]
-cleanup@1@usage: $BIN/cleanup <project のフォルダ> [<thread の id>...]\n       $BIN/cleanup <project のフォルダ> --verbose\n       $BIN/cleanup <project のフォルダ> --merged\n       $BIN/cleanup <project のフォルダ> --discard-unmerged <thread の id>...\n       $BIN/cleanup <project のフォルダ> --deleted [<thread の id>...]
+$BIN/describe@1@usage: $BIN/describe <project のフォルダ> <何を扱う project かを 1 行で>\n       $BIN/describe <project のフォルダ> --clear
+$BIN/umbrella@1@usage: $BIN/umbrella <project のフォルダ> <owner/repo#番号 | issue の URL>\n       $BIN/umbrella <project のフォルダ> --clear
+$BIN/connectors@1@usage: $BIN/connectors <project のフォルダ> [on | off]
+$BIN/ask@1@usage: $BIN/ask <project のフォルダ> <題名> <質問のファイル>
+$BIN/close-question@1@usage: $BIN/close-question <project のフォルダ> <thread の id> (<結末> | --answer <thread に送った本文>)
+$BIN/memory@1@usage: $BIN/memory <project のフォルダ> (archive <名前>... | summary <名前> <新しい要約>... | apply (all | <番号> | <番号>-<番号>)... [--except <番号>...] | apply none | check | long)
+$BIN/next-actions@1@usage: $BIN/next-actions <project のフォルダ>
+$BIN/report@1@usage: $BIN/report <done|blocked|needs-you|waiting> <要約> [--within <分>] [--detail-file <Markdown のファイル>]\n  --within は waiting のときだけ必須（完了見込みまでの分数）\n  --detail-file は done のときは必須（見出し「確認した根拠」「前提との食い違い」の欄が要る）
+$BIN/projects@1@usage: $BIN/projects <自分の project のフォルダ>
+$BIN/thread-count@1@usage: $BIN/thread-count <自分の project のフォルダ> [日数（1〜366。既定 14）]
+$BIN/resend-reports@2@usage: $BIN/resend-reports <project のフォルダ> [<thread の id>]
+$BIN/overview@1@usage: $BIN/overview <project のフォルダ>
+$BIN/umbrella-status@1@usage: $BIN/umbrella-status <project のフォルダ>
+$BIN/message@1@usage: $BIN/message <project のフォルダ> <thread の id> [--chrome] (<本文> | --file <本文のファイル>)
+$BIN/relay@1@usage: $BIN/relay <送り元の project のフォルダ> <送り先の project のフォルダ> (<本文> | --file <本文のファイル>) [--attach <ファイルかフォルダの絶対パス>]...
+$BIN/relay-received@1@usage: $BIN/relay-received <自分の project のフォルダ> <送り元の project のフォルダ> <回送 id> <何の依頼として受け取り、どう進めるかを 1 行で>
+$CLOUD/cloud-notice@2@usage: $CLOUD/cloud-notice <project のフォルダ> [<知らせの 1 件>...]
+$BIN/cleanup@1@usage: $BIN/cleanup <project のフォルダ> [<thread の id>...]\n       $BIN/cleanup <project のフォルダ> --verbose\n       $BIN/cleanup <project のフォルダ> --merged\n       $BIN/cleanup <project のフォルダ> --discard-unmerged <thread の id>...\n       $BIN/cleanup <project のフォルダ> --deleted [<thread の id>...]
 EOF
 }
 
@@ -10302,13 +10371,14 @@ test_ts_commands_report_unreadable_project_json_in_one_line() {
   # 権限を戻さないと、setup の後始末（rm -rf）がフォルダの中を消せない
   trap 'chmod 755 "$T/locked"; rm -rf "$T"' EXIT
   local args argv name code lines
-  for args in "describe|1|説明" "umbrella|1|me/demo#1" "connectors|1" "ask|1|題名|$T/question.md" "close-question|1|t001|結末" \
-    "memory|1|check" "next-actions|1" "overview|1" "umbrella-status|1" "projects|1" "thread-count|1" "resend-reports|1" \
-    "message|1|t001|本文" "relay|1|$T|本文" "relay-received|1|$T|20261113T053012Z|進めます" "cloud-notice|2"; do
+  for args in "$BIN/describe|1|説明" "$BIN/umbrella|1|me/demo#1" "$BIN/connectors|1" "$BIN/ask|1|題名|$T/question.md" \
+    "$BIN/close-question|1|t001|結末" "$BIN/memory|1|check" "$BIN/next-actions|1" "$BIN/overview|1" "$BIN/umbrella-status|1" \
+    "$BIN/projects|1" "$BIN/thread-count|1" "$BIN/resend-reports|1" "$BIN/message|1|t001|本文" "$BIN/relay|1|$T|本文" \
+    "$BIN/relay-received|1|$T|20261113T053012Z|進めます" "$CLOUD/cloud-notice|2"; do
     IFS='|' read -ra argv <<< "$args"
-    name="${argv[0]}"
+    name="${argv[0]##*/}"
     code="${argv[1]}"
-    "$BIN/$name" "$locked" "${argv[@]:2}" 2> "$T/err" > /dev/null
+    "${argv[0]}" "$locked" "${argv[@]:2}" 2> "$T/err" > /dev/null
     eq "$code" "$?" "$name の終了コード"
     lines="$(wc -l < "$T/err" | tr -d ' ')"
     eq 1 "$lines" "$name の stderr の行数（$(cat "$T/err")）"

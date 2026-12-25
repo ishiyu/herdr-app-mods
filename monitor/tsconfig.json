@@ -1,0 +1,14 @@
+{
+  // 監視の部品が import する中核のファイル（core/src/lib/monitor.ts の型・core/src/lib/monitor-api.ts など）は、tsc が import を辿って
+  // この設定で検査する。中核と同じ strict の設定にそろえる
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "module": "nodenext",
+    "target": "esnext",
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "tests/*.test.ts"]
+}

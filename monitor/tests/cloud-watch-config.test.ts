@@ -1,12 +1,12 @@
-// クラウドのセッションの知らせの常駐の読む先と Workers の URL の設定（src/lib/cloud-watch-config.ts）。open がこれで常駐を
-// 起動するかを決める振る舞いは tests/run.sh の test_open_starts_cloud_watch_by_source、pr-watch が Workers に書くかは
+// クラウドのセッションの知らせの常駐の読む先と Workers の URL の設定（src/claude-cloud/cloud-watch-config.ts）。open がこれで常駐を
+// 起動するかを決める振る舞いは core/tests/run.sh の test_open_starts_cloud_watch_by_source、pr-watch が Workers に書くかは
 // test_pr_watch_*_cloud_hub*
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cloudHubConfigFile, cloudHubUrl, cloudWatchConfigFile, cloudWatchSource } from "../src/lib/cloud-watch-config.ts";
+import { cloudHubConfigFile, cloudHubUrl, cloudWatchConfigFile, cloudWatchSource } from "../src/claude-cloud/cloud-watch-config.ts";
 
 const saved = { XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, HOME: process.env.HOME };
 let t = "";
@@ -79,7 +79,7 @@ test("値が github・workers でなければ、設定のパスと値を出し�
   ]);
 });
 
-// pr-watch は、常駐だけが使う判定の時間（cloud-watch/common.ts の readWatchConfig）の誤りでは、Workers への書き込みをやめない
+// pr-watch は、常駐だけが使う判定の時間（claude-cloud/common.ts の readWatchConfig）の誤りでは、Workers への書き込みをやめない
 test("同じファイルの判定の時間の誤りでは、読む先は決まる", () => {
   writeConfig(cloudWatchConfigFile(), "SOURCE=workers\nNO_START_MIN=abc\n");
   assert.equal(cloudWatchSource(), "workers");

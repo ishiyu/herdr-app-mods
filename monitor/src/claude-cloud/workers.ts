@@ -4,7 +4,7 @@
 // 拾う出来事: project の cloud-sessions.jsonl にあるセッションの出来事だけ。ほかの project や、人が claude.ai の画面から動かした
 // セッションの出来事は拾わない（Workers の一覧には残る）。
 // 知らせる段は started・done・stopped・died・skipped・overdue-…（Workers のタイマー）。progress（タイマーの材料）、fired（coordinator が
-// 自分で呼んだ）、merged・closed（bin/pr-watch が知らせる）は知らせない。拾った出来事は BATCH_SEC 秒まとめて bin/cloud-notice に渡す
+// 自分で呼んだ）、merged・closed（中核の bin/pr-watch が知らせる）は知らせない。拾った出来事は BATCH_SEC 秒まとめて cloud-notice に渡す
 // （1 回の送信が coordinator の 1 ターンになるため）。coordinator に送れなければ cloud-notice が残し、PING_SEC ごとに送り直させる。
 //
 // 取りこぼしを埋める: Workers は出来事に通し番号（seq）を振る。処理した seq を project の cloud-cursor に書き、つなぐたびに、
@@ -17,12 +17,12 @@
 // テキストで送る。つなぎ直しは 1 秒から倍々で最大 BACKOFF_MAX_SEC 秒まで待つ。
 //
 // URL は ~/.config/cloud-session-hub/config の URL= の行、トークンは Keychain のサービス名 cloud-session-hub（読み方は
-// lib/cloud-watch-config.ts）。npm の依存は持たない（組み込みの WebSocket と fetch だけ）。
+// cloud-watch-config.ts）。npm の依存は持たない（組み込みの WebSocket と fetch だけ）。
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
-import { CLOUD_HUB_KEYCHAIN, cloudHubConfigFile, cloudHubUrl } from "../lib/cloud-watch-config.ts";
+import { CHILD_MAX_BUFFER, spawnFailure } from "../../../core/src/lib/monitor-api.ts";
+import { CLOUD_HUB_KEYCHAIN, cloudHubConfigFile, cloudHubUrl } from "./cloud-watch-config.ts";
 import { capNotes, log, readSessions, runCloudNotice, writeAtomic } from "./common.ts";
 
 // ping の間隔と、pong を待つ上限（秒）。60 秒ごとの ping は 1 本で 1 日 1,440 要求で、Workers Free の 1 日 10 万に収まる
