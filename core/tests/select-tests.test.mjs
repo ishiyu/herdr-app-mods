@@ -66,7 +66,7 @@ for name in $(declare -F | grep test_); do setup && "$name"; done
 `;
 
 const lib = `# 共通
-source "\${BASH_SOURCE[0]%/*}/_host.sh"
+shopt -s extglob
 PINNED=opus
 
 quote_it() { printf '%q' "$1"; }
@@ -209,8 +209,8 @@ test("_lib.sh の関数と変数を変えたら、それを使うスクリプト
   assert.deepEqual(run([LIB], { [LIB]: { diff: varDiff, oldText: lib } }).tests, ["test_message_sends"]);
 });
 
-test("_lib.sh の関数の外のコード（source など）を変えたら全件", () => {
-  const diff = oneLineDiff(LIB, 2, 'source "${BASH_SOURCE[0]%/*}/_host.sh"', "source x");
+test("_lib.sh の関数の外のコード（shopt など）を変えたら全件", () => {
+  const diff = oneLineDiff(LIB, 2, "shopt -s extglob", "shopt -s nullglob");
   assert.equal(run([LIB], { [LIB]: { diff, oldText: lib } }).mode, "all");
 });
 
