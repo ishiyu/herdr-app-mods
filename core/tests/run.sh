@@ -10203,12 +10203,9 @@ test_core_has_no_agent_implementation() {
   # 画面の入力欄の読み方・書きかけの退避のキー・前面のプログラムが claude かの判定
   found="$(grep -nE '"ctrl\+s"|❯|[!=]== "claude"' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核にある Claude Code の画面とキーの知識"
-  # thread と coordinator の起動の引数・--settings・hook の登録
-  found="$(grep -nE "[\"'\`]claude[\"'\`]|\"--settings\"|\"--resume\"|\"--session-id\"|\"--continue\"|--append-system-prompt|UserPromptSubmit|SessionStart|PINNED_OPUS|UNUSED_TOOLS|ANTHROPIC_|\"--effort\"|--plugin-dir|disableClaudeAiConnectors|autoMemoryEnabled|promptSuggestionEnabled" "${ts_files[@]}" |
-    grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' |
-    # cleanup.ts（要約）と next-actions.ts は、local projects の道具が Claude Code を 1 回だけ呼ぶ claude -p（と plugin list）。
-    # thread を別の agent で動かしても Claude Code のまま使うので、agent の実装に入れない
-    grep -vE '^[^:]*/(cleanup|next-actions)\.ts:' || true)"
+  # thread と coordinator の起動の引数・--settings・hook の登録と、要約・次の一手の claude -p の引数
+  found="$(grep -nE "[\"'\`]claude[\"'\`]|\"--settings\"|\"--resume\"|\"--session-id\"|\"--continue\"|--append-system-prompt|UserPromptSubmit|SessionStart|PINNED_OPUS|UNUSED_TOOLS|ANTHROPIC_|\"--effort\"|--plugin-dir|disableClaudeAiConnectors|autoMemoryEnabled|promptSuggestionEnabled|[\"'\`]haiku[\"'\`]|plugin list|--json-schema|--max-budget-usd|DEVFLOW_SCAN_RESULT" "${ts_files[@]}" |
+    grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核にある Claude Code の起動と hook の登録の知識"
   # bash の入口と部品。turn-stopped は Claude Code の Stop の hook の入口で、CLAUDE_PROJECT_DIR を読む。動いている claude の
   # --settings にパスが入っているので、中核の外に動かせない。_*.sh はコマンドが source する部品で shebang を持たないので、

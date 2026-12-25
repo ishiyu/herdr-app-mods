@@ -1,5 +1,5 @@
-// 子のプロセスを起動して stdout と終了コードを非同期で待ち、決めた秒数を過ぎたら止める。bin/next-actions が claude -p に使う。
-// bin の入口は import すると動くので、打ち切りの経路を単体テストで確かめられるよう lib に置く
+// 子のプロセスを起動して stdout と終了コードを非同期で待ち、決めた秒数を過ぎたら止める。次の一手の claude -p（headless.ts）が使う。
+// 打ち切りの経路を単体テストで確かめられるよう、別のファイルに置く
 import { spawn } from "node:child_process";
 import { constants } from "node:os";
 
