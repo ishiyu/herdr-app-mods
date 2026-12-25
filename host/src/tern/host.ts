@@ -1,13 +1,13 @@
 // host の約束（core/src/lib/host.ts の HostDriver）の Tern 版。中核は host/hosts.json の登録からこの module の default を読み込む。
-// 各関数の約束は HostDriver の説明のとおりで、ここには Tern での実現の仕方だけを書く。いまは読み取りの操作だけを持ち、
-// 起動・停止（#157）・送信（#158）・イベント（#159）などは呼ぶと理由つきで投げる。
+// 各関数の約束は HostDriver の説明のとおりで、ここには Tern での実現の仕方だけを書く。いまは読み取りと送信の操作だけを持ち、
+// 起動・停止（#157）・イベント（#159）などは呼ぶと理由つきで投げる。
 // 失敗の理由は tern が stderr に出したものをそのまま通す（呼び出し側が捨てると決めた所だけ捨てる）。
 // 中核の host.ts は型だけを import する（hc 版と同じく、中核が読み込む途中で循環させないため）。
 // 中核の部品を実行時に import するのは core/src/lib/host-api.ts だけにする（hc 版と同じ）
 import { spawnSync } from "node:child_process";
 import { constants } from "node:os";
 import { CHILD_MAX_BUFFER } from "../../../core/src/lib/host-api.ts";
-import type { HostDriver, HostFailure } from "../../../core/src/lib/host.ts";
+import type { HostDone, HostDriver, HostFailure } from "../../../core/src/lib/host.ts";
 
 // #157 で、起動した thread のタブ名に thread.session=<会話の id> の印として付ける
 const HOST_SESSION_LABEL = "thread.session";
@@ -145,9 +145,58 @@ function hostGet(terminal: string, stderr: "inherit" | "ignore" = "inherit"): { 
   return got.ok ? { ok: true, json: JSON.stringify(got.view) } : got;
 }
 
+// tern events の購読の時点の行の束には終わりの印が無いので、そのブロックの行がこの時間までに来なければ読みやめる
+const EVENTS_STATUS_LIMIT_MS = 2000;
+
+// tern events --filter status_changed を購読し、そのブロックの行が来たらその state（JSON の文字列）を stdout に出して購読を止める。
+// 来なければ EVENTS_STATUS_LIMIT_MS で何も出さずに止める。hostStatus は同期の関数なので、spawnSync の timeout で読みやめると
+// 毎回上限まで待つ。行が来た時点で止めるために、この小さな子を spawnSync で起こす。
+// 引数: <tern の実行ファイル> <ブロック> <上限のミリ秒>
+const STATUS_FROM_EVENTS = `
+const [exe, pane, limitMs] = process.argv.slice(-3);
+const { spawn } = require("node:child_process");
+const { createInterface } = require("node:readline");
+const child = spawn(exe, ["events", "--filter", "status_changed"], { stdio: ["ignore", "pipe", "inherit"] });
+const finish = (code, state) => {
+  if (state !== undefined) process.stdout.write(JSON.stringify(state));
+  child.kill();
+  process.exit(code);
+};
+setTimeout(() => finish(0), Number(limitMs));
+child.on("error", (e) => {
+  console.error(e.message);
+  finish(1);
+});
+createInterface({ input: child.stdout }).on("line", (line) => {
+  let event;
+  try {
+    event = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (event !== null && typeof event === "object" && String(event.pane) === pane) finish(0, event.state ?? null);
+});
+child.on("close", (code) => finish(code ?? 1));
+`;
+
+// 引数で起動したブロックの状態は tern agents --json の 1 回で読む（退避中のブロックも出る）。シェルの中で起動した Claude Code
+// （pj open の coordinator）は tern agents に出ないので、tern events の購読の時点の行から読む。その行は agent でない素のシェルでも
+// idle で出るので、idle は「agent が待機中」とも「agent が動いていない」とも読める（idle で送ると決める呼び出し元は、先に
+// isAgentWith で前面を確かめている）。どちらにも無いブロック（無くなったブロックを含む）は空
 function hostStatus(terminal: string): { ok: true; status: string } | HostFailure {
-  const got = viewOf(terminal, "inherit");
-  return got.ok ? { ok: true, status: got.view.status?.state ?? "" } : got;
+  const agents = ternArray(["agents", "--json"], null, "inherit");
+  if (!agents.ok) return agents;
+  const agent = (agents.items as TernAgent[]).find((a) => String(a.pane) === terminal);
+  if (agent !== undefined) return { ok: true, status: STATUS_OF_AGENT.get(agent.state) ?? "" };
+  const exe = process.env.TERN_EXE ?? "";
+  const result = spawnSync(process.execPath, ["-e", STATUS_FROM_EVENTS, exe === "" ? "tern" : exe, terminal, String(EVENTS_STATUS_LIMIT_MS)], {
+    stdio: ["ignore", "pipe", "inherit"],
+    encoding: "utf8",
+  });
+  if (result.error) throw result.error;
+  const code = result.status ?? 128 + (constants.signals[result.signal as NodeJS.Signals] ?? 0);
+  if (code !== 0) return { ok: false, code };
+  return { ok: true, status: result.stdout === "" ? "" : (STATUS_OF_AGENT.get(JSON.parse(result.stdout)) ?? "") };
 }
 
 function hostScreen(terminal: string): { ok: true; screen: string } | HostFailure {
@@ -159,6 +208,20 @@ function hostScreen(terminal: string): { ok: true; screen: string } | HostFailur
 function hostWait(terminal: string, seconds: number): { ok: true } | HostFailure {
   const { code } = tern(["agents", "wait", terminal, "--until", "idle,waiting_input", "--timeout", String(seconds)], "ignore");
   return code === 0 ? { ok: true } : { ok: false, code };
+}
+
+function hostKeys(terminal: string, key: string): HostDone {
+  const { code } = tern(["send", terminal, "keys", key], "ignore");
+  return code === 0 ? { ok: true } : { ok: false, code };
+}
+
+// text の中の改行は送信ではなく入力欄の改行になるので、本文を入れてから Enter を押す
+function hostSend(terminal: string, text: string, wait?: number): HostDone {
+  const typed = tern(["send", terminal, "text", text], "ignore");
+  if (typed.code !== 0) return { ok: false, code: typed.code };
+  const entered = hostKeys(terminal, "Enter");
+  if (!entered.ok || wait === undefined) return entered;
+  return hostWait(terminal, wait);
 }
 
 function notYet(name: string): never {
@@ -175,8 +238,8 @@ export default {
   hostGet,
   hostStatus,
   hostScreen,
-  hostKeys: () => notYet("hostKeys"),
-  hostSend: () => notYet("hostSend"),
+  hostKeys,
+  hostSend,
   hostWait,
   hostLaunch: () => notYet("hostLaunch"),
   hostFind: () => notYet("hostFind"),

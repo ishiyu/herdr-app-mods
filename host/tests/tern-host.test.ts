@@ -2,25 +2,41 @@
 // 確かめる。bin のコマンドを通した host の選び方は tests/run.sh の open・start のテストで確かめる
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostDriver } from "../../core/src/lib/host.ts";
 import host from "../src/tern/host.ts";
 
-const { HOST_SESSION_LABEL, detect, hostFindCommand, hostGet, hostName, hostScreen, hostSelf, hostStatus, hostStopCommand, hostWait } = host;
+const {
+  HOST_SESSION_LABEL,
+  detect,
+  hostFindCommand,
+  hostGet,
+  hostKeys,
+  hostName,
+  hostScreen,
+  hostSelf,
+  hostSend,
+  hostStatus,
+  hostStopCommand,
+  hostWait,
+} = host;
 
 // 偽の tern。呼ばれた引数をタブ区切りの 1 行で log に足す。応答は $FAKE_TERN の下のファイルで決める。<コマンド> は最初の引数
-// （agents wait だけは agents-wait）:
+// （agents wait だけは agents-wait、send は send-<text か keys>）:
 //   out-<コマンド>   そのコマンドの stdout
 //   exit-<コマンド>  あれば、理由を stderr に出して、その中身の終了コードで終わる
+//   hold-events     あれば、events は out-events を出した後も終わらずに流し続ける（本物の tern events は止めるまで終わらない）
 const FAKE_TERN = `#!/bin/bash
 for a in "$@"; do printf '%s\\t' "$a"; done >> "$FAKE_TERN/log"
 echo >> "$FAKE_TERN/log"
 cmd="$1"
 if [[ "$1" == agents && "\${2-}" == wait ]]; then cmd=agents-wait; fi
+if [[ "$1" == send ]]; then cmd="send-\${3-}"; fi
 if [[ -f "$FAKE_TERN/out-$cmd" ]]; then cat "$FAKE_TERN/out-$cmd"; fi
 if [[ -f "$FAKE_TERN/exit-$cmd" ]]; then echo "tern $cmd failed" >&2; exit "$(cat "$FAKE_TERN/exit-$cmd")"; fi
+if [[ "$cmd" == events && -f "$FAKE_TERN/hold-events" ]]; then exec sleep 30; fi
 exit 0
 `;
 
@@ -153,7 +169,7 @@ test("agents の exited は終わった terminal（state が finished、status �
 });
 
 // シェルの中で起動した Claude Code（pj open の coordinator）は agents に出ない。前面の argv は process から読める
-test("agents に項目の無いブロックは status が null・hostStatus が空で、前面は process から読む", () => {
+test("agents に項目の無いブロックは hostGet の status が null で、前面は process から読む。events にも行が無ければ hostStatus は空", () => {
   putLs([liveBlock(7)]);
   putAgents([{ pane: 3, state: "working" }]);
   putProcess(["claude", "--append-system-prompt-file", "/p/coordinator-prompt.md"]);
@@ -194,7 +210,8 @@ test("ls に無いブロックは終了コード 3 で、ignore なら理由を�
     "",
   );
   assert.deepEqual(got, { ok: false, code: 3 });
-  assert.deepEqual(hostStatus("7"), { ok: false, code: 3 });
+  // hostStatus は ls を読まないので、無いブロックも agents・events に行が無いブロックと同じく空（呼び出し元は 3 を見分けていない）
+  assert.deepEqual(hostStatus("7"), { ok: true, status: "" });
 });
 
 test("ls・agents・process が失敗したら、その終了コードの失敗を返す", () => {
@@ -205,9 +222,9 @@ test("ls・agents・process が失敗したら、その終了コードの失敗�
   assert.deepEqual(hostGet("7", "ignore"), { ok: false, code: 4 });
   put("exit-agents", "5");
   assert.deepEqual(hostGet("7", "ignore"), { ok: false, code: 5 });
+  assert.deepEqual(hostStatus("7"), { ok: false, code: 5 });
   put("exit-ls", "6");
   assert.deepEqual(hostGet("7", "ignore"), { ok: false, code: 6 });
-  assert.deepEqual(hostStatus("7"), { ok: false, code: 6 });
 });
 
 test("JSON でない・形の違う tern の出力は、理由を出して終了コード 2 の失敗にする", () => {
@@ -266,6 +283,88 @@ test("hostWait は idle か waiting_input まで待たせ、時間切れの 124 
   assert.deepEqual(hostWait("7", 5), { ok: false, code: 124 });
 });
 
+// 送り手の印は中核が包む（sender-mark.ts）。host は本文に手を加えない
+test("hostSend は本文を包まずにそのまま text で入れてから Enter を押し、wait を渡すとターンが終わるまで待つ", () => {
+  const text = '<hc from="t1">本文 $HOME `x` \'q\'</hc>';
+  assert.deepEqual(hostSend("7", text), { ok: true });
+  assert.deepEqual(calls(), [
+    ["send", "7", "text", text],
+    ["send", "7", "keys", "Enter"],
+  ]);
+  writeFileSync(join(fake, "log"), "");
+  assert.deepEqual(hostSend("7", "本文", 30), { ok: true });
+  assert.deepEqual(calls(), [
+    ["send", "7", "text", "本文"],
+    ["send", "7", "keys", "Enter"],
+    ["agents", "wait", "7", "--until", "idle,waiting_input", "--timeout", "30"],
+  ]);
+});
+
+test("hostSend は本文を入れられなければ Enter を押さずに、その終了コードの失敗を返す。Enter・待ちの失敗もその終了コード", () => {
+  put("exit-send-text", "4");
+  assert.deepEqual(hostSend("7", "本文", 30), { ok: false, code: 4 });
+  assert.deepEqual(calls(), [["send", "7", "text", "本文"]]);
+  rmSync(join(fake, "exit-send-text"));
+  put("exit-send-keys", "5");
+  assert.deepEqual(hostSend("7", "本文", 30), { ok: false, code: 5 });
+  rmSync(join(fake, "exit-send-keys"));
+  put("exit-agents-wait", "124");
+  assert.deepEqual(hostSend("7", "本文", 30), { ok: false, code: 124 });
+});
+
+test("hostKeys は tern send keys でキーをそのまま押し、失敗したらその終了コード", () => {
+  assert.deepEqual(hostKeys("7", "ctrl+s"), { ok: true });
+  assert.deepEqual(calls(), [["send", "7", "keys", "ctrl+s"]]);
+  put("exit-send-keys", "3");
+  assert.deepEqual(hostKeys("7", "ctrl+s"), { ok: false, code: 3 });
+});
+
+test("hostStatus は tern agents --json の 1 回で読み、waiting_input を blocked にする（退避中のブロックも）", () => {
+  putAgents([
+    { pane: 3, state: "working" },
+    { pane: 7, state: "waiting_input", parked: true },
+  ]);
+  assert.deepEqual(hostStatus("7"), { ok: true, status: "blocked" });
+  assert.deepEqual(calls(), [["agents", "--json"]]);
+});
+
+// pj open がシェルの中で起動する coordinator は agents に出ないが、tern events の購読の時点の行には出る
+test("agents に出ないブロックは、tern events の購読の時点のそのブロックの行で読み、行が来たら上限まで待たずに購読を止める", () => {
+  putAgents([{ pane: 3, state: "working" }]);
+  put(
+    "out-events",
+    ['{"event":"status_changed","pane":3,"state":"working"}', '{"event":"status_changed","pane":7,"state":"waiting_input"}', ""].join("\n"),
+  );
+  put("hold-events", "");
+  const started = Date.now();
+  assert.deepEqual(hostStatus("7"), { ok: true, status: "blocked" });
+  assert.ok(Date.now() - started < 1500, `上限（2 秒）まで待った: ${Date.now() - started}ms`);
+  assert.deepEqual(calls(), [
+    ["agents", "--json"],
+    ["events", "--filter", "status_changed"],
+  ]);
+  for (const [state, expected] of [
+    ["idle", "idle"],
+    ["working", "working"],
+  ]) {
+    put("out-events", `{"event":"status_changed","pane":7,"state":"${state}","outcome":"done"}\n`);
+    assert.deepEqual(hostStatus("7"), { ok: true, status: expected }, state);
+  }
+});
+
+test("tern events にそのブロックの行が来なければ、上限で読みやめて空を返す。events が失敗したらその終了コード", () => {
+  putAgents([]);
+  put("out-events", 'not json\n{"event":"status_changed","pane":3,"state":"working"}\n');
+  put("hold-events", "");
+  const started = Date.now();
+  assert.deepEqual(hostStatus("7"), { ok: true, status: "" });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 2000 && elapsed < 6000, `上限の 2 秒で読みやめていない: ${elapsed}ms`);
+  rmSync(join(fake, "hold-events"));
+  put("exit-events", "7");
+  assert.deepEqual(hostStatus("7"), { ok: false, code: 7 });
+});
+
 test("hostSelf は TERN_PANE を返し、無い・空なら理由を出して null", () => {
   process.env.TERN_PANE = "7";
   assert.equal(hostSelf(), "7");
@@ -312,8 +411,6 @@ test("まだ作っていない操作は、関数の名前と理由つきで投�
   const notYet = (name: string) => ({ message: `Tern の host では ${name} をまだ作っていません（#15 の子の issue で足します）` });
   // 中核は約束の型（HostDriver）の引数で呼ぶ
   const driver: HostDriver = host;
-  assert.throws(() => driver.hostKeys("7", "enter"), notYet("hostKeys"));
-  assert.throws(() => driver.hostSend("7", "本文"), notYet("hostSend"));
   assert.throws(() => driver.hostLaunch("/w", "s", ["claude"]), notYet("hostLaunch"));
   assert.throws(() => driver.hostFind("s"), notYet("hostFind"));
   assert.throws(() => driver.hostRunChild("/w", ["watch"]), notYet("hostRunChild"));
