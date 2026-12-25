@@ -12,10 +12,17 @@ export type Monitor = {
   // pr-watch が呼び出しのたびに呼ぶ（thread の外の PR が閉じなかった呼び出しでも空の並びで呼ぶ。部品が前に書けなかった分を
   // 書き直す機会にするため）
   onOutsidePrsClosed?: (projectDir: string, closed: OutsidePrClosed[]) => void;
+  // 見張り（bin/watch）が周期ごとに、登録の順・並びの順に呼ぶ確かめ。1 つが投げても後ろの確かめは回る
+  checks?: MonitorCheck[];
   // coordinator の prompt の {monitor_lines} の行に差し込む行の全文（bin/render-prompt.ts の expandPartMarks）。部品の知らせを
   // coordinator がどう受けるかを、中核の prompt に部品の知識を置かずに伝えるため
   coordinatorPromptLine?: string;
 };
+// 周期ごとの確かめに渡すもの。now は epoch 秒。inCharge は見張りがまだ担当か（coordinator が動いていて、watch.pid が自分の PID）で、
+// 何件も送る確かめは、送る前ごとに確かめる（1 件に数十秒かかることがあり、その間に新しい見張りに替わりうる）
+export type MonitorTick = { projectDir: string; now: number; inCharge: () => boolean };
+// name は確かめが投げたときに見張りが出す文（watch: <name> が失敗しました…）に入る
+export type MonitorCheck = { name: string; run: (tick: MonitorTick) => void };
 
 let loaded: { name: string; monitor: Monitor }[] | null = null;
 
@@ -53,6 +60,20 @@ export function startMonitorDaemons(
     if ("skip" in daemon) console.error(daemon.skip);
     else if (!runChild(daemon.argv)) console.error(daemon.failed);
   }
+}
+
+// 見張りが起動時に 1 回呼び、周期ごとに回す確かめを集める。登録の順、部品の中では checks の並びの順に平らにし、checks の無い部品は
+// 飛ばす。登録を読めなければ見張りは止めず（止まると coordinator を開き直すまで中核の確かめも無くなる）、理由を stderr に出して空を返す。
+// load は startMonitorDaemons と同じ
+export function monitorChecks(load: () => { name: string; monitor: Monitor }[] = monitors): MonitorCheck[] {
+  let registered: { name: string; monitor: Monitor }[];
+  try {
+    registered = load();
+  } catch (e) {
+    console.error(`監視の部品の登録を読めないので、監視の部品の周期ごとの確かめを回しません: ${(e as Error).message}`);
+    return [];
+  }
+  return registered.flatMap(({ monitor }) => monitor.checks ?? []);
 }
 
 // pr-watch が、thread の外の PR のマージ・close を登録の順に部品に渡す。登録を読めない・部品が投げたときは理由を stderr に出して
