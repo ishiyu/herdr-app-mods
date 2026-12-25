@@ -1340,6 +1340,27 @@ test("usePlace で場所を渡すと、hostEvents の events にも --window を
   assert.deepEqual(calls().find((c) => c[0] === "ls"), ["ls", "--json", "--window", "2"]);
 });
 
+// hostStatus の events は、同期で読むために起こす小さな子が tern を起こす（共通の関数の外）ので、別に確かめる
+test("usePlace で場所を渡すと、送信（hostSend・hostKeys）・待ち・画面と、hostStatus が読む events にも --window を付ける", () => {
+  putAgents([]);
+  put("events", '{"event":"status_changed","pane":7,"state":"working"}\n');
+  usePlace("2");
+  const w = ["--window", "2"];
+  assert.deepEqual(hostStatus("7"), { ok: true, status: "working" });
+  hostSend("7", "本文", 30);
+  hostKeys("7", "Enter");
+  hostScreen("7");
+  assert.deepEqual(calls(), [
+    ["agents", "--json", ...w],
+    ["events", "--filter", "status_changed", ...w],
+    ["send", "7", "text", "本文", ...w],
+    ["send", "7", "keys", "Enter", ...w],
+    ["agents", "wait", "7", "--until", "idle,waiting_input", "--timeout", "30", ...w],
+    ["send", "7", "keys", "Enter", ...w],
+    ["capture", "7", ...w],
+  ]);
+});
+
 test("hostStopCommand・hostFindCommand は、場所があれば利用者が打つ文字列にも --window '<キー>' を付ける", () => {
   usePlace("");
   assert.equal(hostStopCommand("7"), "tern close 7 --window ''");

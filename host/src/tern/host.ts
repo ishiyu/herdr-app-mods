@@ -276,12 +276,12 @@ const EVENTS_STATUS_LIMIT_MS = 2000;
 // tern events --filter status_changed を購読し、そのブロックの行が来たらその state と outcome（JSON）を stdout に出して購読を止める。
 // 来なければ EVENTS_STATUS_LIMIT_MS で何も出さずに止める。hostStatus は同期の関数なので、spawnSync の timeout で読みやめると
 // 毎回上限まで待つ。行が来た時点で止めるために、この小さな子を spawnSync で起こす。
-// 引数: <tern の実行ファイル> <ブロック> <上限のミリ秒>
+// 引数: <tern の実行ファイル> <ブロック> <上限のミリ秒> <tern に渡す引数の JSON>（場所の --window を共通の withPlace で付けるため）
 const STATUS_FROM_EVENTS = `
-const [exe, pane, limitMs] = process.argv.slice(-3);
+const [exe, pane, limitMs, args] = process.argv.slice(-4);
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
-const child = spawn(exe, ["events", "--filter", "status_changed"], { stdio: ["ignore", "pipe", "inherit"] });
+const child = spawn(exe, JSON.parse(args), { stdio: ["ignore", "pipe", "inherit"] });
 const finish = (code, state) => {
   if (state !== undefined) process.stdout.write(JSON.stringify(state));
   child.kill();
@@ -314,7 +314,7 @@ function hostStatus(terminal: string): { ok: true; status: string } | HostFailur
   const agent = (agents.items as TernAgent[]).find((a) => String(a.pane) === terminal);
   if (agent !== undefined) return { ok: true, status: STATUS_OF_AGENT.get(agent.state) ?? "" };
   const exe = process.env.TERN_EXE ?? "";
-  const result = spawnSync(process.execPath, ["-e", STATUS_FROM_EVENTS, exe === "" ? "tern" : exe, terminal, String(EVENTS_STATUS_LIMIT_MS)], {
+  const result = spawnSync(process.execPath, ["-e", STATUS_FROM_EVENTS, exe === "" ? "tern" : exe, terminal, String(EVENTS_STATUS_LIMIT_MS), JSON.stringify(withPlace(["events", "--filter", "status_changed"]))], {
     stdio: ["ignore", "pipe", "inherit"],
     encoding: "utf8",
   });
