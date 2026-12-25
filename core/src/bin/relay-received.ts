@@ -12,6 +12,7 @@ import { reject, usage } from "../lib/cli.ts";
 import { hostSelf } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { isFileOrThrow, readProjectConfig, type ProjectConfig } from "../lib/project-config.ts";
+import { signedBy } from "../lib/sender-mark.ts";
 import { isBlank } from "../lib/text.ts";
 
 // jq -er '.name' と同じく、無い・null・false なら失敗する
@@ -43,7 +44,7 @@ function main(args: string[]): number {
 
   // 送り元は <hc from="..."> の terminal が自分の送った先の coordinator かを確かめて知らせを信用する。
   // coordinator 以外（thread など）から送ると、その確かめに通らない文面になるので、ここで止める。
-  // 同じ理由で、送り手の印は host に付けさせる（hostSendUnsigned を呼ばない）
+  // 同じ理由で、本文を自分の terminal の送り手の印で包んで送る
   const self = hostSelf();
   if (self === null) return 1;
   const ownConfig = readProjectConfig(`${ownDir}/project.json`);
@@ -63,7 +64,7 @@ function main(args: string[]): number {
   // 目印は回送（[project <名前> relay]）と見分けるため、先頭に固定の形で置く。受け取ったことは目印が表すので、
   // 2 行目は id と受け手の 1 行だけにする（1 行は「〜として受け取り、〜」と書かれ、定型の文を足すと重なる）
   const line = `[project ${ownName} relay-received] 受け手: ${ownDir}\n回送 ${relayId}: ${text}`;
-  if (!sendKeepingDraft(target, line)) reject(`送れませんでした（project ${sourceName} の coordinator (${target})）`);
+  if (!sendKeepingDraft(target, signedBy(self, line))) reject(`送れませんでした（project ${sourceName} の coordinator (${target})）`);
   console.log(`送信 → project ${sourceName} の coordinator (${target})`);
   return 0;
 }

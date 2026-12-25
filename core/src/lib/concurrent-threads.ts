@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { agentWithIn } from "./agent/agent.ts";
 import { isReachableFile, visibleNames } from "./fs-glob.ts";
-import { hostGet } from "./host.ts";
+import { hostGet, hostName } from "./host.ts";
 import { compareCodePoints, jqField, jqRawOrEmpty } from "./jq.ts";
 import { currentReportOf } from "./report-mark.ts";
 
@@ -30,7 +30,7 @@ export function concurrentThreadsSection(project: string, excluded: string[]): s
       : "";
     const line = `- ${id}「${jqRawOrEmpty(jqField(meta, "title"))}」: ${paths || "worktree の記録なし"}`;
     if (!got.ok) {
-      lines += `${line}（hc から状態を読めず、動いているかは分からない）\n`;
+      lines += `${line}（${hostName()} から状態を読めず、動いているかは分からない）\n`;
     } else if (runningIn(got.json, `${dir}/system-prompt.md`) && !currentReportOf(dir).startsWith("done ")) {
       lines += `${line}\n`;
     }

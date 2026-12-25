@@ -47,7 +47,7 @@ import { usage } from "../lib/cli.ts";
 import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
 import { visibleNames } from "../lib/fs-glob.ts";
 import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposalLine, markHandoffProposed } from "../lib/handoff-proposal.ts";
-import { hostGet, hostSend, hostSendUnsigned, hostStatus } from "../lib/host.ts";
+import { hostGet, hostSend, hostStatus } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import {
   hoursCheckEpoch,
@@ -573,8 +573,6 @@ const CHECKS: [string, () => void][] = [
 ];
 
 try {
-  // 見張りの環境に HC_TERMINAL_ID は無いが、ほかから起動されても知らせを <hc from> で囲ませず、目印で始まる入力にする
-  hostSendUnsigned();
   // project が Claude の設定フォルダを持つなら、会話の記録などをそこで引き、子の claude も同じアカウントで動かす
   useAgentConfigOf(projectDir);
   // terminal の題名を出す。名前の無い hc の子は、一覧（my-agents）で題名か program 名で出るので、題名が無いと program 名になり、

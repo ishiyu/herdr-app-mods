@@ -15,17 +15,21 @@ const {
   hostAttach,
   hostEvents,
   hostFind,
+  hostFindCommand,
   hostGet,
   hostKeys,
   hostKill,
-  hostKillCaptured,
+  hostKillQuietly,
   hostLaunch,
+  hostName,
+  hostOpenList,
+  hostOpenOverview,
   hostRunChild,
   hostScreen,
   hostSelf,
   hostSend,
-  hostSendUnsigned,
   hostShowReport,
+  hostStopCommand,
   hostStatus,
   hostTerminals,
   hostWait,
@@ -171,7 +175,7 @@ test("hostKill は stdout に ignore を渡すと hc の出力を捨て、渡さ
   assert.equal(killOutput('"t1"'), '{"ok":true}\n');
 });
 
-test("hostKillCaptured・hostRemoveCaptured は hc の出力を呼び出し元の stdout に流さず、失敗したときだけ stdout と stderr を返す", () => {
+test("hostKillQuietly・hostRemoveCaptured は hc の出力を呼び出し元の stdout に流さず、失敗したときだけ stdout と stderr を返す", () => {
   put("out-kill", '{"address":"t1","state":"finished"}\n');
   put("out-rm", '{"error":{"kind":"still_running"}}\n');
   put("exit-rm", "1");
@@ -180,7 +184,7 @@ test("hostKillCaptured・hostRemoveCaptured は hc の出力を呼び出し元�
   writeFileSync(
     join(fake, "captured.ts"),
     `import host from ${JSON.stringify(path)};\n` +
-      `process.stderr.write(JSON.stringify([host.hostKillCaptured("t1"), host.hostRemoveCaptured("t1")]));\n`,
+      `process.stderr.write(JSON.stringify([host.hostKillQuietly("t1", "t9"), host.hostRemoveCaptured("t1")]));\n`,
   );
   const child = spawnSync(process.execPath, [join(fake, "captured.ts")], { encoding: "utf8" });
   assert.equal(child.stdout, "");
@@ -194,17 +198,18 @@ test("hostKillCaptured・hostRemoveCaptured は hc の出力を呼び出し元�
   ]);
 });
 
-// cleanup は要約の claude -p も起動するので、呼び出し元とみなす terminal は hc kill の 1 回にだけ渡り、process.env に残らないこと
-test("hostKillCaptured は caller をその hc kill の HC_TERMINAL_ID にだけ渡し、省くか空なら環境のまま呼ぶ", () => {
+// hc は親が自分で止めた子の終了だけを親に知らせないので、coordinator を呼び出し元にして止める。cleanup は要約の claude -p も
+// 起動するので、coordinator は hc kill の 1 回にだけ渡り、process.env に残らないこと
+test("hostKillQuietly は coordinator をその hc kill の HC_TERMINAL_ID にだけ渡し、coordinator が空なら環境のまま呼ぶ", () => {
   delete process.env.HC_TERMINAL_ID;
-  hostKillCaptured("t1", "t9");
+  hostKillQuietly("t1", "t9");
   assert.equal(process.env.HC_TERMINAL_ID, undefined);
-  hostKillCaptured("t1");
   process.env.HC_TERMINAL_ID = "t7";
-  hostKillCaptured("t1", "");
-  hostKillCaptured("t1");
+  hostKillQuietly("t1", "t9");
+  hostKillQuietly("t1", "");
+  hostKill("t1", "ignore");
   assert.equal(process.env.HC_TERMINAL_ID, "t7");
-  assert.deepEqual(readFileSync(join(fake, "env"), "utf8").split("\n").filter(Boolean), ["t9", "unset", "t7", "t7"]);
+  assert.deepEqual(readFileSync(join(fake, "env"), "utf8").split("\n").filter(Boolean), ["t9", "t9", "t7", "t7"]);
 });
 
 test("hostGet は terminal が無ければ終了コード 3 を返し、ほかの失敗はその終了コードを返す", () => {
@@ -290,14 +295,112 @@ test("hostTerminals は時間切れになったら、固まった hc をその�
   assert.equal(await gone(await hangingPid()), true, "固まった hc の子が残った");
 });
 
-test("hostSelf は HC_TERMINAL_ID を返し、無ければ null。hostSendUnsigned の後に起動した hc には HC_TERMINAL_ID が渡らない", () => {
+test("hostSelf は HC_TERMINAL_ID を返し、無ければ null", () => {
   process.env.HC_TERMINAL_ID = "t7";
   assert.equal(hostSelf(), "t7");
-  hostSend("t1", "a");
-  hostSendUnsigned();
+  delete process.env.HC_TERMINAL_ID;
   assert.equal(hostSelf(), null);
-  hostSend("t1", "b");
-  assert.deepEqual(readFileSync(join(fake, "env"), "utf8").split("\n").filter(Boolean), ["t7", "unset"]);
+});
+
+// hc send は送り手の HC_TERMINAL_ID があると本文を <hc from> で包む。送り手の印は中核が包むので、hc send には渡さない。
+// hc run には渡す（外すと hc が親を記録せず、終了・許可待ちの知らせが coordinator に届かなくなる）
+test("hostSend は HC_TERMINAL_ID を hc send の子にだけ渡さず、process.env と hostRunChild・hostLaunch の hc run には残す", () => {
+  process.env.HC_TERMINAL_ID = "t7";
+  put("out-run", '{"address":"t5"}\n');
+  hostSend("t1", "a");
+  hostSend("t1", "b", 30);
+  hostRunChild("/work", ["watch", "p"]);
+  hostLaunch("/work", "s-1", ["claude"]);
+  assert.equal(process.env.HC_TERMINAL_ID, "t7");
+  assert.deepEqual(readFileSync(join(fake, "env"), "utf8").split("\n").filter(Boolean), ["unset", "unset", "t7", "t7"]);
+  // 本文は包まずにそのまま渡す
+  assert.deepEqual(calls().slice(0, 2), [["send", "t1", "a"], ["send", "--wait", "--timeout", "30", "t1", "b"]]);
+});
+
+test("hostName・hostStopCommand・hostFindCommand は hc の名前と、hc で止める・探すコマンドを返す", () => {
+  assert.equal(hostName(), "hc");
+  assert.equal(hostStopCommand("t5"), "hc kill t5");
+  assert.equal(hostFindCommand("s-1"), `hc ls --label ${HOST_SESSION_LABEL}=s-1`);
+  assert.equal(hostFindCommand("s-1"), "hc ls --label thread.session=s-1");
+});
+
+// 偽の herdr-app。呼ばれた引数をタブ区切りの 1 行で herdr-log に足し、ls には herdr-ls の中身を、do pane.split には新しい pane を返す。
+// herdr-exit-<サブコマンドの 2 つ目>（pane.split・tab.new など）があれば、その中身の終了コードで終わる
+const FAKE_HERDR_APP = `#!/bin/bash
+for a in "$@"; do printf '%s\\t' "$a"; done >> "$FAKE_HC/herdr-log"
+echo >> "$FAKE_HC/herdr-log"
+if [[ -f "$FAKE_HC/herdr-exit-$2" ]]; then exit "$(cat "$FAKE_HC/herdr-exit-$2")"; fi
+if [[ "$1" == ls ]]; then cat "$FAKE_HC/herdr-ls"; fi
+if [[ "$2" == pane.split ]]; then echo '{"pane":"p9"}'; fi
+exit 0
+`;
+
+// 偽の herdr-app を PATH に置いた子のプロセスで、host.ts の関数を 1 つ呼ぶ。返り値と、子の stderr と、herdr-app が呼ばれた引数を返す
+function openInChild(call: string, herdrSession: string | undefined): { result: unknown; stderr: string; herdr: string[][] } {
+  writeFileSync(join(fake, "herdr-app"), FAKE_HERDR_APP);
+  chmodSync(join(fake, "herdr-app"), 0o755);
+  const path = fileURLToPath(new URL("../src/herdr/host.ts", import.meta.url));
+  writeFileSync(
+    join(fake, "open.ts"),
+    `import { writeFileSync } from "node:fs";\nimport host from ${JSON.stringify(path)};\nconst { hostOpenList, hostOpenOverview } = host;\n` +
+      `writeFileSync(${JSON.stringify(join(fake, "result"))}, JSON.stringify(${call}));\n`,
+  );
+  // run.sh から流すと herdr-app が export された bash の関数（BASH_FUNC_herdr-app%%）で、PATH の偽物より先に使われるので外す
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("BASH_FUNC_")));
+  if (herdrSession === undefined) delete env.HERDR_SESSION;
+  else env.HERDR_SESSION = herdrSession;
+  const child = spawnSync(process.execPath, [join(fake, "open.ts")], { encoding: "utf8", env });
+  const herdr = existsSync(join(fake, "herdr-log"))
+    ? readFileSync(join(fake, "herdr-log"), "utf8")
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => line.replace(/\t$/, "").split("\t"))
+    : [];
+  return { result: JSON.parse(readFileSync(join(fake, "result"), "utf8")), stderr: child.stderr, herdr };
+}
+
+test("hostOpenList は Herdr アプリの terminal の中なら herdr-mod の open-list で coordinator の右に一覧を開き、開いた pane を返す", () => {
+  put("herdr-ls", JSON.stringify({ spaces: [{ tabs: [{ terminals: [{ terminal: "t100", pane: "p1" }] }] }] }));
+  const opened = openInChild('hostOpenList("/proj", "t100", "pOLD")', "s1");
+  assert.equal(opened.result, "p9");
+  assert.deepEqual(
+    opened.herdr.map((c) => c.slice(0, 2)),
+    [["do", "pane.close"], ["ls"], ["do", "pane.split"], ["do", "pane.focus"]],
+  );
+  assert.deepEqual(opened.herdr[0], ["do", "pane.close", "--pane", "pOLD"]);
+  assert.ok(opened.herdr[2].includes("p1"), `coordinator の pane を割っていない: ${opened.herdr[2]}`);
+});
+
+test("hostOpenList は Herdr アプリの terminal の外（HERDR_SESSION が無い・空）なら herdr-app を呼ばず、理由を出して null", () => {
+  for (const session of [undefined, ""]) {
+    const opened = openInChild('hostOpenList("/proj", "t100", "")', session);
+    assert.equal(opened.result, null);
+    assert.equal(opened.stderr, "Herdr アプリの terminal の外なので、thread の一覧は開きません\n");
+    assert.deepEqual(opened.herdr, []);
+  }
+});
+
+test("hostOpenList は open-list が開けなかったら null（理由は open-list が出す）", () => {
+  put("herdr-ls", JSON.stringify({ spaces: [] }));
+  const opened = openInChild('hostOpenList("/proj", "t100", "")', "s1");
+  assert.equal(opened.result, null);
+  assert.match(opened.stderr, /pane が herdr-app ls に見つからない/);
+});
+
+test("hostOpenOverview は Herdr アプリの terminal の中なら herdr-mod の open-overview で進み具合のタブを開き、その終了コードを返す", () => {
+  put("herdr-ls", JSON.stringify({ spaces: [] }));
+  const opened = openInChild('hostOpenOverview("/proj", "demo")', "s1");
+  assert.equal(opened.result, 0);
+  assert.deepEqual(opened.herdr.map((c) => c.slice(0, 4)), [["ls"], ["do", "tab.new", "--name", "進み具合 · demo"]]);
+  put("herdr-exit-tab.new", "7");
+  assert.equal(openInChild('hostOpenOverview("/proj", "demo")', "s1").result, 7);
+});
+
+test("hostOpenOverview は Herdr アプリの terminal の外なら herdr-app を呼ばず、理由と取り直した結果の場所を出して 0", () => {
+  const opened = openInChild('hostOpenOverview("/proj", "demo")', undefined);
+  assert.equal(opened.result, 0);
+  assert.equal(opened.stderr, "Herdr アプリの terminal の外なので、進み具合のタブは開きません（取り直した結果は /proj/umbrella/status.json）\n");
+  assert.deepEqual(opened.herdr, []);
 });
 
 test("hostEvents は一覧が変わるたびに渡し、hc が 0 で終わっても失敗の終了コードで終え、hc の stderr を出して最後の行を理由にする", async () => {

@@ -99,7 +99,7 @@ import { scratchpadOf, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { usage } from "../lib/cli.ts";
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
-import { hostGet, hostKillCaptured, hostRemoveCaptured } from "../lib/host.ts";
+import { hostGet, hostKillQuietly, hostName, hostRemoveCaptured } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
@@ -675,7 +675,7 @@ class Cleanup {
           return j;
         }
       } else if (result.code !== 3) {
-        j.addProblem(`terminal ${j.terminal} の状態を確かめられない（hc get が exit ${result.code}）`, "terminal の状態を確かめられない");
+        j.addProblem(`terminal ${j.terminal} の状態を確かめられない（${hostName()} get が exit ${result.code}）`, "terminal の状態を確かめられない");
         return j;
       }
     }
@@ -803,9 +803,9 @@ class Cleanup {
       if (!deleted.ok) return { removed: false, outcome: `残した: ブランチ ${w.branch} を消せない: ${headChars(deleted.out, 200)}` };
     }
     if (j.terminalState === "live") {
-      // thread は coordinator の terminal を親として起動しているので、親が止めた扱いにさせ、片付けで止めた thread の「exited」の
-      // 知らせを coordinator に届かせない。引き継ぎの補助など coordinator でない terminal から呼ばれても同じにする
-      const killed = hostKillCaptured(j.terminal, this.coordinatorTerminal);
+      // 片付けで止めた thread の終了の知らせを coordinator に届かせない。引き継ぎの補助など coordinator でない terminal から
+      // 呼ばれても同じにする
+      const killed = hostKillQuietly(j.terminal, this.coordinatorTerminal);
       if (!killed.ok) return { removed: false, outcome: `残した: terminal ${j.terminal} を終わらせられない: ${headChars(killed.output, 200)}` };
     }
     if (j.terminalState !== "") {

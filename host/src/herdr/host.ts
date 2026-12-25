@@ -3,22 +3,42 @@
 // 失敗の理由は hc が stderr に出したものをそのまま通す（呼び出し側が捨てると決めた所だけ捨てる）。
 // 中核の host.ts は型だけを import する。実行時に import すると、中核の host.ts がこの module を読み込む途中で循環する
 import { type ChildProcess, type ChildProcessByStdio, spawn, spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { constants } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
-import { CHILD_MAX_BUFFER } from "../../../core/src/lib/child-process.ts";
+import { fileURLToPath } from "node:url";
+import { CHILD_MAX_BUFFER, spawnFailure } from "../../../core/src/lib/child-process.ts";
 import type { HostCaptured, HostDone, HostDriver, HostFailure, ListTerminal, TerminalsRead } from "../../../core/src/lib/host.ts";
 import { jqRawOrEmpty } from "../../../core/src/lib/jq.ts";
 
 const HOST_SESSION_LABEL = "thread.session";
-// thread-keepalive の keepalive-state の waiting-hc と keepalive.log の理由の列。古いコードの見張りと共有する形
-const HOST_NAME = "hc";
+
+// thread-keepalive の keepalive-state の waiting-hc と keepalive.log の理由の列にも入る。古いコードの見張りと共有する形なので、
+// 値を変えない
+function hostName(): string {
+  return "hc";
+}
+
+function hostStopCommand(terminal: string): string {
+  return `hc kill ${terminal}`;
+}
+
+function hostFindCommand(session: string): string {
+  return `hc ls --label ${HOST_SESSION_LABEL}=${session}`;
+}
 
 type Stream = "pipe" | "ignore" | "inherit";
 
 // bash の関数と同じく、stdin は呼び出し元のものを渡す（hostAttach は user の打鍵を読む）
-function hc(args: string[], stdout: Stream, stderr: Exclude<Stream, "pipe"> = "inherit"): { code: number; stdout: string } {
-  const result = spawnSync("hc", args, { stdio: ["inherit", stdout, stderr], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER });
+function hc(
+  args: string[],
+  stdout: Stream,
+  stderr: Exclude<Stream, "pipe"> = "inherit",
+  env: NodeJS.ProcessEnv = process.env,
+): { code: number; stdout: string } {
+  const result = spawnSync("hc", args, { stdio: ["inherit", stdout, stderr], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER, env });
   if (result.error) throw result.error;
   // bash と同じく、signal で終わったら 128 + 番号
   const code = result.status ?? 128 + (constants.signals[result.signal as NodeJS.Signals] ?? 0);
@@ -36,11 +56,6 @@ function hostSelf(): string | null {
     return null;
   }
   return self;
-}
-
-// hc は送り手を HC_TERMINAL_ID で決めて印（<hc from="...">）を付ける。これより後に起動する hc の子の環境から外す
-function hostSendUnsigned(): void {
-  delete process.env.HC_TERMINAL_ID;
 }
 
 // hc get は terminal が無ければ 3 で終わる
@@ -72,9 +87,12 @@ function hostKeys(terminal: string, key: string): HostDone {
   return done(hc(["keys", terminal, key], "ignore").code);
 }
 
+// hc send は送り手の HC_TERMINAL_ID があると本文を <hc from> で包むので、hc send の子の環境からだけ外す（process.env は変えない。
+// hc run で外すと hc が親を記録せず、終了・許可待ちの知らせが coordinator に届かなくなる）
 function hostSend(terminal: string, text: string, wait?: number): HostDone {
   const args = wait === undefined ? ["send", terminal, text] : ["send", "--wait", "--timeout", String(wait), terminal, text];
-  return done(hc(args, "ignore").code);
+  const { HC_TERMINAL_ID: _, ...env } = process.env;
+  return done(hc(args, "ignore", "inherit", env).code);
 }
 
 function hostWait(terminal: string, seconds: number): HostDone {
@@ -212,18 +230,18 @@ function hostKill(terminal: string, stdout: "inherit" | "ignore" = "inherit"): H
 
 // stdout に流すと、hc kill が stdout に書く止めた terminal の JSON が、呼び出し側（cleanup）の出力に混ざる。
 // stdout と stderr は別のパイプで受けるので、stdout の後に stderr を並べる（出た順は保たない）
-function hcCaptured(args: string[], caller?: string): HostCaptured {
-  const env = caller === undefined || caller === "" ? process.env : { ...process.env, HC_TERMINAL_ID: caller };
+function hcCaptured(args: string[], env: NodeJS.ProcessEnv = process.env): HostCaptured {
   const result = spawnSync("hc", args, { stdio: ["inherit", "pipe", "pipe"], encoding: "utf8", maxBuffer: CHILD_MAX_BUFFER, env });
   if (result.error) throw result.error;
   const code = result.status ?? 128 + (constants.signals[result.signal as NodeJS.Signals] ?? 0);
   return code === 0 ? { ok: true } : { ok: false, code, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.replace(/\n+$/, "") };
 }
 
-// hc は呼び出し元を HC_TERMINAL_ID で決め、親が自分で止めた子の終了だけを親に「exited」と知らせない。caller はこの 1 回の hc kill の
-// HC_TERMINAL_ID にする
-function hostKillCaptured(terminal: string, caller?: string): HostCaptured {
-  return hcCaptured(["kill", terminal], caller);
+// hc は呼び出し元を HC_TERMINAL_ID で決め、親が自分で止めた子の終了だけを親に「exited」と知らせないので、この 1 回の hc kill の
+// HC_TERMINAL_ID を coordinator にする（process.env は変えない）。coordinator が空（project に記録が無い）なら、このコマンドの
+// 環境のまま呼ぶ
+function hostKillQuietly(terminal: string, coordinator: string): HostCaptured {
+  return hcCaptured(["kill", terminal], coordinator === "" ? process.env : { ...process.env, HC_TERMINAL_ID: coordinator });
 }
 
 function hostRemoveCaptured(terminal: string): HostCaptured {
@@ -233,6 +251,46 @@ function hostRemoveCaptured(terminal: string): HostCaptured {
 // 写しは hc の terminal の label（report・report.at）。herdr-app の sidebar の my-agents の kids.js が読む
 function hostShowReport(terminal: string, status = "", at = ""): HostDone {
   return done(hc(["label", terminal, `report=${status}`, `report.at=${at}`], "ignore").code);
+}
+
+// 一覧と進み具合のタブを開く Herdr アプリの画面の側のプログラム（<repo>/herdr-mod/src/bin/）の repo。物理のパスで決める。
+// symlink を通したパス（core/src への symlink）から呼んでも、このファイルの実体から 3 つ上をたどる
+function repoDir(): string {
+  return resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "../../..");
+}
+
+// 一覧を開けるのは Herdr アプリの terminal の中（HERDR_SESSION がある）だけ
+function hostOpenList(projectDir: string, coordinator: string, previousPane: string): string | null {
+  if ((process.env.HERDR_SESSION ?? "") === "") {
+    console.error("Herdr アプリの terminal の外なので、thread の一覧は開きません");
+    return null;
+  }
+  const opened = spawnSync(join(repoDir(), "herdr-mod/src/bin/open-list"), [projectDir, coordinator, previousPane], {
+    stdio: ["inherit", "pipe", "inherit"],
+    encoding: "utf8",
+  });
+  if (opened.error !== undefined) {
+    console.error(`thread の一覧の pane を開く open-list を起動できません: ${spawnFailure(opened)}`);
+    return null;
+  }
+  // 開けなかった理由は open-list が stderr に出す
+  return opened.status === 0 ? opened.stdout.replace(/\n+$/, "") : null;
+}
+
+// タブを開けるのは Herdr アプリの terminal の中（HERDR_SESSION がある）だけ
+function hostOpenOverview(projectDir: string, name: string): number {
+  if (!process.env.HERDR_SESSION) {
+    console.error(`Herdr アプリの terminal の外なので、進み具合のタブは開きません（取り直した結果は ${projectDir}/umbrella/status.json）`);
+    return 0;
+  }
+  // coordinator が Bash ツールから呼ぶだけで、前面のプロセスに意味は無いので、exec の代わりに子として起こす
+  const opened = spawnSync(join(repoDir(), "herdr-mod/src/bin/open-overview"), [projectDir, name], { stdio: "inherit" });
+  if (opened.error) {
+    console.error(`open-overview を起動できません: ${opened.error.message}`);
+    return 1;
+  }
+  // シグナルで終わったら status は null
+  return opened.status ?? 1;
 }
 
 // --- hc に固有の読み替え（hc の JSON の形を知るのはここだけ）
@@ -331,15 +389,16 @@ export function hcEventsReader(): (line: string) => ListTerminal[] | null {
 }
 
 export default {
-  HOST_NAME,
   HOST_SESSION_LABEL,
+  hostName,
+  hostStopCommand,
+  hostFindCommand,
   hostSelf,
   hostGet,
   hostStatus,
   hostScreen,
   hostKeys,
   hostSend,
-  hostSendUnsigned,
   hostWait,
   hostLaunch,
   hostFind,
@@ -348,7 +407,9 @@ export default {
   hostEvents,
   hostAttach,
   hostKill,
-  hostKillCaptured,
+  hostKillQuietly,
   hostRemoveCaptured,
   hostShowReport,
+  hostOpenList,
+  hostOpenOverview,
 } satisfies HostDriver;

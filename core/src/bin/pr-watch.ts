@@ -53,7 +53,6 @@ import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { usage } from "../lib/cli.ts";
 import { CLOUD_HUB_KEYCHAIN, cloudHubUrl, cloudWatchSource } from "../lib/cloud-watch-config.ts";
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
-import { hostSendUnsigned } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { appendNotices } from "../lib/notices.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
@@ -602,8 +601,7 @@ function main(args: string[]): number {
   if (notes.length === 0) return 0;
   // 改行を含めない。複数行は Claude Code が貼り付けた文（<pasted_content>）として包む
   const text = notes.join(" / ").replaceAll("\n", " ");
-  // 見張りの環境に HC_TERMINAL_ID は無いが、ほかから呼ばれても <hc from> で囲ませず、目印で始まる入力にする
-  hostSendUnsigned();
+  // 送り手の印（<hc from>）で包まず、目印で始まる入力にする
   const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
   if (
     coordinator !== "" &&

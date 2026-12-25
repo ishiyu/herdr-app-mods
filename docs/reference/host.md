@@ -12,12 +12,21 @@ Claude Code の mod には依存せず、起動と連絡は `hc` だけで行う
 
 thread と coordinator の中で動く agent（Claude Code）も、host と同じ形で中核の外に置く。中核は agent の約束の型（`AgentDriver`）と、実装を読み込んで呼ぶ薄い関数（`core/src/lib/agent/agent.ts`）、実装が実行時に使ってよい中核の部品の一覧（`core/src/lib/agent-api.ts`）だけを持つ。実装は `agent/src/<名前>/` に置き（Claude Code 版は `agent/src/claude/`。入口は `agent/src/claude/agent.ts`）、`agent/agents.json` に名前と実装のパス（`agent/` からの相対）を並べ、中核は起動時に登録の先頭を読み込む。実装が中核を実行時に import するのは `core/src/lib/agent-api.ts` だけで、ほかの中核のファイルからは `import type` で型だけを読む。Claude Code 版の単体テストは `agent/tests/`（`bun test agent/tests`）、型の検査は `pnpm -C agent typecheck`。中核の bin のテストは、登録の先頭の Claude Code 版を通して偽の `claude`（`core/tests/stubs/claude`）と偽の hc で流す。
 
-`bin/` は Herdr アプリ（`herdr-app`）も直接呼ばない。一覧の pane を割って開く・前回の一覧の pane を閉じる・進み具合のタブを開くか選ぶ処理は、Herdr の画面の側の処理の置き場 `herdr-mod/src/bin/` のスクリプト（`open-list`・`open-overview`）にある。`bin/open`・`bin/overview` は、Herdr アプリの terminal の中（環境変数 `HERDR_SESSION` がある）でだけそれを呼ぶ。それ以外では一覧・タブを開かない旨を stderr に出して、coordinator の起動・進み具合の取り直しはそのまま進める。一覧の pane を開けなくても project は開く。開いた pane の番号は `open-list` が stdout で返し、`bin/open` が `project.json` の `listPane` に記録する。一覧を開かなかったとき（Herdr アプリの外・開けなかった）は記録を消す（古い番号が別の pane に使われた後に、その pane を閉じないため）。
+`bin/` は Herdr アプリ（`herdr-app`）も直接呼ばず、中核の TypeScript には Herdr の知識（`HERDR_` の環境変数・`herdr-mod`）を書かない。一覧の pane を割って開く・前回の一覧の pane を閉じる・進み具合のタブを開くか選ぶ処理は、Herdr の画面の側の処理の置き場 `herdr-mod/src/bin/` のスクリプト（`open-list`・`open-overview`）にある。`bin/open`・`bin/overview` は host の操作（`hostOpenList`・`hostOpenOverview`）を呼び、hc の実装が、Herdr アプリの terminal の中（環境変数 `HERDR_SESSION` がある）でだけそのスクリプトを呼ぶ。それ以外では一覧・タブを開かない旨を stderr に出して、coordinator の起動・進み具合の取り直しはそのまま進める。一覧の pane を開けなくても project は開く。開いた pane の番号は `open-list` が stdout で返し、`hostOpenList` がそれを返して、`bin/open` が `project.json` の `listPane` に記録する。一覧を開かなかったとき（Herdr アプリの外・開けなかった）は記録を消す（古い番号が別の pane に使われた後に、その pane を閉じないため）。
 
-## local projects の coordinator からの送信の印
+thread を片付けで止めるとき（`bin/cleanup`）は `hostKillQuietly` で止める。hc の実装は、その 1 回の `hc kill` の `HC_TERMINAL_ID` を coordinator の terminal にして、親（coordinator）が止めた扱いにし、hc の `exited` の知らせを coordinator に出させない。
+
+利用者向けの文の host の名前と、止める・探すコマンドの案内は、host の実装が返す（`hostName`・`hostStopCommand`・`hostFindCommand`）。
+
+## 送り手の印
+
+送り手の印（`<hc from="<送り手の terminal>">本文</hc>`）は、どの host でも中核が `core/src/lib/sender-mark.ts` の `signedBy` で包む。host の送信（`hostSend`）は本文を包まない。hc の実装は、`hc send` を呼ぶときだけ子の環境から `HC_TERMINAL_ID` を外す（hc は送り手の `HC_TERMINAL_ID` があると本文を包むため）。`hc run` では外さない（外すと hc が親を記録せず、終了・許可待ちの知らせが coordinator に届かなくなる）。
+
+- 包んで送るのは、thread の報告（`bin/report`・`bin/resend-reports`。thread の terminal）、別の project への回送とその受け取りの知らせ（`bin/relay`・`bin/relay-received`。coordinator の terminal）、coordinator から thread への送信（`bin/message`。coordinator の terminal）。受け手は `from` を記録と照合する
+- 見張りと補助の知らせ（`watch`・`pr-watch`・`thread-keepalive`・`cloud-notice`・`handoff`）と、一覧の回答欄の答え（`answer`）は包まない
 
 `bin/message` は、thread に送る本文をいつも `<hc from="<project.json の coordinator の terminal>">本文</hc>` で包む。thread の会話の記録の上では、coordinator の中継も user が thread の画面で直接打った入力も、同じ人の入力（`origin.kind: human`）になる。印があれば、dot-claude の retrospective のように直接の発話だけを数える処理が見分けられる。
 
-- `hc send` も送り手の `HC_TERMINAL_ID` から同じ形で包むが、包まずに届くことがある（2026-11 に、動いている thread への送信がすべて素のまま届いた thread があった）。止まった thread を再開する経路では、本文は claude の引数で渡るので hc を通らない。そこで `message` は `HC_TERMINAL_ID` を外して送り（hc には包ませない）、自分で 1 回だけ包む
+- 止まった thread を再開する経路では、本文は claude の引数で渡るので host の送信を通らない。どちらの経路でも `message` が 1 回だけ包む
 - 引き継ぎ先の thread の brief は包まない。新しい thread の最初のメッセージで、thread の prompt は最初のメッセージが `<hc from>` で始まると brief が届かなかったとみなすため
 - 複数行の本文は、これまでどおり Claude Code が貼り付けとして `<pasted_content>` で包み、その中に `<hc from>` が入る

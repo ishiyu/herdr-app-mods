@@ -14,12 +14,11 @@
 //           入力欄に人の書きかけ（退避を含む）があるときは止めない。入力欄が claude の出した次の入力の候補なら止める（見分けるのに
 //           最大で約 1 分かかる）
 //
-// 送る本文は、いつも <hc from="<project.json の coordinator.terminal>">本文</hc> で包む。thread の側で、coordinator の中継と、
-// user が thread の画面で直接打った入力を見分けられるようにするため（dot-claude の retrospective が直接の発話だけを数える）。
-// hc send は送り手の HC_TERMINAL_ID から同じ形で包むが、包まずに届いた送信があり（inquiry の t051 で、動いている thread への
-// 6 回がすべて素のまま）、再開の最初のメッセージ（claude の引数）は hc を通らないので包まれない。hc には包ませず（HC_TERMINAL_ID を
-// 外して送る）、ここで 1 回だけ包む。引き継ぎ先の brief は新しい thread の最初のメッセージなので包まない（thread の指示は、最初の
-// メッセージが <hc from> で始まると brief が届かなかったとみなす）
+// 送る本文は、いつも <hc from="<project.json の coordinator.terminal>">本文</hc> で包む（lib/sender-mark.ts の signedBy）。thread の側で、
+// coordinator の中継と、user が thread の画面で直接打った入力を見分けられるようにするため（dot-claude の retrospective が直接の
+// 発話だけを数える）。host の送信は本文を包まないので、再開の最初のメッセージ（claude の引数）も含め、ここで 1 回だけ包む。
+// 引き継ぎ先の brief は新しい thread の最初のメッセージなので包まない（thread の指示は、最初のメッセージが <hc from> で始まると
+// brief が届かなかったとみなす）
 //
 // 入口は拡張子の無い message（coordinator の許可の規則と prompt が Bash(<bin>/message *) とパスを名前で指すため）で、import されたら動く。
 //
@@ -37,12 +36,13 @@ import { contextTokensOf, draftBeforeStop, isAgentWith, lastApiCallEpoch, sendKe
 import { reject, usage } from "../lib/cli.ts";
 import { localDateHourMinute, parseUtcStamp, utcStamp } from "../lib/clock.ts";
 import { formatTokens } from "../lib/handoff-proposal.ts";
-import { hostGet, hostKill, hostSendUnsigned, hostStatus } from "../lib/host.ts";
+import { hostGet, hostKill, hostName, hostStatus } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { launchThread } from "../lib/launch-thread.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { CURRENT_REPORT_FILE, clearCurrentReport, showReportOrWarn } from "../lib/report-mark.ts";
+import { signedBy } from "../lib/sender-mark.ts";
 
 const BIN = dirname(fileURLToPath(import.meta.url));
 const USAGE = ["<project のフォルダ> <thread の id> [--chrome] (<本文> | --file <本文のファイル>)"];
@@ -117,7 +117,7 @@ function main(args: string[]): void {
   if (coordinator === "") {
     reject(`${projectFile} に coordinator の terminal がありません。open で project を開いた coordinator から送ってください`);
   }
-  const wrapped = `<hc from="${coordinator}">${text}</hc>`;
+  const wrapped = signedBy(coordinator, text);
   const title = required(thread, "title", threadFile);
   const model = required(thread, "model", threadFile);
   const sessionId = required(thread, "sessionId", threadFile);
@@ -149,7 +149,7 @@ function main(args: string[]): void {
   if (claude === "unreadable") {
     // 読めないのを止まっているとみなして再開すると、動いている claude の横に同じ会話をもう 1 本起こす
     reject(
-      `thread ${threadId} の terminal（${terminal}）の状態を hc から読めなかったので、送っていません（再開もしていません）。少し待って同じコマンドを繰り返してください`,
+      `thread ${threadId} の terminal（${terminal}）の状態を ${hostName()} から読めなかったので、送っていません（再開もしていません）。少し待って同じコマンドを繰り返してください`,
     );
   }
   const claudeRunning = claude === "running";
@@ -328,11 +328,7 @@ function main(args: string[]): void {
   }
 
   if (claudeRunning && chromeNote === "") {
-    // 包むのは wrapped の 1 回だけにする（送り手の印を付けさせると host も包む）。
-    // 送れなければ、印を消さず・質問を閉じずに失敗する。hostSendUnsigned はこの後に起こす子（ラベルの hc・close-question）の
-    // 環境からも HC_TERMINAL_ID を外す。いまはどちらも HC_TERMINAL_ID を読まない。送信の後に送り手の印が要る処理を足すなら、
-    // 送る直前で外して直後に戻す形にする
-    hostSendUnsigned();
+    // 送れなければ、印を消さず・質問を閉じずに失敗する
     if (!sendKeepingDraft(terminal, wrapped)) process.exit(1);
     // 答えを送った時点で前の報告は済んだことになる。残すと、一覧が作業の終わった後も「あなた待ち」のままになる
     clearCurrentReport(dir);

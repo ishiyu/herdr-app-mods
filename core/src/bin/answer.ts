@@ -16,7 +16,7 @@ import { answerLine } from "../answer.js";
 import { isAgentWith, sendNowKeepingDraft } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
-import { hostSendUnsigned } from "../lib/host.ts";
+import { hostName } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 
@@ -42,10 +42,6 @@ function main(args: string[]): void {
   // 回答済み・片付け済みの質問への答えを送ると、coordinator は済んだ件を thread に送り直す
   if (!isFileOrThrow(`${dir}/question.md`)) reject(`${threadId} の質問は回答済みか片付け済みなので、送っていません`);
 
-  // hc は送り手の HC_TERMINAL_ID があると本文を <hc from="…"> で包み、coordinator はそれを user の指示として扱わない。
-  // mod から呼ぶと無いが、terminal の中から手で呼んだときも包ませない
-  hostSendUnsigned();
-
   const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
   if (coordinator === "") reject("この project の coordinator が記録にありません。coordinator を開いてから送ってください");
   // 相手が claude でないと、hc send は本文をシェルのコマンドとして実行させてしまう
@@ -54,9 +50,10 @@ function main(args: string[]): void {
     reject(`coordinator（terminal ${coordinator}）が動いていないので、送っていません。coordinator を開き直してから送ってください`);
   }
   if (running === "unreadable") {
-    reject(`hc から coordinator（terminal ${coordinator}）の状態を読めなかったので、送っていません。少し待って送り直してください`);
+    reject(`${hostName()} から coordinator（terminal ${coordinator}）の状態を読めなかったので、送っていません。少し待って送り直してください`);
   }
 
+  // 送り手の印（<hc from="…">）で包まずに送る。coordinator は包まれた本文を user の指示として扱わない
   const sent = sendNowKeepingDraft(coordinator, line);
   if (sent === "blocked") {
     reject("coordinator が許可の確認で止まっているので、送っていません。coordinator の画面で答えてから送り直してください");

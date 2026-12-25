@@ -23,7 +23,7 @@ import { isAgentWith, sendKeepingDraft, useAgentConfigOf } from "../lib/agent/ag
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { isReachableFile, visibleNames } from "../lib/fs-glob.ts";
-import { hostRunChild, hostSelf, hostSendUnsigned, hostStatus, hostWait } from "../lib/host.ts";
+import { hostName, hostRunChild, hostSelf, hostStatus, hostWait } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { countChars, indexEntry, MEMORY_CANDIDATES_FILE, MEMORY_TIDIED_FILE, splitLines, SUMMARY_MAX_CHARS, summaryOf } from "../lib/memory-index.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
@@ -42,7 +42,7 @@ const USAGE = ["[--exit] <project のフォルダ>"];
 const PROGRESS_MAX_AGE_SEC = 600;
 // ターンが終わるのを待つ上限。過ぎたら clear せず、coordinator に知らせる
 const WAIT_LIMIT_SEC = 1800;
-// /clear の後に送る最初の入力。補助は送り手の印を付けさせずに送る（hostSendUnsigned）ので、<hc> の目印は付かない
+// /clear の後に送る最初の入力。補助は送り手の印（<hc from>）で包まずに送るので、<hc> の目印は付かない
 const RESUME_TEXT =
   "[local-projects handoff] 会話を /clear しました。prompt の「会話を始めるとき」の手順どおり、project memory の索引と progress、threads/*/status.json を読み、引き継いだ状況（動いている thread と次にやること）と、user に判断を仰ぐ件を短く伝えてください。伝えるだけにして、thread への送信や起動などの操作は user の返事を待ってから行ってください";
 // --exit で /exit を打ってから claude が終わるのを待つ回数（1 秒おき）
@@ -236,7 +236,7 @@ async function exitAfterTurn(project: string, coordinator: string, cleanup: Clea
   // user が先に claude を終えていれば、残ったシェルに打ち込まない
   if (waited.result === "stopped") process.exit(0);
   if (waited.result === "timeout") tellExitFailed(coordinator, `${WAIT_LIMIT_SEC / 60} 分待ってもターンが終わらない。status: ${waited.state || "不明"}`);
-  if (!sendKeepingDraft(coordinator, "/exit")) tellExitFailed(coordinator, "hc send が失敗");
+  if (!sendKeepingDraft(coordinator, "/exit")) tellExitFailed(coordinator, `${hostName()} send が失敗`);
   for (let i = 0; i < EXIT_WAIT_SEC; i++) {
     if (isAgentWith(coordinator, `${project}/coordinator-prompt.md`) !== "running") process.exit(0);
     sleepSeconds(1);
@@ -248,8 +248,6 @@ async function exitAfterTurn(project: string, coordinator: string, cleanup: Clea
 async function afterTurn(project: string, coordinator: string, exitMode: boolean): Promise<void> {
   // hc run で起動され、coordinator の環境を受け取らない。片付け（cleanup の要約の claude -p）も project のアカウントで動かす
   useAgentConfigOf(project);
-  // 送り手の印が付くと、本文が <hc from="..."> で囲まれて slash command にならない
-  hostSendUnsigned();
   const cleanup = startCleanup(project);
   if (exitMode) await exitAfterTurn(project, coordinator, cleanup);
   const waited = waitTurnEnd(project, coordinator);
@@ -269,7 +267,7 @@ async function afterTurn(project: string, coordinator: string, exitMode: boolean
   // wait で /clear が済むのを待ってから送る。済む前に送ると、キューに入って /clear と一緒に消える
   if (!sendKeepingDraft(coordinator, "/clear", 60)) {
     const note = await cleanup.note();
-    sendKeepingDraft(coordinator, `[local-projects handoff] /clear を打てませんでした（hc send が失敗）。progress は残っているので、user に /clear を打ってもらってください。${note}`);
+    sendKeepingDraft(coordinator, `[local-projects handoff] /clear を打てませんでした（${hostName()} send が失敗）。progress は残っているので、user に /clear を打ってもらってください。${note}`);
     process.exit(1);
   }
   const memory = memoryTidyNote(project);
@@ -307,7 +305,7 @@ async function main(args: string[]): Promise<void> {
   // 終了の知らせは coordinator の入力に入らない（入ると clear の後の会話に混ざる）
   // 補助は coordinator の claude が終わっても残る（terminal の program はシェルのまま）が、/exit を打った後に自分で終わる
   const helper = [`${MOD_DIR}/bin/handoff`, "--after-turn", project, ownTerminal, ...(exitMode ? ["--exit"] : [])];
-  if (!hostRunChild(project, helper, true).ok) reject("引き継ぎの補助を起動できませんでした（理由は上の hc の出力）。clear はしていません");
+  if (!hostRunChild(project, helper, true).ok) reject(`引き継ぎの補助を起動できませんでした（理由は上の ${hostName()} の出力）。clear はしていません`);
   if (exitMode) {
     console.log(
       `このターンが終わったら、終わった thread の片付けを待ってから /exit で claude を終えます（片付けの結果は progress の末尾に足し、開き直した会話が読みます）。ほかの作業を始めずに、開き直すときに打つコマンド ${reopenCommand(basename(project), coordinatorBinOf(project))} を user に伝えてターンを終えてください。/exit までに thread の報告が届いたら、「引き継ぎ中なので、開き直した後の会話で扱います」とだけ返してください（報告は status.json に残り、開き直した会話が拾います）`,

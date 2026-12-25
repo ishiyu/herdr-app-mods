@@ -24,13 +24,15 @@ export type HostCaptured = { ok: true } | { ok: false; code: number; output: str
 export type HostDriver = {
   // 起動した thread の terminal に付ける、会話の id の印の名前。hostLaunch が付け、hostFind が探す
   HOST_SESSION_LABEL: string;
-  // host の実装の名前。host に問い合わせられなかったことを記録に残すときの理由に使う（thread-keepalive の keepalive-state と
-  // keepalive.log の理由の列。古いコードの見張りと共有する形なので、host を替えても値は変えない）
-  HOST_NAME: string;
+  // host の実装の名前。利用者向けの文と、host に問い合わせられなかったことを記録に残すときの理由に使う（thread-keepalive の
+  // keepalive-state と keepalive.log の理由の列。古いコードの見張りと共有する形なので、同じ host では値を変えない）
+  hostName(): string;
+  // terminal の中のプログラムを止めるよう利用者に案内するコマンド
+  hostStopCommand(terminal: string): string;
+  // 会話の id の印（hostLaunch が付ける）で terminal を探すよう利用者に案内するコマンド
+  hostFindCommand(session: string): string;
   // このスクリプトが動いている terminal の番号。host の terminal の外なら理由を出して null
   hostSelf(): string | null;
-  // これより後の hostSend で、送り手の印を host に付けさせない
-  hostSendUnsigned(): void;
   // terminal の様子の JSON の文字列。呼び出し側が読む欄は .state（live なら動いている）・.cwd（起動した作業フォルダ）・
   // .status.state（agent の状態。working / idle / done / blocked / error。分からなければ無い）・.foreground.argv（前面のプログラムの
   // 引数）だけ。終了コードは、terminal が無ければ 3、読めなければそのほかの 0 でない値
@@ -42,7 +44,8 @@ export type HostDriver = {
   // キーを押す。人が打っている途中なら、少し途切れるのを待ってから押す
   hostKeys(terminal: string, key: string): HostDone;
   // 本文を貼り付けて Enter を押す。人の書きかけがあれば、最後の打鍵から DRAFT_WAIT_SEC 秒（agent/src/claude/draft.ts）まで待つ。
-  // 許可の確認などで止まっている（blocked）相手には送らずに失敗する。wait を渡すと、送ったターンが終わるのをその秒数まで待つ
+  // 許可の確認などで止まっている（blocked）相手には送らずに失敗する。wait を渡すと、送ったターンが終わるのをその秒数まで待つ。
+  // 本文は包まずにそのまま届ける。送り手の印が要る本文は、呼び出し側が sender-mark.ts の signedBy で包んでから渡す
   hostSend(terminal: string, text: string, wait?: number): HostDone;
   // agent が作業を終えるか止まるまで、<秒> を上限に待つ
   hostWait(terminal: string, seconds: number): HostDone;
@@ -68,10 +71,9 @@ export type HostDriver = {
   hostAttach(terminal: string): HostDone;
   // 中のプログラムを終わらせる。stdout に "ignore" を渡すと host の出力を捨てる
   hostKill(terminal: string, stdout?: "inherit" | "ignore"): HostDone;
-  // hostKill と同じく中のプログラムを終わらせ、失敗したら host の出力を返す。
-  // caller は、host に呼び出し元とみなさせる terminal。止める terminal の親を渡すと、ほかの terminal から止めても親が止めた扱いに
-  // なり、親に終了の知らせが届かない。省けば（空の文字列も）、このコマンドの環境のまま呼ぶ
-  hostKillCaptured(terminal: string, caller?: string): HostCaptured;
+  // terminal の中のプログラムを終わらせる。止めたのは coordinator として扱い、host が親に知らせを出すなら出させない。
+  // 失敗したら host の出力を返す。coordinator が空（project に記録が無い）なら、このコマンドの環境のまま止める
+  hostKillQuietly(terminal: string, coordinator: string): HostCaptured;
   // 終わった terminal を消し、失敗したら host の出力を返す
   hostRemoveCaptured(terminal: string): HostCaptured;
   // 報告の印（report-mark.ts の setCurrentReport・clearCurrentReport）の写しを、host の画面が読めるように terminal に付ける。
@@ -79,19 +81,32 @@ export type HostDriver = {
   // 写しを読むのは、thread のフォルダを見ずに terminal だけを並べる画面と、threads/ を読み直すきっかけに時刻の変化を見る一覧
   // （state.js の signatureOf）。読み直した一覧が前の印を読まないよう、印のファイルを変えてから呼ぶ
   hostShowReport(terminal: string, status?: string, at?: string): HostDone;
+  // coordinator の隣に thread の一覧を開き、開いた pane の番号を返す。開かなかった・開けなかったら理由を stderr に出して null。
+  // previousPane は前に開いた一覧の pane（無ければ空）で、残っていると 2 枚になるので閉じさせる。持たない host もある
+  hostOpenList?(projectDir: string, coordinator: string, previousPane: string): string | null;
+  // project の進み具合のタブを開き、終了コードを返す。開く先が無いだけなら理由を stderr に出して 0。name は project の名前。
+  // 持たない host もある
+  hostOpenOverview?(projectDir: string, name: string): number;
 };
 
 const driver = loadRegistered<HostDriver>("host/hosts.json");
 
 export const HOST_SESSION_LABEL = driver.HOST_SESSION_LABEL;
-export const HOST_NAME = driver.HOST_NAME;
+
+export function hostName(): string {
+  return driver.hostName();
+}
+
+export function hostStopCommand(terminal: string): string {
+  return driver.hostStopCommand(terminal);
+}
+
+export function hostFindCommand(session: string): string {
+  return driver.hostFindCommand(session);
+}
 
 export function hostSelf(): string | null {
   return driver.hostSelf();
-}
-
-export function hostSendUnsigned(): void {
-  driver.hostSendUnsigned();
 }
 
 export function hostGet(terminal: string, stderr?: "inherit" | "ignore"): { ok: true; json: string } | HostFailure {
@@ -146,8 +161,8 @@ export function hostKill(terminal: string, stdout?: "inherit" | "ignore"): HostD
   return driver.hostKill(terminal, stdout);
 }
 
-export function hostKillCaptured(terminal: string, caller?: string): HostCaptured {
-  return driver.hostKillCaptured(terminal, caller);
+export function hostKillQuietly(terminal: string, coordinator: string): HostCaptured {
+  return driver.hostKillQuietly(terminal, coordinator);
 }
 
 export function hostRemoveCaptured(terminal: string): HostCaptured {
@@ -156,4 +171,20 @@ export function hostRemoveCaptured(terminal: string): HostCaptured {
 
 export function hostShowReport(terminal: string, status?: string, at?: string): HostDone {
   return driver.hostShowReport(terminal, status, at);
+}
+
+export function hostOpenList(projectDir: string, coordinator: string, previousPane: string): string | null {
+  if (driver.hostOpenList === undefined) {
+    console.error(`この host（${driver.hostName()}）では thread の一覧を開きません`);
+    return null;
+  }
+  return driver.hostOpenList(projectDir, coordinator, previousPane);
+}
+
+export function hostOpenOverview(projectDir: string, name: string): number {
+  if (driver.hostOpenOverview === undefined) {
+    console.error(`この host（${driver.hostName()}）では進み具合のタブを開きません（取り直した結果は ${projectDir}/umbrella/status.json）`);
+    return 0;
+  }
+  return driver.hostOpenOverview(projectDir, name);
 }

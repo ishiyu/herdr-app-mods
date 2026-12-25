@@ -3,7 +3,7 @@
 // 送れなかった知らせ（coordinator が動いていない・許可待ちなど）は <project>/cloud-notice-pending に残し、次の呼び出しで先頭に
 // 足して送り直す。知らせを渡さずに呼ぶと、残っている知らせだけを送り直す（常駐が 60 秒ごとに呼ぶ）。
 // 送れた知らせは <project>/notices.jsonl（lib/notices.ts）にも 1 件 1 行で足し、status が後から見せる。
-// 送り方は bin/pr-watch と同じ: 送り手の印（<hc from>）を付けさせず、目印で始まる入力にし、相手が coordinator の claude
+// 送り方は bin/pr-watch と同じ: 送り手の印（<hc from>）で包まず、目印で始まる入力にし、相手が coordinator の claude
 // であることを確かめてから sendKeepingDraft で送る（user の書きかけと混ぜない）。
 // 入口は拡張子の無い cloud-notice（常駐がパスを名前で起動するため）で、import されたら動く。
 //
@@ -14,7 +14,6 @@ import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { isAgentWith, sendKeepingDraft } from "../lib/agent/agent.ts";
 import { usage } from "../lib/cli.ts";
-import { hostSendUnsigned } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { appendNotices } from "../lib/notices.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
@@ -37,7 +36,6 @@ function main(args: string[]): number {
   ].filter((note) => note !== "");
   if (notes.length === 0) return 0;
 
-  hostSendUnsigned();
   const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
   if (
     coordinator !== "" &&

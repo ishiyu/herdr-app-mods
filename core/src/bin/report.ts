@@ -16,11 +16,12 @@ import { contextTokensOf, humanInputAfter, isAgentWith, sendKeepingDraft, transc
 import { reject, usage } from "../lib/cli.ts";
 import { localHourMinute, utcStamp } from "../lib/clock.ts";
 import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposalLine, markHandoffProposed } from "../lib/handoff-proposal.ts";
-import { hostGet, hostSelf } from "../lib/host.ts";
+import { hostGet, hostName, hostSelf } from "../lib/host.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { firstLineOf, INPUT_SIZE_FILE, showReportOrWarn, writeLine } from "../lib/report-mark.ts";
 import { markReportUnlessInput } from "../lib/report-mark-steps.ts";
+import { signedBy } from "../lib/sender-mark.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 
 // close-question・resend-reports を呼ぶ。本体の .ts の場所から決める
@@ -325,10 +326,10 @@ function main(argv: string[]): number {
   // coordinator が許可の確認や認証のダイアログで止まっていると hc send は断る（hc の blocked）。記録は済んでいるので、
   // 送信だけを report-pending に残して見張りに任せ、thread には打ち直さなくてよいことを伝える。
   // 前は set -e で hc の終了コードのまま黙って終わり、thread は記録も失敗したとみて送り直しのループを作った（m-ai-player の t084）
-  if (!sendKeepingDraft(coordinator, line)) {
+  if (!sendKeepingDraft(coordinator, signedBy(ownTerminal, line))) {
     writeLine(pending, `${now}\n${ownTerminal}\n${reportLine}`);
     console.error(
-      `coordinator (${coordinator}) に報告を送れませんでした（上の hc の出力が理由です。coordinator が許可の確認や認証のダイアログで止まっているときに起きます）。`,
+      `coordinator (${coordinator}) に報告を送れませんでした（上の ${hostName()} の出力が理由です。coordinator が許可の確認や認証のダイアログで止まっているときに起きます）。`,
     );
     sendFailedNote();
     return 3;
