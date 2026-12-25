@@ -1369,9 +1369,8 @@ test_report_marks_after_last_input_reaches_transcript() {
   # 人の入力でない行だけが後ろにある
   queue_prompt "E もして"
   {
-    transcript_lines notice meta "human:[project-threads keepalive] 見張りの入力"
+    transcript_lines notice meta
     jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "<task-notification>\n<task-id>b1</task-id>\n</task-notification>", commandMode: "task-notification"}}'
-    jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "[project-threads keepalive] 見張りの入力", commandMode: "prompt"}}'
     transcript_lines "human:[local-projects keepalive] 見張りの入力"
     jq -nc '{type: "attachment", isSidechain: false, attachment: {type: "queued_command", prompt: "[local-projects keepalive] 見張りの入力", commandMode: "prompt"}}'
     jq -nc '{type: "user", isSidechain: true, promptId: "id:sub", message: {role: "user", content: "subagent への指示"}}'
@@ -9093,10 +9092,7 @@ thread_keepalive_prompt_keeps_report_mark() { # <延ばす入力の目印>
   run_stop_hook "$transcript" || ng "延ばす入力のターンで hook が失敗"
   eq "" "$(report_mark_at)" "延ばす入力に返事だけしたターン"
 }
-test_thread_keepalive_prompt_keeps_report_mark() {
-  thread_keepalive_prompt_keeps_report_mark "[project-threads keepalive]"
-}
-# 送る側が新しい目印に移る間は、古い目印と新しい目印のどちらも届く
+# 見張りが送る目印は [local-projects keepalive]（bin/thread-keepalive）
 test_thread_keepalive_prompt_with_new_tag_keeps_report_mark() {
   thread_keepalive_prompt_keeps_report_mark "[local-projects keepalive]"
 }
