@@ -10208,6 +10208,7 @@ test_core_has_no_agent_implementation() {
       /\bimport\s*["'\'']([^"'\'']+)["'\'']/g,
       /\b(?:import|require)\s*\(\s*["'\'']([^"'\'']+)["'\'']\s*\)/g,
     ];
+    let apiImports = 0;
     for (const file of files) {
       const code = readFileSync(file, "utf8").split("\n").filter((line) => !/^\s*\/\//.test(line)).join("\n");
       for (const [i, form] of forms.entries()) {
@@ -10215,12 +10216,16 @@ test_core_has_no_agent_implementation() {
           const spec = i === 0 ? m[4] : m[1];
           if (!spec.startsWith(".")) continue;
           const target = resolve(dirname(file), spec);
+          if (target === api) apiImports++;
           if (!target.startsWith(`${core}/`) || target === api) continue;
           if (i === 0 && m[1] === "import" && m[2] !== undefined && m[3].trimStart().startsWith("{")) continue;
           console.log(`${file}: ${m[0].replace(/\s+/g, " ")}`);
         }
       }
-    }' "$BIN/../.." "${agent_files[@]}")"
+    }
+    // 正規表現が何も拾わなくなる壊れ方で、違反が無いように見えないように
+    if (apiImports === 0) console.log("lib/agent-api.ts を import する agent の実装が 1 つも見つからない");
+    ' "$BIN/../.." "${agent_files[@]}")" || ng "agent の実装の import を集められない"
   eq "" "$found" "lib/agent-api.ts のほかの中核を実行時に import する agent の実装"
 }
 

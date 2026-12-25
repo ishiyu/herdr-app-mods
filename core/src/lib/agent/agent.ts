@@ -51,7 +51,7 @@ export type InputBoxState = { kind: "unreadable" } | { kind: "stashed" } | { kin
 // 記録を読めなければ投げる
 export type StoppedTurn = { kind: "passed" } | { kind: "unwritten" } | { kind: "judged"; used: boolean | null; human: unknown };
 
-// 各関数の意味は、実装（agent/src/claude/ の同じ働きの関数）の説明に書く
+// 各関数の意味は、いまは実装が 1 つだけなので、その実装の同じ働きの関数の説明に書いてある。2 つ目の実装を足すときに、agent によらない語でここへ移す
 export type AgentDriver = {
   // project の agent の設定フォルダ（アカウント）
   checkAgentConfigDirOption(value: string): { dir: string } | { reason: string };
