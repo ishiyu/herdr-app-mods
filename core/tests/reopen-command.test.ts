@@ -11,9 +11,9 @@ test("pj の alias の形と、pj が無いときの bin/pj の絶対パスの�
   );
 });
 
-test("bin は渡されたパスのまま使う（古いパスから開いた project では古いパス）", () => {
+test("bin は渡されたパス（project.json の coordinator.bin）のまま使う", () => {
   assert.equal(
-    reopenCommand("a-1", "/repo/project-threads/bin"),
-    "`pj open a-1 --new`（pj が無ければ `/repo/project-threads/bin/pj open a-1 --new`。repo の中で打つ）",
+    reopenCommand("a-1", "/elsewhere/bin"),
+    "`pj open a-1 --new`（pj が無ければ `/elsewhere/bin/pj open a-1 --new`。repo の中で打つ）",
   );
 });

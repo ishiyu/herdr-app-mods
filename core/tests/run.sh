@@ -304,16 +304,16 @@ test_open_again_continues_and_replaces_list_pane() {
   eq "claude-opus-5-5" "$(jq -r '.[index("--settings") + 1] | fromjson | .env.ANTHROPIC_DEFAULT_OPUS_MODEL' "$STUB_STATE/claude-args.json")" "開き直しでも Opus の版を固定する"
 }
 
-# repo の外（各 project の coordinator.bin・動いている coordinator の prompt・alias）は古いパス <repo>/project-threads/bin を
-# 呼び続ける。repo の symlink project-threads（→ core/src）を通しても、一覧の pane を開く herdr-mod/src/bin/open-list に届く
-test_open_from_old_path_opens_list_pane() {
-  local old_bin
-  old_bin="$(cd "$BIN/../../.." && pwd)/project-threads/bin"
-  (cd "$REPO" && HC_TERMINAL_ID=t100 HERDR_SESSION=s1 HOME="$T/home" "$old_bin/open" demo 2>/dev/null) || ng "古いパスの open が失敗"
+# core/src への symlink を通したパスで open を呼んでも、一覧の pane を開く herdr-mod/src/bin/open-list に届く
+test_open_via_symlink_opens_list_pane() {
+  local link_bin
+  ln -s "$(cd "$BIN/.." && pwd)" "$T/linked-src"
+  link_bin="$T/linked-src/bin"
+  (cd "$REPO" && HC_TERMINAL_ID=t100 HERDR_SESSION=s1 HOME="$T/home" "$link_bin/open" demo 2>/dev/null) || ng "symlink を通したパスの open が失敗"
   logged '"do","pane.split","--direction","right","--pane","pOWN","--mod","local-projects","--props","{\"project\":\"'"$PROJECT"'\"}"'
   eq "pLIST" "$(jq -r .listPane "$PROJECT/project.json")" "一覧の pane"
-  # coordinator.bin は呼ばれたパスのまま（論理のパス）。古いパスから開いた project には古いパスが書かれる
-  eq "$old_bin" "$(jq -r .coordinator.bin "$PROJECT/project.json")" "coordinator.bin"
+  # coordinator.bin は呼ばれたパスのまま（論理のパス）。symlink を通したパスから開いた project にはそのパスが書かれる
+  eq "$link_bin" "$(jq -r .coordinator.bin "$PROJECT/project.json")" "coordinator.bin"
 }
 
 # threadConnectors を書くのは作るときだけ。欄の無い既存の project も、user が on にした project も、開き直しで変えない
@@ -822,20 +822,17 @@ test_open_without_coordinator_skills_file_copies_template() {
   eq '{"dropped":"name-only"}' "$(coordinator_skill_overrides)" "雛形の一覧で名前だけにする skill"
 }
 
-# 取り込みの日に user が設定のフォルダを新しい名前（local-projects）へ移し、古い名前（project-threads）をそれへの symlink にする。
-# その形で開いて thread を起動しても、雛形から作る処理は user が書いた一覧を上書きしない
-test_open_keeps_skills_files_in_renamed_config_dir() {
+# 開いて thread を起動しても、雛形から作る処理は user が書いた一覧を上書きしない
+test_open_and_start_keep_user_skills_files() {
   mkdir -p "$XDG_CONFIG_HOME/local-projects"
   echo "kept-by-coordinator" > "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt"
   echo "kept-by-thread" > "$XDG_CONFIG_HOME/local-projects/thread-skills.txt"
-  ln -s local-projects "$XDG_CONFIG_HOME/project-threads"
   local err
   err="$(open_project 2>&1 >/dev/null)" || ng "open が失敗: $err"
   start_thread >/dev/null 2>>"$T/start-err" || ng "start が失敗: $(cat "$T/start-err")"
   eq "kept-by-coordinator" "$(cat "$XDG_CONFIG_HOME/local-projects/coordinator-skills.txt")" "coordinator の skill の一覧"
   eq "kept-by-thread" "$(cat "$XDG_CONFIG_HOME/local-projects/thread-skills.txt")" "thread の skill の一覧"
   [[ "$err$(cat "$T/start-err")" != *"雛形から"* ]] || ng "雛形から作った: $err$(cat "$T/start-err")"
-  [[ -L "$XDG_CONFIG_HOME/project-threads" ]] || ng "古い名前の symlink を置き換えた"
 }
 
 # 読めない・作れないときは、黙って飛ばさず、project も作らずに止め、user の対応を出す
@@ -7762,21 +7759,21 @@ test_handoff_exit_starts_helper_and_tells_reopen_command() {
 }
 
 # coordinator に読ませる文（開き直し方の行・memory の整理の知らせ）の bin/ は、open が書いた coordinator.bin（coordinator の
-# 許可の規則と同じパス。古いパスから開いた project では古いパス）。無ければ handoff 自身の bin/
+# 許可の規則と同じパス。symlink を通したパスから開いた project ではそのパス）。無ければ handoff 自身の bin/
 test_handoff_texts_use_coordinator_bin() {
   open_project 2>/dev/null
   coordinator_alive
   local updated out
-  updated="$(jq '.coordinator.bin = "/old/project-threads/bin"' "$PROJECT/project.json")"
+  updated="$(jq '.coordinator.bin = "/elsewhere/bin"' "$PROJECT/project.json")"
   printf '%s\n' "$updated" > "$PROJECT/project.json"
   write_progress
   out="$(handoff_as t100 --exit "$PROJECT")" || ng "handoff --exit が失敗"
-  [[ "$out" == *'`/old/project-threads/bin/pj open demo --new`'* ]] || ng "開き直し方の行が coordinator.bin を使っていない: $out"
+  [[ "$out" == *'`/elsewhere/bin/pj open demo --new`'* ]] || ng "開き直し方の行が coordinator.bin を使っていない: $out"
   printf '# memory の整理候補\n' > "$PROJECT/memory-cleanup.md"
   printf 'done\n' > "$STUB_STATE/wait-states"
   : > "$STUB_LOG"
   after_turn || ng "補助が失敗"
-  logged "\`/old/project-threads/bin/memory $PROJECT check\` の出力のとおり"
+  logged "\`/elsewhere/bin/memory $PROJECT check\` の出力のとおり"
   updated="$(jq 'del(.coordinator.bin)' "$PROJECT/project.json")"
   printf '%s\n' "$updated" > "$PROJECT/project.json"
   write_progress
@@ -8995,11 +8992,13 @@ test_overview_fetches_and_opens_tab() {
   [[ "$out" == *"完了 0・着手中 0・未着手 0"* && "$out" == *"タブ「進み具合 · demo」に開きました"* ]] || ng "出力: $out"
 }
 
-test_overview_from_old_path_opens_tab() {
+# core/src への symlink を通したパスで overview を呼んでも、repo の herdr-mod/src/bin/open-overview に届く
+test_overview_via_symlink_opens_tab() {
   overview_project
-  local old_bin out
-  old_bin="$(cd "$BIN/../../.." && pwd)/project-threads/bin"
-  out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$old_bin/overview" "$PROJECT")" || ng "古いパスの overview が失敗した: $out"
+  local link_bin out
+  ln -s "$(cd "$BIN/.." && pwd)" "$T/linked-src"
+  link_bin="$T/linked-src/bin"
+  out="$(STUB_LOG_FD9='' HERDR_SESSION=s1 "$link_bin/overview" "$PROJECT")" || ng "symlink を通したパスの overview が失敗した: $out"
   logged "[\"herdr-app\",\"do\",\"tab.new\",\"--name\",\"進み具合 · demo\",\"--mod\",\"local-projects\",\"--props\",\"{\\\"project\\\":\\\"$PROJECT\\\",\\\"view\\\":\\\"umbrella\\\"}\"]"
 }
 
@@ -10181,15 +10180,13 @@ test_herdr_install_removes_stale_files_and_keeps_herdr_files() {
   eq "{}" "$(cat "$dst/jsconfig.json")" "Herdr が書くエディタ設定"
 }
 
-test_herdr_install_replaces_symlink_and_keeps_old_mod() {
-  mkdir -p "$T/herdr-app/mods/project-threads" "$T/linked"
-  echo old > "$T/herdr-app/mods/project-threads/main.js"
+test_herdr_install_replaces_symlink() {
+  mkdir -p "$T/herdr-app/mods" "$T/linked"
   echo linked > "$T/linked/main.js"
   ln -s "$T/linked" "$T/herdr-app/mods/local-projects"
   install_herdr_mod >/dev/null || ng "install.sh が失敗"
   [[ -d "$T/herdr-app/mods/local-projects" && ! -L "$T/herdr-app/mods/local-projects" ]] || ng "symlink を実体に置き換えていない"
   eq "linked" "$(cat "$T/linked/main.js")" "symlink の先は書き換えない"
-  eq "old" "$(cat "$T/herdr-app/mods/project-threads/main.js")" "古い名前の置き場 mods/project-threads/"
 }
 
 test_herdr_install_fails_without_herdr_app_home() {

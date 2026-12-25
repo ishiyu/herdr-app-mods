@@ -6,7 +6,7 @@
 // 前面のプロセスが claude になる）を入口の bash で保つため。
 //
 // usage: bun open.ts <MOD_DIR> <入口の PID> <起動の記録のファイル> <name> [--new] [--config-dir <絶対パス> | --config-dir default]
-//   MOD_DIR       入口が呼ばれたパスから決めた論理のパス（古いパス <repo>/project-threads/bin/open から呼べば <repo>/project-threads）
+//   MOD_DIR       入口が呼ばれたパスから決めた論理のパス（symlink を通したパスから呼べば、その symlink を含むパス）
 //   入口の PID    exec の後に coordinator の claude の PID になる。見張りと常駐に渡す
 //   起動の記録    NUL で区切って順に、coordinator の CLAUDE_CONFIG_DIR（空なら外す）・作業フォルダ・claude の引数を書く
 //   --new         前回の coordinator の会話を引き継がず、新しい会話で開く
@@ -263,8 +263,8 @@ function main(args: string[]): void {
   // （残っていると 2 枚になる）。開けなくても project は開く（一覧が出ないだけ。理由は open-list が出す）。
   // 一覧を開かなかったとき（Herdr アプリの外・開けなかった）は listPane の記録を消す。古い番号を残すと、Herdr アプリの再起動などで
   // その番号が別の pane に使われた後に、次に開くときに関係の無い pane を閉じうる（前回の一覧の pane が残って 2 枚になることはある）
-  // repo は物理のパスで決める。MOD_DIR は論理のパスなので、古いパス（repo の symlink project-threads → core/src）から
-  // 呼ぶと <repo>/project-threads になり、MOD_DIR からの .. の数では repo に届かない。realpathSync(`${modDir}/../..`) は .. を
+  // repo は物理のパスで決める。MOD_DIR は論理のパスなので、symlink を通したパス（core/src への symlink）から
+  // 呼ぶとその symlink のパスになり、MOD_DIR からの .. の数では repo に届かない。realpathSync(`${modDir}/../..`) は .. を
   // symlink を解く前に字面で詰めるので、MOD_DIR の実体から 2 つ上をたどる
   const repoDir = dirname(dirname(realpathSync(modDir)));
   let listPane: string | null = null;

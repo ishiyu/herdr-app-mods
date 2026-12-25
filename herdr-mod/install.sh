@@ -5,7 +5,6 @@
 # （core/src）を 1 つのフォルダへ平らに写す。symlink にしないのは、Herdr のフォルダ監視が symlink の先を追わず、
 # リンク先を編集してもホットリロードされないため（herdr-app-config/install.sh と同じ）。
 # 監視して置き直す --watch は持たない。herdr-app-config/install.sh --watch がこのスクリプトを呼び直す。
-# 古い名前の置き場 mods/project-threads/ には触らない（開いている古い一覧の pane のために残し、#38 で外す）
 #
 # usage: herdr-mod/install.sh
 set -euo pipefail

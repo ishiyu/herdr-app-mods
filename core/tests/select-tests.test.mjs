@@ -218,7 +218,7 @@ test("フォルダを組み立てて読むものは、その下のファイル�
   assert.deepEqual(run(["core/src/prompts/commands/relay.md"]).tests, ["test_message_sends", "test_open_makes_project"]);
 });
 
-test("偽物・選び方・workflow・herdr-mod/・古いパスの symlink を変えたら全件", () => {
+test("偽物・選び方・workflow・herdr-mod/・package.json を変えたら全件", () => {
   for (const path of [
     "core/tests/stubs/hc",
     "core/tests/select-tests.ts",
@@ -226,8 +226,6 @@ test("偽物・選び方・workflow・herdr-mod/・古いパスの symlink を�
     // Herdr の画面の側は bin/open などが組み立てたパスで呼ぶので、名前の参照では拾えない
     "herdr-mod/src/bin/open-list",
     "herdr-mod/src/mod.json",
-    // 古いパスの symlink
-    "project-threads",
     // node・bun・pnpm の版
     "package.json",
   ]) {

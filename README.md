@@ -9,8 +9,6 @@ local projects（1 つの依頼を複数の Claude Code に分けて進める一
 | [tui](tui/) | terminal の中で動く一覧（下の「local projects の一覧を terminal で開く（tui）」） |
 | [herdr-mod](herdr-mod/) | Herdr アプリの一覧の mod（`src/`）と、Herdr の画面を開く処理（`src/bin/`）と、mod を置くスクリプト（`install.sh`） |
 
-repo の直下の `project-threads` は `core/src` への symlink。repo の外から古いパス（`<この repo>/project-threads/bin/…`）で呼ぶもの（各 project の `project.json` の `coordinator.bin`・動いている coordinator と thread の prompt・許可・hook・alias）のためだけに残している（#38 で外す）。repo の中のコード・テスト・文書はこの symlink を使わない。
-
 [Herdr](https://herdr.dev) の Mac アプリ向けの一覧の mod は、次の 1 つ。
 
 | mod | 内容 |
@@ -57,7 +55,7 @@ coordinator と thread が user に聞かずに進めてよい操作と、進め
 - `bin/open` は新しい project を作るとき、その repo に `repo-coordinator-rules.md`・`repo-thread-rules.md` が無ければ雛形を置く。全 project 共通のファイルと、既にある repo・project を置いていない repo のファイルは手で作る: `mkdir -p ~/.config/local-projects && cp core/src/templates/coordinator-rules.md core/src/templates/thread-rules.md ~/.config/local-projects/`、`mkdir -p <repo>/.local/local-projects && cp core/src/templates/repo-coordinator-rules.md core/src/templates/repo-thread-rules.md <repo>/.local/local-projects/`
 - 一覧の pane のヘッダの「方針 N ▸」（N は項目の数。無ければ「方針 未設定」）を押すと、project を置いた repo と、thread の `worktrees.txt`（片付け済みを含む）に出てくる repo の、coordinator 用と thread 用の欄を開く。全 project 共通のファイルは出さない。開いたときと 30 秒ごとに読み直す
 
-書き方の例（`herdr-app-mods/.local/local-projects/repo-coordinator-rules.md`）:
+書き方の例（`local-projects/.local/local-projects/repo-coordinator-rules.md`）:
 
 ```markdown
 ## 自律的にやってよいこと

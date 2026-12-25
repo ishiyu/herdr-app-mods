@@ -32,8 +32,8 @@ import { reopenCommand } from "../lib/reopen-command.ts";
 import { rulesDir } from "../lib/rules-dir.ts";
 import { renderPrompt } from "./render-prompt.ts";
 
-// 起動するもの（補助・cleanup・start）と memory の整理の brief の {bin} に使う。本体の .ts の場所から決めるので、古いパス
-// （repo の symlink project-threads/bin/handoff）から呼んでも実体（core/src/bin）になる
+// 起動するもの（補助・cleanup・start）と memory の整理の brief の {bin} に使う。本体の .ts の場所から決めるので、symlink を
+// 通したパスから呼んでも実体（core/src/bin）になる
 const MOD_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const USAGE = ["[--exit] <project のフォルダ>"];
@@ -57,7 +57,7 @@ const MEMORY_TIDY_GROWTH = 10;
 const MEMORY_TIDY_TITLE = "memory の整理候補の洗い出し";
 
 // coordinator に読ませる文に入れる bin/。open が project.json の coordinator.bin に書いた、coordinator の許可の規則と同じパス
-// （古いパスから開いた project では古いパス）。無ければこの handoff の bin/
+// （symlink を通したパスから開いた project ではそのパス）。無ければこの handoff の bin/
 function coordinatorBinOf(project: string): string {
   const bin = jqField(readProjectConfig(`${project}/project.json`).coordinator, "bin");
   return typeof bin === "string" && bin !== "" ? bin : `${MOD_DIR}/bin`;

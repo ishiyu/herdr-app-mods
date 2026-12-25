@@ -40,7 +40,7 @@ async function until(check: () => boolean | Promise<boolean>, what: string) {
 
 const json = (x: unknown) => `'${JSON.stringify(x)}'`;
 
-test("pj は TUI のフォルダからの相対パス（repo の core/src/bin/pj）で呼び、古いパスの symlink（project-threads）を通さない", async () => {
+test("pj は TUI のフォルダからの相対パス（repo の core/src/bin/pj）で呼ぶ", async () => {
   assert.match(PJ, /\/core\/src\/bin\/pj$/);
   assert.ok((await readdir(fileURLToPath(new URL("../../core/src/bin/", import.meta.url)))).includes("pj"));
 });
