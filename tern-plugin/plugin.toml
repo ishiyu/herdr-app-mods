@@ -5,6 +5,8 @@ version = "0.1.0"
 description = "local projects の thread の一覧（pj ls --json --watch）を描き、質問に回答欄から答えを送る（pj answer --value）"
 host = "host.luau"
 window = "window.luau"
+# window 全体に効くので、list.css のどの規則もこのブロックの region で範囲を絞る（core/tests/tern-plugin.test.ts が確かめる）
+styles = ["list.css"]
 
 # 開き方はパレットのコマンド（window.luau の open）1 つにする。そのコマンドがフォーカスしている pane の作業フォルダを渡す
 [[blocks]]
