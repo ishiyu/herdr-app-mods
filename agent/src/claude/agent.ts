@@ -5,7 +5,6 @@ import { autoMemoryIndexOf } from "./auto-memory.ts";
 import { checkConfigDirOption, claudeConfigDirOf, configEnvOf, setClaudeConfigDir, useClaudeConfigOf } from "./config-dir.ts";
 import { draftBeforeStop, pressStash, sendKeepingDraft, sendNowKeepingDraft } from "./draft.ts";
 import { claudeWithIn, claudeWithSessionIn, isClaudeWith } from "./foreground.ts";
-import { MISSING_TRANSCRIPT, readPromptSubmittedInput, readTurnStoppedInput } from "./hook-input.ts";
 import { inputBoxHolds, inputBoxStateOf, screenOf } from "./input-box.ts";
 import { coordinatorLaunchOf, threadEffort, threadLaunchArgv, threadLaunchSettings } from "./launch.ts";
 import { IDLE_MIN, LATEST_MIN, lastRequestCacheOf } from "./prompt-cache.ts";
@@ -13,7 +12,6 @@ import { scratchpadOf } from "./scratchpad.ts";
 import { rememberThreadSkillNames, threadSkillNamesSeenFile, withKeptSkills, withThreadSkills } from "./skill-overrides.ts";
 import {
   contextTokensOf,
-  fromHuman,
   humanInputAfter,
   lastApiCallEpoch,
   lastLineEpoch,
@@ -21,7 +19,6 @@ import {
   turnEnded,
   turnProgressAfter,
 } from "./transcript.ts";
-import { judgeStoppedTurn } from "./turn-judge.ts";
 
 export default {
   checkAgentConfigDirOption: checkConfigDirOption,
@@ -30,17 +27,12 @@ export default {
   setAgentConfigDir: setClaudeConfigDir,
   useAgentConfigOf: useClaudeConfigOf,
   contextTokensOf,
-  fromHuman,
   humanInputAfter,
   lastApiCallEpoch,
   lastLineEpoch,
   transcriptOf,
   turnEnded,
   turnProgressAfter,
-  MISSING_TRANSCRIPT,
-  readPromptSubmittedInput,
-  readTurnStoppedInput,
-  judgeStoppedTurn,
   rememberThreadSkillNames,
   threadSkillNamesSeenFile,
   withKeptSkills,

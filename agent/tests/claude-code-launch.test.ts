@@ -3,7 +3,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { coordinatorLaunchOf, shellWord, threadEffort } from "../src/claude/launch.ts";
+import { accessSync, constants } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { coordinatorLaunchOf, shellWord, threadEffort, threadLaunchSettings } from "../src/claude/launch.ts";
+
+const CLAUDE = fileURLToPath(new URL("../src/claude/", import.meta.url)).replace(/\/$/, "");
 
 test("shellWord は、シェルが 1 語として読んで元のパスに戻る文字列を返す", () => {
   // ふつうのパス（worktree の = を含む）は printf '%q' と同じくそのまま
@@ -13,6 +17,16 @@ test("shellWord は、シェルが 1 語として読んで元のパスに戻る�
   const odd = `~/a b\tc!"#$&'()*;<>?[\\]^\`{|}=,@%+:~`;
   const echoed = spawnSync("bash", ["-c", `printf '%s' ${shellWord(odd)}`], { encoding: "utf8" });
   assert.equal(echoed.stdout, odd);
+});
+
+test("threadLaunchSettings の hook の command は Claude の実装の hooks/ の入口を指し、入口は実行できる", () => {
+  const settings = threadLaunchSettings({ bin: "/m/bin", allowedCommands: ["report"], otelAttributes: "a=b", connectorsOff: false });
+  const hooks = settings.hooks as Record<string, { hooks: { type: string; command: string }[] }[]>;
+  assert.equal(hooks.UserPromptSubmit[0].hooks[0].command, shellWord(`${CLAUDE}/hooks/prompt-submitted`));
+  assert.equal(hooks.Stop[0].hooks[0].command, shellWord(`${CLAUDE}/hooks/turn-stopped`));
+  for (const name of ["prompt-submitted", "turn-stopped"]) accessSync(`${CLAUDE}/hooks/${name}`, constants.X_OK);
+  // 許可の規則は中核の bin のまま
+  assert.deepEqual(settings.permissions, { allow: ["Bash(/m/bin/report *)"] });
 });
 
 test("threadEffort は opus と sonnet に high を返し、知らない model では投げる", () => {

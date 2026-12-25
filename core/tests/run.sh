@@ -10,6 +10,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$(cd "$HERE/../src/bin" && pwd)"
 HERDR_DIR="$(cd "$HERE/../../herdr-mod/src/bin" && pwd)"
+# Claude Code の agent の実装（hook の入口・plugin・雛形）の置き場。実装は自分の置き場を symlink を解いたパスで組むので、ここも解く
+AGENT_CLAUDE="$(cd "$HERE/../../agent/src/claude" && pwd -P)"
 # herdr-mod/install.sh は repo からのパスを含む形で書く。テストの選び方（select-tests.ts）は repo の直下からのパスで
 # 参照を探すので、こう書くと、install.sh が写す中核のファイル（core/src/state.js など）の変更から install.sh のテストに届く
 HERDR_INSTALL="$HERE/../../herdr-mod/install.sh"
@@ -652,6 +654,9 @@ DIR=$PROJECT/threads/t001" "$out" "start の出力"
   disallows_unused_tools "$(jq -c .foreground.argv "$argv")"
   # coordinator 用の command がある plugin/ は渡さない
   eq "$(cd "$BIN/.." && pwd)/defer-artifact" "$(plugin_dirs "$(jq -c .foreground.argv "$argv")")" "Artifact を遅延ロードにする plugin"
+  # hook の入口は Claude の実装の置き場（中核の bin/ ではない）
+  eq "$AGENT_CLAUDE/hooks/prompt-submitted" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.UserPromptSubmit[0].hooks[0].command' "$argv")" "入力の hook の入口"
+  eq "$AGENT_CLAUDE/hooks/turn-stopped" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.Stop[0].hooks[0].command' "$argv")" "ターンの終わりの hook の入口"
   # --chrome を付けなければ、Claude in Chrome を切る（user の既定が有効でも切れるよう、明示して渡す）
   chrome_flag_is --no-chrome "$(jq -c .foreground.argv "$argv")"
   # open が新しく作った project は threadConnectors が false なので、claude.ai の connector を切る
@@ -1065,9 +1070,11 @@ session_transcript() {
 prompt_input() { # <入力の本文>  claude が UserPromptSubmit の hook に渡す JSON
   jq -nc --arg p "$1" --arg t "$(session_transcript)" '{hook_event_name: "UserPromptSubmit", prompt: $p, prompt_id: "id:\($p)", transcript_path: $t}'
 }
-# 作業中に送った入力の形。hook は送った時点で動き、入力はまだ会話の記録に渡っていない
+# 作業中に送った入力の形。hook は送った時点で動き、入力はまだ会話の記録に渡っていない。stop_hook と同じく、起動の --settings の
+# hook の command を thread の terminal の環境で動かす
 queue_prompt() { # <入力の本文>
-  prompt_input "$1" | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$PROJECT/threads/t001" "$BIN/prompt-submitted"
+  prompt_input "$1" | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$PROJECT/threads/t001" \
+    bash -c "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.UserPromptSubmit[0].hooks[0].command' "$STUB_STATE/get-t900.json")"
 }
 # ターンの始めの入力の形。claude は hook が終わってから、入力を user の行として会話の記録に書く（hook が失敗しても書く）。
 # hook の終了コードを返す
@@ -1254,17 +1261,42 @@ test_stop_hook_gives_up_quietly_after_new_input() {
 test_stop_hook_removes_mark_when_input_races() {
   done_then_question text
   # terminal の写しを付ける直前に、次の入力の hook が最後まで動いた（hook の中の hc label report= は割り込まずに偽物へ渡る）
-  export RACE_BIN="$BIN" RACE_DIR="$PROJECT/threads/t001" RACE_INPUT
+  export RACE_HOOK="$AGENT_CLAUDE/hooks/prompt-submitted" RACE_DIR="$PROJECT/threads/t001" RACE_INPUT
   RACE_INPUT="$(prompt_input "次の入力")"
   # shellcheck disable=SC2016  # 差し替えのスクリプトの中で展開する
   race_hc 'if [[ "$1" == label && "${3:-}" == report=done ]]; then
-  printf "%s\n" "$RACE_INPUT" | CLAUDE_PROJECT_DIR="$RACE_DIR" "$RACE_BIN/prompt-submitted"
+  printf "%s\n" "$RACE_INPUT" | CLAUDE_PROJECT_DIR="$RACE_DIR" "$RACE_HOOK"
 fi'
   run_stop_hook "$REPLY" || ng "hook が失敗"
   logged '["hc","label","t900","report=done",'
   eq "" "$(report_mark_at)" "写しを付ける間に入力が来たとき"
   eq "null" "$(jq -r '.labels.report' "$STUB_STATE/get-t900.json")" "写しを付ける間に入力が来たときの terminal の写し"
   eq "" "$(hook_failures)" "写しを付ける間に入力が来たときの失敗"
+}
+
+# 中核の古いパス（bin/prompt-submitted・bin/turn-stopped）は、取り込む前から動いている thread の --settings に入っているので、
+# Claude Code の hook の入口（agent/src/claude/hooks/）へ stdin と環境をそのまま渡す。#172 で転送を消したらこのテストも消す
+test_old_hook_paths_forward_to_agent_hooks() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  report_as t900 done "終わった" >/dev/null
+  local dir="$PROJECT/threads/t001" code
+  : > "$STUB_LOG"
+  prompt_input "coordinator に伝えた？" | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" "$BIN/prompt-submitted" || ng "古いパスの入力の hook が失敗"
+  eq "" "$(report_mark_at)" "古いパスで入力を受けた後の報告の印"
+  eq "id:coordinator に伝えた？" "$(cat "$dir/input-id")" "古いパスで書いた入力の id"
+  logged '["hc","label","t900","report=","report.at="]'
+  REPLY="$T/transcript.jsonl"
+  transcript_lines "human:brief" tool "human:coordinator に伝えた？" text > "$REPLY"
+  # 後ろのプロセスは fd 7 を引き継ぐので、$(...) は判定が終わって fd 7 が閉じるまで戻らない
+  code="$({
+    jq -nc --arg t "$REPLY" '{hook_event_name: "Stop", transcript_path: $t, stop_hook_active: false, last_assistant_message: "はい", prompt_id: "id:coordinator に伝えた？"}' \
+      | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" "$BIN/turn-stopped" > "$T/hook.out"
+    echo "$?"
+  } 7>&1)"
+  eq "0" "$code" "古いパスの Stop の hook の終了コード"
+  eq "$(jq -r .at "$dir/status.json")" "$(report_mark_at)" "古いパスで返事だけのターンを終えた後の報告の印"
+  eq "" "$(hook_failures)" "古いパスの判定の失敗"
 }
 
 # 確かめてから印を置くまでの間に入力の hook が動いた形（hook は input-id を書いてから印を消すので、置いた後に見れば分かる）は、
@@ -1320,7 +1352,7 @@ test_prompt_hook_fails_without_transcript_path() {
   start_thread >/dev/null
   report_as t900 done "終わった" >/dev/null
   echo 10 > "$PROJECT/threads/t001/input-transcript-size"
-  fails bash -c "jq -nc '{prompt: \"続き\", prompt_id: \"id:続き\"}' | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR='$PROJECT/threads/t001' '$BIN/prompt-submitted'"
+  fails bash -c "jq -nc '{prompt: \"続き\", prompt_id: \"id:続き\"}' | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR='$PROJECT/threads/t001' '$AGENT_CLAUDE/hooks/prompt-submitted'"
   [[ "$ERR" == *"transcript_path が無い"* ]] || ng "失敗の理由が出ていない: $ERR"
   [[ ! -e "$PROJECT/threads/t001/input-transcript-size" ]] || ng "前の入力の時点の大きさが残っている"
   eq "" "$(report_mark_at)" "入力の後の報告の印"
@@ -1420,7 +1452,7 @@ test_report_marks_after_subagent_handback_between_turns() {
   # 受け渡しは hook を通ってから、記録に書かれる。hook の prompt には、記録の本文の前に付く「Another Claude session sent a message:」が付かない
   handback() {
     jq -nc --arg t "$transcript" '{hook_event_name: "UserPromptSubmit", prompt: "<agent-message from=\"a1\">\n[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n  調べた結果\n</agent-message>", prompt_id: "id:handback", transcript_path: $t}' \
-      | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" "$BIN/prompt-submitted" || ng "受け渡しのときに hook が失敗"
+      | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" "$AGENT_CLAUDE/hooks/prompt-submitted" || ng "受け渡しのときに hook が失敗"
     # 記録の行は 2.1.358 の形
     jq -nc '{type: "user", isMeta: true, promptSource: "system", turnOrigin: "peer", origin: {kind: "peer", handback: true, name: "general-purpose"}, promptId: "id:handback", message: {role: "user", content: "Another Claude session sent a message:\n<agent-message from=\"a1\">\n[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n  調べた結果\n</agent-message>"}}' >> "$transcript"
   }
@@ -1998,6 +2030,9 @@ test_message_resumes_stopped_thread() {
   eq "false" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .autoMemoryEnabled' "$argv")" "再開でも auto-memory を切る"
   disallows_unused_tools "$(jq -c .foreground.argv "$argv")"
   eq "$(cd "$BIN/.." && pwd)/defer-artifact" "$(plugin_dirs "$(jq -c .foreground.argv "$argv")")" "再開でも Artifact を遅延ロードにする plugin を渡す"
+  # 再開した thread の hook は Claude の実装の入口を指す（取り込む前の古いパスで動いていた thread も、再開で入れ替わる）
+  eq "$AGENT_CLAUDE/hooks/prompt-submitted" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.UserPromptSubmit[0].hooks[0].command' "$argv")" "再開の入力の hook の入口"
+  eq "$AGENT_CLAUDE/hooks/turn-stopped" "$(jq -r '.foreground.argv | .[index("--settings") + 1] | fromjson | .hooks.Stop[0].hooks[0].command' "$argv")" "再開のターンの終わりの hook の入口"
   # start で切った thread は、再開でも切る
   chrome_flag_is --no-chrome "$(jq -c .foreground.argv "$argv")"
   eq "false" "$(jq -r .chrome "$PROJECT/threads/t001/thread.json")" "thread.json の chrome"
@@ -10200,6 +10235,9 @@ test_core_has_no_agent_implementation() {
   # 会話の記録・設定フォルダ・hook の入力の知識
   found="$(grep -nE 'CLAUDE_CONFIG_DIR|CLAUDE_PROJECT_DIR|CLAUDE_CODE_TMPDIR|transcript_path|last_assistant_message|prompt_id|api-request|task-notification|agent-message|skillOverrides' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核にある Claude Code の知識"
+  for file in bin/prompt-submitted.ts bin/turn-stopped-judge.ts; do
+    [[ ! -e "$BIN/../$file" ]] || ng "中核に Claude Code の hook の本体 $file が残っている"
+  done
   # 画面の入力欄の読み方・書きかけの退避のキー・前面のプログラムが claude かの判定
   found="$(grep -nE '"ctrl\+s"|❯|[!=]== "claude"' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核にある Claude Code の画面とキーの知識"
@@ -10210,12 +10248,16 @@ test_core_has_no_agent_implementation() {
     # thread を別の agent で動かしても Claude Code のまま使うので、agent の実装に入れない
     grep -vE '^[^:]*/(cleanup|next-actions)\.ts:' || true)"
   eq "" "$found" "中核にある Claude Code の起動と hook の登録の知識"
-  # bash の入口と部品。turn-stopped は Claude Code の Stop の hook の入口で、CLAUDE_PROJECT_DIR を読む。動いている claude の
-  # --settings にパスが入っているので、中核の外に動かせない。_*.sh はコマンドが source する部品で shebang を持たないので、
-  # shebang を見ずに足す
+  # bash の入口と部品。prompt-submitted と turn-stopped は、Claude Code の hook の入口（agent/src/claude/hooks/）へ渡すだけの転送で、
+  # 古いパスを --settings に持ったまま動いている thread のために残す（#172 で消す）。中身が転送だけであることを別に確かめて外す。
+  # _*.sh はコマンドが source する部品で shebang を持たないので、shebang を見ずに足す
   local name bash_files=()
+  for name in prompt-submitted turn-stopped; do
+    eq "#!/usr/bin/env bash
+exec \"\${BASH_SOURCE[0]%/*}/../../../agent/src/claude/hooks/$name\" \"\$@\"" "$(grep -vE '^[[:space:]]*#($|[^!])' "$BIN/$name")" "転送の $name のコメントでない行"
+  done
   for file in "$BIN"/*; do
-    [[ -f "$file" && "${file##*/}" != _*.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" && "${file##*/}" != turn-stopped ]] && bash_files+=("$file")
+    [[ -f "$file" && "${file##*/}" != _*.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" && "${file##*/}" != prompt-submitted && "${file##*/}" != turn-stopped ]] && bash_files+=("$file")
   done
   bash_files+=("$BIN"/_*.sh)
   for name in open pj answer _lib.sh; do

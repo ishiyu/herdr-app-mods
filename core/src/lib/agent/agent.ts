@@ -1,6 +1,7 @@
 // thread と coordinator の中で動く agent との境目。中核のコマンドは agent に固有の知識（会話の記録・画面・起動の引数・hook の入力）を
 // 持たず、ここの関数だけを使う。実装は中核の外（agent/src/<名前>/agent.ts）に置き、agent/agents.json の登録の先頭を起動時に 1 回
-// 読み込む。中核が特定の agent の名前を知らずに済むようにするため。
+// 読み込む。中核が特定の agent の名前を知らずに済むようにするため。agent の hook の入口も実装の側に置き、入口は中核の
+// 「入力が届いた」「ターンが終わった」（lib/turn-events.ts）を lib/agent-api.ts から呼ぶ。
 // 実装は AgentDriver の形の default の export を持つ（実装の側で satisfies AgentDriver を付ける。読み込みは文字列のパスなので、
 // 登録と実装の対応は型の検査に入らない）。境界を渡る型の正本はこのファイルで、実装は import type で読む。
 // 実装が実行時に使う中核の部品は lib/agent-api.ts が渡す。このファイルは agent-api.ts を import しない（循環する）
@@ -44,13 +45,6 @@ export type DraftBeforeStop = "clear" | "suggestion" | "stashed" | "unreadable" 
 //   empty       入力欄が空
 export type InputBoxState = { kind: "unreadable" } | { kind: "stashed" } | { kind: "filled"; box: string } | { kind: "empty" };
 
-// 終わったターン（入力の id が <turn>）の判定。最後の返事の文（<lastMessage>）が <会話の記録> に書かれるまで待ってから見る。
-//   passed     次の入力の行が先に記録に入った。このターンの返事は最後の人の入力より前になり、待っても現れない（失敗ではない）
-//   unwritten  待つ上限まで待っても返事が書かれない
-//   judged     最後の人の入力の後にツールを使ったか（used。人の入力が無ければ null）と、その入力の id（human）
-// 記録を読めなければ投げる
-export type StoppedTurn = { kind: "passed" } | { kind: "unwritten" } | { kind: "judged"; used: boolean | null; human: unknown };
-
 // 各関数の意味は、いまは実装が 1 つだけなので、その実装の同じ働きの関数の説明に書いてある。2 つ目の実装を足すときに、agent によらない語でここへ移す
 export type AgentDriver = {
   // project の agent の設定フォルダ（アカウント）
@@ -61,18 +55,12 @@ export type AgentDriver = {
   useAgentConfigOf(projectDir: string): void;
   // 会話の記録
   contextTokensOf(session: string): number | null;
-  fromHuman(text: unknown): boolean;
   humanInputAfter(transcript: string, size: number): "found" | "absent" | "unreadable";
   lastApiCallEpoch(session: string): number | null;
   lastLineEpoch(transcript: string): number | null;
   transcriptOf(session: string): string | null;
   turnEnded(session: string): boolean | null;
   turnProgressAfter(session: string, offset: number): TurnProgress | null;
-  // hook の入力。MISSING_TRANSCRIPT は会話の記録のパスが入力に無いときの理由の文
-  MISSING_TRANSCRIPT: string;
-  readPromptSubmittedInput(): { dir: string; prompt: string; promptId: string; transcript: string };
-  readTurnStoppedInput(): { dir: string; transcript: string; lastMessage: string; promptId: string };
-  judgeStoppedTurn(transcript: string, lastMessage: string, turn: string): StoppedTurn;
   // skill の一覧
   rememberThreadSkillNames(session: string, offset: number): boolean;
   threadSkillNamesSeenFile(): string;
@@ -131,7 +119,6 @@ export type AgentDriver = {
 
 const driver = loadRegistered<AgentDriver>("agent/agents.json");
 
-export const MISSING_TRANSCRIPT = driver.MISSING_TRANSCRIPT;
 export const IDLE_MIN = driver.IDLE_MIN;
 export const LATEST_MIN = driver.LATEST_MIN;
 
@@ -159,10 +146,6 @@ export function contextTokensOf(session: string): number | null {
   return driver.contextTokensOf(session);
 }
 
-export function fromHuman(text: unknown): boolean {
-  return driver.fromHuman(text);
-}
-
 export function humanInputAfter(transcript: string, size: number): "found" | "absent" | "unreadable" {
   return driver.humanInputAfter(transcript, size);
 }
@@ -185,18 +168,6 @@ export function turnEnded(session: string): boolean | null {
 
 export function turnProgressAfter(session: string, offset: number): TurnProgress | null {
   return driver.turnProgressAfter(session, offset);
-}
-
-export function readPromptSubmittedInput(): { dir: string; prompt: string; promptId: string; transcript: string } {
-  return driver.readPromptSubmittedInput();
-}
-
-export function readTurnStoppedInput(): { dir: string; transcript: string; lastMessage: string; promptId: string } {
-  return driver.readTurnStoppedInput();
-}
-
-export function judgeStoppedTurn(transcript: string, lastMessage: string, turn: string): StoppedTurn {
-  return driver.judgeStoppedTurn(transcript, lastMessage, turn);
 }
 
 export function rememberThreadSkillNames(session: string, offset: number): boolean {

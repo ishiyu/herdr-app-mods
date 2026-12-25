@@ -1,7 +1,12 @@
 // thread と coordinator の claude の起動の引数と --settings（許可の規則・hook の登録・env）を組み立てる。起動の手順（hostLaunch で
 // terminal を作ってターンの始まりを待つ・open の入口が exec する）は層の外（lib/launch-thread.ts・bin/open.ts）に置く
+import { fileURLToPath } from "node:url";
 import { configDirEnvOf } from "./config-dir.ts";
 import type { AgentLaunch } from "../../../core/src/lib/agent/agent.ts";
+
+// thread の claude の hook の入口（hooks/）。このファイルの置き場から組むので、呼び出し元（中核）は Claude Code の hook の置き場を知らない
+const PROMPT_SUBMITTED_HOOK = fileURLToPath(new URL("hooks/prompt-submitted", import.meta.url));
+const TURN_STOPPED_HOOK = fileURLToPath(new URL("hooks/turn-stopped", import.meta.url));
 
 // coordinator（open）と thread の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。
 // --model opus は Claude Code が決める最新の Opus を指すので、版を固定するためにこの env で opus の指す先を差し替える。
@@ -42,9 +47,9 @@ function allowRules(bin: string, allowedCommands: string[]): string[] {
 
 // thread の claude の --settings（skill の一覧を足す前）。キーの並びは移す前の bash の jq -nc と同じ（run.sh のテストが --settings の
 // 文字列を比べる）。
-// 入力を受けた時点で前の報告は済んだことになるので、報告の印を消す（bin/prompt-submitted。バックグラウンドの作業の終わりの
+// 入力を受けた時点で前の報告は済んだことになるので、報告の印を消す（hooks/prompt-submitted。バックグラウンドの作業の終わりの
 // 知らせでは消さない）。done の後の入力に thread が報告せずに返事だけで答えたら、ターンの終わりに done の印を置き直す（Stop の
-// hook の bin/turn-stopped）。
+// hook の hooks/turn-stopped）。
 // auto-memory は切る。thread は auto-memory に書かず（学びは project memory に書く）、索引は要る場面でだけ読めばよいのに、
 // 切らないと索引（zumen-engine で約 10k トークン）が毎回の入力に載る。読む場面は prompt に書く（render-prompt.ts の {auto_memory}）。
 // 次の入力の候補（prompt suggestion）は切る。thread の入力は coordinator が送るので候補は使われないのに、ターンごとに候補を作る
@@ -54,8 +59,8 @@ export function threadLaunchSettings(o: { bin: string; allowedCommands: string[]
   return {
     permissions: { allow: allowRules(o.bin, o.allowedCommands) },
     hooks: {
-      UserPromptSubmit: [{ hooks: [{ type: "command", command: shellWord(`${o.bin}/prompt-submitted`) }] }],
-      Stop: [{ hooks: [{ type: "command", command: shellWord(`${o.bin}/turn-stopped`) }] }],
+      UserPromptSubmit: [{ hooks: [{ type: "command", command: shellWord(PROMPT_SUBMITTED_HOOK) }] }],
+      Stop: [{ hooks: [{ type: "command", command: shellWord(TURN_STOPPED_HOOK) }] }],
     },
     autoMemoryEnabled: false,
     promptSuggestionEnabled: false,

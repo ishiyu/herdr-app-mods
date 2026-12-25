@@ -1,5 +1,5 @@
-// 報告の印と、入力の hook が残すファイルの読み書き。appendKeptLine は、bash のコマンド（turn-stopped）が使う _lib.sh の
-// append_kept_line と同じ書き方で、変えるときは両方を直す
+// 報告の印と、入力の hook が残すファイルの読み書き。appendKeptLine は、Claude Code の Stop の hook の入口
+// （agent/src/claude/hooks/turn-stopped）の append_kept_line と同じ書き方で、変えるときは両方を直す
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { localStampWithOffset } from "./clock.ts";
 import { hostName, hostShowReport } from "./host.ts";
