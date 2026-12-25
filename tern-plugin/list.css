@@ -1,0 +1,53 @@
+/*
+ * 一覧のブロック（local-projects.list）の字の大きさ・行の境目・回答欄の高さ（#175）。
+ * manifest の styles は window 全体に効く（Tern は範囲を絞らない）ので、どの規則もセレクタをこのブロックの region
+ * （.sf-region[data-surface='plugin.local-projects.list']）で始める。core/tests/tern-plugin.test.ts が確かめる。
+ * 値は font = "sans" の region の 13px の設計での値。Tern は region を「UI の字の大きさ ÷ 13」で zoom するので、
+ * UI の字の大きさ 12 では本文 15px・行の高さ 22.2px になり、Tern の設定（⌘= など）に合わせて変わる。
+ */
+
+/* region の font-size・line-height・--sf-lh は Tern が region に inline で書くので !important で上書きする。
+ * Markdown の見出しは本文からの倍率で一緒に大きくなる */
+.sf-region[data-surface='plugin.local-projects.list'] {
+	font-size: 16.25px !important;
+	line-height: 24px !important;
+	--sf-lh: 24px !important;
+}
+
+/* 回答欄は自前の大きさを持つので、本文と同じ値を当てる */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-editor,
+.sf-region[data-surface='plugin.local-projects.list'] .sf-ed-scroll {
+	font-size: 16.25px !important;
+	line-height: 24px !important;
+	--sf-lh: 24px !important;
+}
+
+/* 空でも 3 行（3 × 24px）の高さで見せ、1 行しか打てないように見えないようにする */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-editor .sf-ed-scroll {
+	min-height: 72px;
+}
+
+/* タブの badge と選択肢などのボタン */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-badge,
+.sf-region[data-surface='plugin.local-projects.list'] .sf-button {
+	font-size: 14px !important;
+}
+
+/* thread と thread の境目が分かるよう、行に上下の余白と下の線を付ける */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-item {
+	padding-top: 8px;
+	padding-bottom: 8px;
+	border-bottom: 1px solid var(--l2);
+}
+
+/* 行の中の欄をブロックの幅いっぱいに使う（既定では幅の半分ほどで止まり、題名が折り返す） */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-item-field {
+	flex: 1 1 auto;
+	min-width: 0;
+	max-width: none;
+}
+
+/* 行には detail を渡さないが、空の .sf-item-detail が幅の 3 分の 1 ほどを取り、欄が幅いっぱいに届かないので消す */
+.sf-region[data-surface='plugin.local-projects.list'] .sf-item-detail {
+	display: none;
+}

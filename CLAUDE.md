@@ -12,5 +12,7 @@
 - 単体テストは手元で全部流してよい
   - `bun test core/tests`（中核。`core/tests/*.test.mjs`・`*.test.ts`）
   - `node --test tui/tests/*.test.ts`
+  - `bun test host/tests`（host の実装。`host/src/<名前>/`）
 - 中核の bin の TypeScript の型の検査: `pnpm -C core install` の後に `pnpm -C core typecheck`
 - 一覧の画面（`tui/`）の型の検査: `pnpm -C tui install` の後に `pnpm -C tui typecheck`
+- host の実装（`host/`）の型の検査: `pnpm -C host install` の後に `pnpm -C host typecheck`
