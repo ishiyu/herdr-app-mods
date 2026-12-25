@@ -1,4 +1,5 @@
 [
   { "name": "claude-cloud", "module": "src/claude-cloud/monitor.ts" },
-  { "name": "overdue", "module": "src/overdue/monitor.ts" }
+  { "name": "overdue", "module": "src/overdue/monitor.ts" },
+  { "name": "parent-notes", "module": "src/parent-notes/monitor.ts" }
 ]

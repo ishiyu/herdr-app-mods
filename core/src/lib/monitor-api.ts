@@ -4,11 +4,12 @@
 // lib/monitor.ts はここを import も re-export もしない。monitor.ts が部品を読み込む途中で、部品がここを読むので循環する
 export { readyCoordinator, sendToCoordinator } from "./coordinator-send.ts";
 export { lastLineEpoch, sendKeepingDraft, transcriptOf } from "./agent/agent.ts";
-export { hostGet, useHostOf } from "./host.ts";
+export { hostGet, hostNotifiesParent, hostTerminals, useHostOf } from "./host.ts";
 export { appendNotices } from "./notices.ts";
 export { firstLineOf, writeLine } from "./report-mark.ts";
 export { isFileOrThrow, readProjectConfig } from "./project-config.ts";
 export { dueEpochOf, threadFilesNamed } from "./thread-dir-files.ts";
+export { stoppingTerminalOf } from "./thread-stop-mark.ts";
 export { jqRaw, jqRawOrEmpty } from "./jq.ts";
 export { localHourMinute, parseUtcStamp } from "./clock.ts";
 export { usage } from "./cli.ts";

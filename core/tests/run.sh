@@ -7624,6 +7624,22 @@ test_watch_keeps_checking_after_unexpected_failure() {
   logged "$KEEPALIVE_SENT"
 }
 
+# 親に自分で知らせる host（hc）では、見張りの監視の部品 parent-notes は thread の様子を読まず、許可待ちも終了も知らせない
+# （hc が coordinator に知らせるので、二重に届かせない）
+test_watch_leaves_parent_notes_to_hc() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  set_status t900 blocked
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '[thread t001 blocked]'
+  not_logged '["hc","ls"'
+  rm "$STUB_STATE/get-t900.json"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '[thread t001 exited]'
+}
+
 # --- handoff
 
 write_progress() {
@@ -10614,7 +10630,7 @@ test_core_has_no_cloud_monitor() {
   # 許すのは lib/monitor-api.ts と、型だけを読む import type {…} from（実行時に読まない）。入口（cloud-watch.mjs と拡張子の無い
   # cloud-notice）も見る。入口から中核を直接 import しても見落とさないように
   while IFS= read -r file; do monitor_files+=("$file"); done < <(find "$BIN/../../../monitor/src" -type f \( -name '*.ts' -o -name '*.mjs' -o ! -name '*.*' \))
-  for file in claude-cloud/monitor.ts claude-cloud/cloud-notice.ts claude-cloud/cloud-watch.mjs claude-cloud/cloud-notice overdue/monitor.ts; do
+  for file in claude-cloud/monitor.ts claude-cloud/cloud-notice.ts claude-cloud/cloud-watch.mjs claude-cloud/cloud-notice overdue/monitor.ts parent-notes/monitor.ts; do
     [[ " ${monitor_files[*]} " == *"/monitor/src/$file "* ]] || ng "検査する監視の部品に $file が無い: ${monitor_files[*]}"
   done
   found="$(bun -e '
