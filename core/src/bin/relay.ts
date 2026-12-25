@@ -12,13 +12,14 @@
 //        relay <送り元の project のフォルダ> <送り先の project のフォルダ> --file <本文のファイル> [--attach <絶対パス>]...
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, type Stats } from "node:fs";
 import { resolve } from "node:path";
+import { isAgentWith, sendKeepingDraft } from "../lib/agent/agent.ts";
 import { isEnvName, scanDir } from "../lib/attach-scan.ts";
-import { isClaudeWith, sendKeepingDraft, sleepSeconds } from "../lib/claude-terminal.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
 import { hostSelf } from "../lib/host.ts";
 import { jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import { isFileOrThrow, readProjectConfig, type ProjectConfig } from "../lib/project-config.ts";
+import { sleepSeconds } from "../lib/sleep.ts";
 
 const USAGE = [
   "<送り元の project のフォルダ> <送り先の project のフォルダ> (<本文> | --file <本文のファイル>) [--attach <ファイルかフォルダの絶対パス>]...",
@@ -247,7 +248,7 @@ function main(args: string[]): number {
   const target = coordinatorOf(targetConfig);
 
   // hc send は相手がシェルだと本文をコマンドとして実行させてしまう。terminal が無い・別のプログラムのときも送らない
-  if (target === "" || isClaudeWith(target, `${targetDir}/coordinator-prompt.md`) !== "running") {
+  if (target === "" || isAgentWith(target, `${targetDir}/coordinator-prompt.md`) !== "running") {
     reject(
       `送り先の project (${targetName}) の coordinator が動いていないので送りません（terminal: ${target || "記録なし"}）。送り先の project を開いてもらってから送り直してください`,
     );

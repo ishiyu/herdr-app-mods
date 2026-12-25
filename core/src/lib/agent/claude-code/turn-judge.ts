@@ -1,8 +1,8 @@
 // Stop の hook（turn-stopped-judge）が、終わったターンが返事だけだったかを会話の記録から見分ける。
 // 返事だけのターンは、最後の人の入力（transcript.ts の humanUserLine）の後に claude がツールを 1 回も使っていないことで見分ける
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { jqField } from "../../jq.ts";
+import { sleepSeconds } from "../../sleep.ts";
 import { humanUserLine } from "./transcript.ts";
 
 // hook が動いた時点では、そのターンの行（ツールの行から最後の返事まで）がまだ記録に書かれていないことが多い。書かれる前に
@@ -59,12 +59,6 @@ function contentBlocks(line: Record<string, unknown>): unknown[] {
     // .message がオブジェクトでない行
   }
   return [];
-}
-
-// 外の sleep を起動して待つ（テストの偽物の sleep が PATH から効く）
-function sleepSeconds(seconds: number): void {
-  const result = spawnSync("sleep", [String(seconds)], { stdio: "inherit" });
-  if (result.error) throw result.error;
 }
 
 // 終わったターン（入力の id が <turn>）の判定。最後の返事の文（<lastMessage>）が <会話の記録> に書かれるまで待ってから見る。

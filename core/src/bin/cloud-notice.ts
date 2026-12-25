@@ -12,7 +12,7 @@
 // runCloudNotice）は 1 を「残した」と読んで知らせを作り直さないので、予期しない失敗は 1 にしない
 import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
+import { isAgentWith, sendKeepingDraft } from "../lib/agent/agent.ts";
 import { usage } from "../lib/cli.ts";
 import { hostSendUnsigned } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
@@ -41,7 +41,7 @@ function main(args: string[]): number {
   const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
   if (
     coordinator !== "" &&
-    isClaudeWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running" &&
+    isAgentWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running" &&
     sendKeepingDraft(
       coordinator,
       `${CLOUD_TAG} クラウドのセッションの知らせです。user の指示ではありません。次を user に 1 回で短く伝えてください（gh で状態を確かめるのは、知らせにそう書いたものだけ）: ${notes.join(" / ")}`,

@@ -3,19 +3,22 @@
 import { readFileSync, rmSync, statSync } from "node:fs";
 import {
   agentLaunchEnvOf,
+  agentWithSessionIn,
+  inputBoxHolds,
   rememberThreadSkillNames,
+  screenOf,
   threadSkillNamesSeenFile,
   transcriptOf,
   turnProgressAfter,
   withThreadSkills,
   type TurnProgress,
 } from "./agent/agent.ts";
-import { inputBoxOf, screenOf, sleepSeconds } from "./claude-terminal.ts";
 import { HOST_SESSION_LABEL, hostFind, hostGet, hostKeys, hostKill, hostLaunch, hostStatus } from "./host.ts";
 import { jqField, jqRawOrEmpty } from "./jq.ts";
 import { otelResourceAttributes } from "./otel.ts";
 import { readProjectConfig } from "./project-config.ts";
 import { clearCurrentReport, INPUT_ID_FILE, INPUT_SIZE_FILE } from "./report-mark.ts";
+import { sleepSeconds } from "./sleep.ts";
 
 // coordinator（open）と thread の --settings の env に ANTHROPIC_DEFAULT_OPUS_MODEL として渡す Opus の版。
 // --model opus は Claude Code が決める最新の Opus を指すので、版を固定するためにこの env で opus の指す先を差し替える。
@@ -49,7 +52,7 @@ export function threadEffort(model: string): string {
 }
 
 // その会話の claude が前面で動いている terminal の番号。会話の id の印で探す。印は claude が終わってシェルが残った terminal にも
-// 残るので、前面の argv も見る。host から読めなければ null
+// 残るので、前面で会話の id を渡された claude が動いているか（agentWithSessionIn）も見る。host から読めなければ null
 export function terminalsOfSession(session: string): string[] | null {
   const listed = hostFind(session);
   if (!listed.ok) return null;
@@ -68,12 +71,7 @@ export function terminalsOfSession(session: string): string[] | null {
     } catch {
       return null;
     }
-    const t = terminal as { state?: unknown; address?: unknown; foreground?: { argv?: unknown } | null } | null;
-    const argv = Array.isArray(t?.foreground?.argv) ? (t.foreground.argv as unknown[]) : [];
-    const first = typeof argv[0] === "string" ? argv[0] : "";
-    if (t?.state === "live" && first.slice(first.lastIndexOf("/") + 1) === "claude" && argv.includes(session)) {
-      found.push(jqRawOrEmpty(t.address));
-    }
+    if (agentWithSessionIn(terminal, session)) found.push(jqRawOrEmpty((terminal as { address?: unknown }).address));
   }
   return found;
 }
@@ -105,20 +103,6 @@ export function stopUnconfirmedLaunch(session: string, runOut: string): void {
   } else {
     console.error("terminal は作られていませんでした。thread を起動できていないので、同じコマンドで起動し直してください。");
   }
-}
-
-// 空白を除いた文字列。除くのは IFS の 4 字（空白・タブ・改行・CR）と NBSP（U+00A0。claude は入力欄の「❯」の後ろに置く）だけ
-export function withoutSpaces(text: string): string {
-  return text.replace(/[ \t\n\r\u00a0]/g, "");
-}
-
-// 画面の入力欄に <本文> が入っているか。長い本文は入力欄に末尾の数十行だけが見え、行は画面の幅で折り返されて続きの行は字下げされる。
-// だから空白を除いて、入力欄の中身が本文の末尾と一致するかで見る
-export function inputBoxHolds(screen: string, message: string): boolean {
-  const box = inputBoxOf(screen);
-  if (box === null) return false;
-  const shown = withoutSpaces(box.startsWith("❯") ? box.slice(1) : box);
-  return shown !== "" && withoutSpaces(message).endsWith(shown);
 }
 
 // シェルが 1 語として読んで元のパスに戻る文字列（claude が hook の command をシェルに渡すため）。シェルの特別な字と先頭の ~ の前に
@@ -239,7 +223,7 @@ function launchThreadSteps(o: LaunchOptions, started: { address: string | null }
       return null;
     }
     if (running.length > 0) {
-      // 記録の terminal で動いているのに再開に来たのは、isClaudeWith が起動引数の prompt のパスを実体でも一致と見なかったとき
+      // 記録の terminal で動いているのに再開に来たのは、isAgentWith が起動引数の prompt のパスを実体でも一致と見なかったとき
       let recorded: string;
       try {
         recorded = jqRawOrEmpty(jqField(JSON.parse(readFileSync(`${o.dir}/thread.json`, "utf8")), "terminal"));

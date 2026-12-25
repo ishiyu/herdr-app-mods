@@ -12,8 +12,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { contextTokensOf, humanInputAfter, transcriptOf, useAgentConfigOf } from "../lib/agent/agent.ts";
-import { isClaudeWith, sendKeepingDraft } from "../lib/claude-terminal.ts";
+import { contextTokensOf, humanInputAfter, isAgentWith, sendKeepingDraft, transcriptOf, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { localHourMinute, utcStamp } from "../lib/clock.ts";
 import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposalLine, markHandoffProposed } from "../lib/handoff-proposal.ts";
@@ -307,7 +306,7 @@ function main(argv: string[]): number {
   // report-pending は 1 報告 3 行なので、要約の改行は空白にする
   const reportLine = line.replaceAll("\n", " ");
   const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
-  if (coordinator === "" || isClaudeWith(coordinator, `${projectDir}/coordinator-prompt.md`) !== "running") {
+  if (coordinator === "" || isAgentWith(coordinator, `${projectDir}/coordinator-prompt.md`) !== "running") {
     // coordinator は次に開いたときに status.json を読む
     console.log("報告を記録しました。coordinator が動いていないので送っていません");
     return 0;

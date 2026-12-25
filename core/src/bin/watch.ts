@@ -32,19 +32,22 @@ import { fileURLToPath } from "node:url";
 import {
   contextTokensOf,
   IDLE_MIN,
+  inputBoxStateOf,
+  isAgentWith,
   lastApiCallEpoch,
   lastLineEpoch,
   lastRequestCacheOf,
   LATEST_MIN,
+  pressStash,
+  sendKeepingDraft,
   transcriptOf,
   useAgentConfigOf,
 } from "../lib/agent/agent.ts";
-import { inputBoxIsEmpty, inputBoxOf, inputBoxStashed, isClaudeWith, screenOf, sendKeepingDraft } from "../lib/claude-terminal.ts";
 import { usage } from "../lib/cli.ts";
 import { localHourMinute, parseUtcStamp } from "../lib/clock.ts";
 import { visibleNames } from "../lib/fs-glob.ts";
 import { coordinatorSessionOf, formatTokens, handoffProposalDue, handoffProposalLine, markHandoffProposed } from "../lib/handoff-proposal.ts";
-import { hostGet, hostKeys, hostSend, hostSendUnsigned, hostStatus } from "../lib/host.ts";
+import { hostGet, hostSend, hostSendUnsigned, hostStatus } from "../lib/host.ts";
 import { compareCodePoints, jqField, jqRaw, jqRawOrEmpty } from "../lib/jq.ts";
 import {
   hoursCheckEpoch,
@@ -124,7 +127,7 @@ const keepaliveStateFile = `${projectDir}/keepalive-state`;
 //                   Claude Code は止まっている会話の記録も先頭の metadata の行を書き直し、行が増えないまま更新時刻が進む
 //                   （2026-11-17 に、最後の応答の約 41 分後に進んだ）ので、50 分たったかを更新時刻で見ると機会を見送る
 //   cacheSession    cacheDue のときに見ていた会話の id
-//   keepaliveDraft  前の周期に見た、空でない入力欄の中身。次の周期（INTERVAL 秒後。claude-terminal.ts の DRAFT_WAIT_SEC と同じ
+//   keepaliveDraft  前の周期に見た、空でない入力欄の中身。次の周期（INTERVAL 秒後。agent/claude-code/draft.ts の DRAFT_WAIT_SEC と同じ
 //                   60 秒）にも同じなら、人が書きかけを置いたまま離れたか、入力の候補とみて、退避してから送る
 //   prDue           次に thread の PR を見る時刻。0 なので起動した周期にすぐ見る（coordinator が止まっていた間の変化を拾う）
 const resident = { cacheDue: 0, cacheSession: "", keepaliveDraft: "", prDue: 0 };
@@ -198,7 +201,7 @@ function alive(pid: number): boolean {
 // 知らせを送る coordinator の terminal。coordinator の claude が動いていなければ null。送れないときは印を書かず、次の見張りで送り直す
 function coordinatorReady(): string | null {
   const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
-  return coordinator !== "" && isClaudeWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running" ? coordinator : null;
+  return coordinator !== "" && isAgentWith(coordinator, `${projectDir}/coordinator-prompt.md`) === "running" ? coordinator : null;
 }
 
 // thread の terminal の様子。text は「<terminal> <state>・<status>」か「<terminal> 見つからない」で、coordinator は一覧を見られない
@@ -384,14 +387,14 @@ function keepaliveWaiting(chance: Opportunity, reason: string): void {
 //   - 利用枠を超えて usage credits を使っている（最後の要求の cache の寿命が 1h でない。5m なら既に切れている）、
 //     利用枠の上限などで最後の応答が API のエラー: 送っても読めないか断られる
 //   - 作業中（要求のたびに延びる）・許可待ちなど、待ちでない: 次の周期で見直す
-//   - 退避（inputBoxStashed）がある: Ctrl+S は前の退避を上書きするか取り出し、送ると退避が入力欄に戻る。次の周期で見直す
+//   - 退避がある（inputBoxStateOf が stashed）: Ctrl+S は前の退避を上書きするか取り出し、送ると退避が入力欄に戻る。次の周期で見直す
 //   - 入力欄が空でなく、前の周期から変わった（人が打っている途中かもしれない）: 次の周期で見直す
 // 入力欄が前の周期から変わらなければ Ctrl+S を押してから送る。中身は人の書きかけか、claude が turn の後に出す次の入力の候補
 // （灰色の文字。hc read は色を落とすので見分けられない）。書きかけなら退避され、送った後に claude が入力欄へ戻す。候補なら
 // Ctrl+S は何もせず、hc send の本文は候補とつながらずに届く（2.1.327 で確認）。押す前に見分けられないので、候補でも 1 周期待つ。
-// 押すのは sendKeepingDraft と同じく、入力欄が DRAFT_WAIT_SEC 秒変わらなかったときだけにし、打っている途中の入力欄を消さない。
-// sendKeepingDraft を使わないのは、入力欄が変わり続けると最大 DRAFT_GIVE_UP_SEC 秒この周期を止め、その後は退避せずに送って
-// 書きかけと混ぜるため。人が打っていれば、その人の送信で cache は延びる
+// 押すのは sendKeepingDraft と同じく、入力欄が DRAFT_WAIT_SEC 秒（agent/claude-code/draft.ts）変わらなかったときだけにし、
+// 打っている途中の入力欄を消さない。sendKeepingDraft を使わないのは、入力欄が変わり続けると最大 DRAFT_GIVE_UP_SEC 秒この周期を
+// 止め、その後は退避せずに送って書きかけと混ぜるため。人が打っていれば、その人の送信で cache は延びる
 function keepCacheWarm(chance: Opportunity, hours: Hours, now: number, transcript: string): "outside-hours" | "handled" {
   let state = keepaliveStateOf(keepaliveStateFile, chance.session, chance.last);
   const at = weekdayHhmmAt(state === "decided" ? now : hoursCheckEpoch(chance.idle, chance.last, now));
@@ -426,30 +429,29 @@ function keepCacheWarm(chance: Opportunity, hours: Hours, now: number, transcrip
     return "handled";
   }
   if (!inCharge()) return "handled";
-  let screen = screenOf(coordinator);
-  const box = screen === null ? null : inputBoxOf(screen);
-  if (screen === null || box === null) {
+  const input = inputBoxStateOf(coordinator);
+  if (input.kind === "unreadable") {
     keepaliveWaiting(chance, "screen");
     return "handled";
   }
-  if (inputBoxStashed(screen)) {
+  if (input.kind === "stashed") {
     keepaliveWaiting(chance, "stashed");
     return "handled";
   }
   let reason = "-";
-  if (!inputBoxIsEmpty(box)) {
-    if (box !== resident.keepaliveDraft) {
-      resident.keepaliveDraft = box;
+  if (input.kind === "filled") {
+    if (input.box !== resident.keepaliveDraft) {
+      resident.keepaliveDraft = input.box;
       keepaliveWaiting(chance, "draft");
       return "handled";
     }
-    if (!hostKeys(coordinator, "ctrl+s").ok) {
+    const pressed = pressStash(coordinator);
+    if (pressed === "failed") {
       keepaliveWaiting(chance, "send-failed");
       return "handled";
     }
     // 記録に、書きかけを退避したか、候補だったかを残す
-    screen = screenOf(coordinator);
-    reason = screen === null ? "ctrl-s" : inputBoxStashed(screen) ? "stash" : "suggestion";
+    reason = pressed === "unread" ? "ctrl-s" : pressed === "stashed" ? "stash" : "suggestion";
   }
   resident.keepaliveDraft = "";
   if (!hostSend(coordinator, KEEPALIVE_TEXT).ok) {

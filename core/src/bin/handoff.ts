@@ -19,9 +19,8 @@ import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readFileS
 import { constants, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { useAgentConfigOf } from "../lib/agent/agent.ts";
+import { isAgentWith, sendKeepingDraft, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
-import { isClaudeWith, sendKeepingDraft, sleepSeconds } from "../lib/claude-terminal.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { isReachableFile, visibleNames } from "../lib/fs-glob.ts";
 import { hostRunChild, hostSelf, hostSendUnsigned, hostStatus, hostWait } from "../lib/host.ts";
@@ -30,6 +29,7 @@ import { countChars, indexEntry, MEMORY_CANDIDATES_FILE, MEMORY_TIDIED_FILE, spl
 import { isFileOrThrow, readProjectConfig } from "../lib/project-config.ts";
 import { reopenCommand } from "../lib/reopen-command.ts";
 import { rulesDir } from "../lib/rules-dir.ts";
+import { sleepSeconds } from "../lib/sleep.ts";
 import { renderPrompt } from "./render-prompt.ts";
 
 // 起動するもの（補助・cleanup・start）と memory の整理の brief の {bin} に使う。本体の .ts の場所から決めるので、symlink を
@@ -196,7 +196,7 @@ function waitTurnEnd(project: string, coordinator: string): { result: "ended" | 
   const deadline = Date.now() + WAIT_LIMIT_SEC * 1000;
   let state = "";
   for (;;) {
-    if (isClaudeWith(coordinator, prompt) !== "running") return { result: "stopped", state };
+    if (isAgentWith(coordinator, prompt) !== "running") return { result: "stopped", state };
     // 待てなかったときも、下で状態を読み直して決める
     hostWait(coordinator, 600);
     const status = hostStatus(coordinator);
@@ -207,7 +207,7 @@ function waitTurnEnd(project: string, coordinator: string): { result: "ended" | 
     // 許可の確認などで止まっている間、hostWait はすぐ戻るので間を置く
     if (state !== "working") sleepSeconds(5);
   }
-  return { result: isClaudeWith(coordinator, prompt) === "running" ? "ended" : "stopped", state };
+  return { result: isAgentWith(coordinator, prompt) === "running" ? "ended" : "stopped", state };
 }
 
 // /exit を打てなかったことを coordinator に知らせて、失敗で終わる。知らせを送れなくても失敗で終わる
@@ -238,7 +238,7 @@ async function exitAfterTurn(project: string, coordinator: string, cleanup: Clea
   if (waited.result === "timeout") tellExitFailed(coordinator, `${WAIT_LIMIT_SEC / 60} 分待ってもターンが終わらない。status: ${waited.state || "不明"}`);
   if (!sendKeepingDraft(coordinator, "/exit")) tellExitFailed(coordinator, "hc send が失敗");
   for (let i = 0; i < EXIT_WAIT_SEC; i++) {
-    if (isClaudeWith(coordinator, `${project}/coordinator-prompt.md`) !== "running") process.exit(0);
+    if (isAgentWith(coordinator, `${project}/coordinator-prompt.md`) !== "running") process.exit(0);
     sleepSeconds(1);
   }
   tellExitFailed(coordinator, `打った後 ${EXIT_WAIT_SEC} 秒たっても claude が終わらない`);
@@ -281,7 +281,7 @@ async function afterTurn(project: string, coordinator: string, exitMode: boolean
 async function main(args: string[]): Promise<void> {
   if (args[0] === "--after-turn") {
     if (!((args.length === 3 || (args.length === 4 && args[3] === "--exit")) && isFileOrThrow(`${args[1]}/project.json`))) usage(USAGE);
-    // symlink を解かない。isClaudeWith が起動引数の prompt のパスを比べるので、呼び出し側が渡したパスのまま使う
+    // symlink を解かない。isAgentWith が起動引数の prompt のパスを比べるので、呼び出し側が渡したパスのまま使う
     await afterTurn(resolve(args[1]), args[2], args[3] === "--exit");
     return;
   }

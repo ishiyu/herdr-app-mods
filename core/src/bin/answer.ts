@@ -8,7 +8,7 @@
 // 終了コード 0 で送った。送らなかったときは理由と対応を stderr に出して 1 を返す（一覧がそのまま出す）
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isClaudeWith, sendNowKeepingDraft } from "../lib/claude-terminal.ts";
+import { isAgentWith, sendNowKeepingDraft } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { utcStamp } from "../lib/clock.ts";
 import { hostSendUnsigned } from "../lib/host.ts";
@@ -41,7 +41,7 @@ function main(args: string[]): void {
   const coordinator = jqRawOrEmpty(jqField(readProjectConfig(`${projectDir}/project.json`).coordinator, "terminal"));
   if (coordinator === "") reject("この project の coordinator が記録にありません。coordinator を開いてから送ってください");
   // 相手が claude でないと、hc send は本文をシェルのコマンドとして実行させてしまう
-  const running = isClaudeWith(coordinator, `${projectDir}/coordinator-prompt.md`);
+  const running = isAgentWith(coordinator, `${projectDir}/coordinator-prompt.md`);
   if (running === "stopped") {
     reject(`coordinator（terminal ${coordinator}）が動いていないので、送っていません。coordinator を開き直してから送ってください`);
   }
