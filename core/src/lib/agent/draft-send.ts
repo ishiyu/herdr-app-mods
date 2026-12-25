@@ -21,7 +21,12 @@ export const DRAFT_GIVE_UP_SEC = 600;
 
 // 入力欄の様子が変わったかを比べる値。中身を持つ様子は中身まで比べる
 function seenOf(input: InputBoxState): string {
-  return input.kind === "filled" || input.kind === "stashed" ? `${input.kind}\n${input.box}` : input.kind;
+  return JSON.stringify(input);
+}
+
+// 画面を host から読めなかったか。送る関数は、入力欄が見えないときと分けて失敗にする
+function readFailed(input: InputBoxState): boolean {
+  return input.kind === "unreadable" && input.readFailed;
 }
 
 // 送る前に退避のキーを押すかを決める。入力欄が DRAFT_WAIT_SEC 秒変わらなければ、人が書きかけを置いたまま離れたとみて押す。
@@ -43,6 +48,7 @@ function draftToStash(agent: DraftAgent, terminal: string): "stash" | "leave" | 
   let waited = 0;
   for (;;) {
     input = agent.inputBoxStateOf(terminal);
+    if (readFailed(input)) return "failed";
     if (input.kind === "empty") return "leave";
     if (hostWaits && input.kind !== "filled") return "leave";
     const seen = seenOf(input);
@@ -101,7 +107,9 @@ export function sendNowKeepingDraftWith(agent: DraftAgent, terminal: string, tex
   const status = hostStatus(terminal);
   if (!status.ok) return "failed";
   if (status.status === "blocked") return "blocked";
-  if (agent.inputBoxStateOf(terminal).kind === "filled" && !hostKeys(terminal, agent.stashKey).ok) return "failed";
+  const input = agent.inputBoxStateOf(terminal);
+  if (readFailed(input)) return "failed";
+  if (input.kind === "filled" && !hostKeys(terminal, agent.stashKey).ok) return "failed";
   return hostSend(terminal, text).ok ? "sent" : "failed";
 }
 
@@ -126,6 +134,7 @@ export function draftBeforeStopWith(agent: DraftAgent, terminal: string): DraftB
     sleepSeconds(DRAFT_POLL_SEC);
     still += DRAFT_POLL_SEC;
     const current = agent.inputBoxStateOf(terminal);
+    if (readFailed(current)) return "failed";
     if (current.kind === "stashed") return "stashed";
     if (current.kind === "unreadable") return "unreadable";
     if (current.kind === "empty") return "suggestion";
@@ -133,6 +142,7 @@ export function draftBeforeStopWith(agent: DraftAgent, terminal: string): DraftB
   }
   if (!hostKeys(terminal, agent.stashKey).ok) return "failed";
   const pressed = agent.inputBoxStateOf(terminal);
+  if (readFailed(pressed)) return "failed";
   if (pressed.kind === "filled" && pressed.box === first.box) return "suggestion";
   // 退避された（印が読めなくても、入力欄が変われば退避とみる）。押した後の入力欄（Claude Code 2.1.326 からは退避の印の下に
   // 次の候補が出る）が変わっていなければ、もう一度押して戻す。変わっていれば人が打ち始めたので、押すと打った分で退避を上書きする

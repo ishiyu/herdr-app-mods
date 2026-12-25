@@ -37,15 +37,21 @@ export type AgentLaunch = { cwd: string; setEnv: [string, string][]; unsetEnv: s
 //   typing          待つ間に入力欄の中身が変わった（人が打っている）
 //   draft-restored  人の書きかけだった。退避して確かめた後、もう一度押して入力欄に戻した
 //   draft-stashed   人の書きかけだった。退避して確かめた後、入力欄に戻せなかった
-//   failed          最初の退避のキーを押せない（理由は host が stderr に出す）
+//   failed          待つ間・押した後の画面が host から読めない、または最初の退避のキーを押せない（理由は host が stderr に出す）
 export type DraftBeforeStop = "clear" | "suggestion" | "stashed" | "unreadable" | "typing" | "draft-restored" | "draft-stashed" | "failed";
 
-// 画面を 1 回読んだときの入力欄。上から順に判定する
-//   unreadable  画面が読めない・入力欄が見えない（ダイアログなどが出ている）
-//   stashed     退避の印がある。box は印の下に見える入力欄の中身（空のことも、agent が出した次の入力の候補のこともある）
+// 画面を 1 回読んだときの入力欄。上から順に判定する（unreadable の 2 つの場合の間に stashed が入る）
+//   unreadable  readFailed が true なら画面を host から読めない（送る関数は失敗にする）。false なら入力欄が見えない
+//               （ダイアログなどが出ている）
+//   stashed     退避の印がある。box は印の下に見える入力欄の中身（空のことも、agent が出した次の入力の候補のこともある）。
+//               入力欄が見えなければ null
 //   filled      入力欄が空でない。中身（box）は人の書きかけか、agent が出した次の入力の候補（画面は色を落とすので見分けられない）
 //   empty       入力欄が空
-export type InputBoxState = { kind: "unreadable" } | { kind: "stashed"; box: string } | { kind: "filled"; box: string } | { kind: "empty" };
+export type InputBoxState =
+  | { kind: "unreadable"; readFailed: boolean }
+  | { kind: "stashed"; box: string | null }
+  | { kind: "filled"; box: string }
+  | { kind: "empty" };
 
 // 画面なしで 1 回動かす操作（要約・次の一手）の失敗。reason は呼び出し側がそのまま文に埋める理由の文。実装が投げてよいのは
 // 予期しない失敗（起動できないなど）だけ

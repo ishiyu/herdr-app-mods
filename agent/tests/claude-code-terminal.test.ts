@@ -183,9 +183,12 @@ test("inputBoxStateOf は画面を 1 回読み、退避の印があっても印�
   showScreen(screen(""));
   assert.deepEqual(inputBoxStateOf("t1"), { kind: "empty" });
   showScreen("❯ 入力中\nまだ罫線が無い");
-  assert.deepEqual(inputBoxStateOf("t1"), { kind: "unreadable" });
+  assert.deepEqual(inputBoxStateOf("t1"), { kind: "unreadable", readFailed: false });
+  // 退避の印は入力欄より先に見る
+  showScreen("   1 new message · draft stashed\n────────────────────\n❯\u00a0書きかけ\nまだ下の罫線が無い");
+  assert.deepEqual(inputBoxStateOf("t1"), { kind: "stashed", box: null });
   writeFileSync(join(fake, "read-error"), "");
-  assert.deepEqual(inputBoxStateOf("t1"), { kind: "unreadable" });
+  assert.deepEqual(inputBoxStateOf("t1"), { kind: "unreadable", readFailed: true });
 });
 
 test("退避のキーは Ctrl+S で、pressStash はそれを押してから画面を読み直し、退避の印で書きかけか候補かを返す", () => {

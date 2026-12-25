@@ -115,7 +115,8 @@ function agentWith(states: InputBoxState[], onRead: (n: number) => void = () => 
 
 const filled = (box: string): InputBoxState => ({ kind: "filled", box });
 const stashed = (box: string): InputBoxState => ({ kind: "stashed", box });
-const UNREADABLE: InputBoxState = { kind: "unreadable" };
+const UNREADABLE: InputBoxState = { kind: "unreadable", readFailed: false };
+const READ_FAILED: InputBoxState = { kind: "unreadable", readFailed: true };
 const EMPTY: InputBoxState = { kind: "empty" };
 
 // 入力欄が変わらなくなるまでに読む回数（変わらなくなった回を含む）と、その間の sleep の回数
@@ -269,11 +270,11 @@ test("sendNowKeepingDraft は退避が既にある・入力欄が空・入力欄
   }
 });
 
-// 画面を読めないときは、入力欄の読み方の約束（InputBoxState の unreadable）のとおり、入力欄が見えないときと同じく押さずに送る
-test("sendNowKeepingDraft は hc の状態・キー・送信のどれかが失敗したら failed を返し、その後の hc を呼ばない。画面が読めなければ押さずに送る", () => {
+test("sendNowKeepingDraft は hc の状態・画面・キー・送信のどれかが失敗したら failed を返し、その後の hc を呼ばない", () => {
   const steps = ["hc get t1 --json", "hc read t1 --lines 0", "hc keys t1 ctrl+s", "hc send t1 t001 は A"];
   for (const [failure, called] of [
     ["get-error", 1],
+    ["read-error", 2],
     ["keys-error", 3],
     ["send-error", 4],
   ] as const) {
@@ -284,9 +285,30 @@ test("sendNowKeepingDraft は hc の状態・キー・送信のどれかが失�
     assert.deepEqual(calls(), steps.slice(0, called), failure);
     rmSync(join(fake, failure));
   }
+});
+
+// 無くなったブロックに送るときなど。入力欄が見えないときのように DRAFT_WAIT_SEC 秒待たずに失敗する
+test("画面を host から読めなければ、待たない host でも待たずに、本文もキーも送らずに失敗する", () => {
+  ternHost("idle");
+  assert.equal(sendKeepingDraftWith(agentWith([READ_FAILED]), "t1", "本文"), false);
+  assert.deepEqual(calls(), ["tern agents --json", "read t1"]);
   rmSync(join(fake, "calls"));
-  coordinator(screen("書きかけ"));
-  writeFileSync(join(fake, "read-error"), "");
-  assert.equal(sendNowKeepingDraft("t1", "t001 は A"), "sent");
-  assert.deepEqual(calls(), ["hc get t1 --json", "hc read t1 --lines 0", "hc send t1 t001 は A"]);
+  assert.equal(sendNowKeepingDraftWith(agentWith([READ_FAILED]), "t1", "本文"), "failed");
+  assert.deepEqual(calls(), ["tern agents --json", "read t1"]);
+  rmSync(join(fake, "calls"));
+  hcHost("idle");
+  assert.equal(sendKeepingDraftWith(agentWith([READ_FAILED]), "t1", "本文"), false);
+  assert.deepEqual(calls(), ["hc get t1 --json", "read t1"]);
+});
+
+test("draftBeforeStopWith は待つ間・押した後に画面を読めなければ failed、最初に読めなければ clear", () => {
+  hcHost("idle");
+  assert.equal(draftBeforeStopWith(agentWith([READ_FAILED]), "t1"), "clear");
+  assert.equal(draftBeforeStopWith(agentWith([filled("書きかけ"), READ_FAILED]), "t1"), "failed");
+  rmSync(join(fake, "calls"));
+  const waited = Array.from({ length: READS_UNTIL_LEFT_ALONE }, () => filled("書きかけ"));
+  assert.equal(draftBeforeStopWith(agentWith([...waited, READ_FAILED]), "t1"), "failed");
+  assert.equal(calls().filter((c) => c === "hc keys t1 stash-key").length, 1);
+  // 退避の印があれば、入力欄が見えなくても止めない
+  assert.equal(draftBeforeStopWith(agentWith([{ kind: "stashed", box: null }]), "t1"), "stashed");
 });
