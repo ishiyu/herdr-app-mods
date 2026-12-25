@@ -1,4 +1,4 @@
-# 一覧を開く・タブを切り替える・一番上の行の「質問 N」で要対応のタブへ・行を押す・Enter で詳細の画面へ・Esc と「← 一覧」で一覧の画面へ・
+# 一覧を開く（質問を準備中の印も確かめる）・タブを切り替える・一番上の行の「質問 N」で要対応のタブへ・行を押す・Enter で詳細の画面へ・Esc と「← 一覧」で一覧の画面へ・
 # 選択肢の記号とボタンで回答欄に「A。」を入れる。
 # repo の中（直下など）を作業フォルダにして流す（シナリオのシェルはそこで始まり、git で repo の場所を知る）:
 #   tern plugin test <repo>/tern-plugin <repo>/tern-plugin/tests/list.txt --out <フォルダ>
@@ -8,6 +8,10 @@ run "bash \"$(git rev-parse --show-toplevel)/tern-plugin/tests/make-fixture.sh\"
 palette "local projects の一覧を開く"
 key Enter
 plugins expect "質問のある thread"
+# 報告から coordinator が質問を書くまでの行（t004）は、id の後・題名の前に「質問を準備中」を出す。題名にも同じ語があるので、
+# 印だけで通らないよう題名と続けて確かめる
+expect-node "[data-id='main.g1.t004']"
+plugins expect "t004 質問を準備中 質問を準備中の thread"
 expect-node "[data-id='main.tabs']"
 # タブの色（tone）はタブごとに決まり、選んだタブ・件数のあるタブ・0 件のタブの見分けは role で list.css に渡す
 expect-node "[data-id='main.tabs.tab1'][data-tone='error'][data-role='local-projects.tab-on']"
@@ -86,6 +90,9 @@ plugins expect "A。補足"
 # 詳細の画面で一番上の行の「質問 N」を押しても、要対応のタブの一覧の画面に戻る
 click "[data-id='main.header.questions']"
 expect-node "[data-id='main.tabs.tab1'][data-role='local-projects.tab-on']"
+# タブに戻ると選ぶ行は先頭（質問を準備中の t004。質問が無いので Enter で詳細の画面を開かない）になるので、t002 へ移る
+key Down
+expect-node "[data-id='main.g1.t002'].sel"
 # ブロックを作り直したのではなく、同じ状態のまま戻した（回答欄の書きかけが残っている）
 key Enter
 expect-node "[data-id='dock.answer'].focused"
