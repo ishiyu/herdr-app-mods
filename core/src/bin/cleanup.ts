@@ -95,7 +95,7 @@ import {
 import { constants, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { scratchpadOf, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts";
+import { agentTempDirOf, agentTerms, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { usage } from "../lib/cli.ts";
 import { isDirectory, visibleNames } from "../lib/fs-glob.ts";
@@ -526,7 +526,7 @@ class Cleanup {
       return;
     }
     // 作業フォルダはシンボリックリンクを解いた形で記録されうるので、両方を見る
-    const found = scratchpadOf([dir, realpathSync(dir)], session);
+    const found = agentTempDirOf([dir, realpathSync(dir)], session);
     if (found === null) return;
     if ("note" in found) j.scratchNote = found.note;
     else j.scratch = found.path;
@@ -711,7 +711,7 @@ class Cleanup {
       // 前のターンで起動したものは done と出るので、これまでも止めていた）。done の後に追加の依頼を受けていれば下で残す
       if (state === "working" && turnEnded(jqRawOrEmpty(jqField(thread, "sessionId"))) === true) {
         j.addAction(
-          "claude はターンを終えているが、バックグラウンドで動いているコマンドか subagent があり、terminal を終わらせると止まる",
+          `${agentTerms.name} はターンを終えているが、${agentTerms.backgroundWork} があり、terminal を終わらせると止まる`,
           "バックグラウンドで動いているコマンドも止まる",
         );
         state = "";
@@ -774,8 +774,8 @@ class Cleanup {
     // 質問だけの行は claude を動かしていないので、一時フォルダも報告の写しも引き継ぎ元も無い
     if (j.kept || j.questionOnly) return j;
     this.judgeScratchpad(id, j);
-    if (j.scratch !== "") j.addAction(`Claude の一時フォルダ ${j.scratch}（scratchpad など）を消す`, "");
-    else if (j.scratchNote !== "") j.addAction(`Claude の一時フォルダは消さない（${j.scratchNote}）`);
+    if (j.scratch !== "") j.addAction(`${agentTerms.brand} の一時フォルダ ${j.scratch}（${agentTerms.scratchpad} など）を消す`, "");
+    else if (j.scratchNote !== "") j.addAction(`${agentTerms.brand} の一時フォルダは消さない（${j.scratchNote}）`);
     const reports = reportsText(judgeReports(this.threadDir(id)));
     if (reports !== "") j.addAction(reports, "");
     const predecessors = this.predecessorsOf(id);
@@ -818,10 +818,10 @@ class Cleanup {
       try {
         rmSync(j.scratch, { recursive: true, force: true });
       } catch (e) {
-        scratchResult = ` / Claude の一時フォルダ ${j.scratch} を消しきれない: ${headChars((e as Error).message, 200)}`;
+        scratchResult = ` / ${agentTerms.brand} の一時フォルダ ${j.scratch} を消しきれない: ${headChars((e as Error).message, 200)}`;
       }
     } else if (j.scratchNote !== "") {
-      scratchResult = ` / Claude の一時フォルダは消していない: ${j.scratchNote}`;
+      scratchResult = ` / ${agentTerms.brand} の一時フォルダは消していない: ${j.scratchNote}`;
     }
     // 既にあると、移す先の中へ入れてしまう
     const moved = `${this.deletedDir}/${id}`;

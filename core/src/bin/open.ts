@@ -19,6 +19,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 
 import { dirname } from "node:path";
 import {
   agentConfigDirOf,
+  agentTerms,
   checkAgentConfigDirOption,
   coordinatorLaunchOf,
   coordinatorSkillsTemplate,
@@ -32,6 +33,7 @@ import {
 } from "../lib/agent/agent.ts";
 import { spawnFailure } from "../lib/child-process.ts";
 import { usage, reject } from "../lib/cli.ts";
+import { splitCommandTemplate } from "../lib/command-template.ts";
 import { isDirectory } from "../lib/fs-glob.ts";
 import { hostName, hostOpenList, hostRunChild, hostSelf } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
@@ -122,7 +124,7 @@ function main(args: string[]): void {
       const running = isAgentWith(recorded, `${projectDir}/coordinator-prompt.md`);
       if (running === "running") {
         reject(
-          `project ${a.name} の coordinator が terminal ${recorded} で動いているので、開いていません（2 つ目を開くと、報告や知らせが新しい方にしか届かなくなります）。続けるなら terminal ${recorded} に移ってください。この terminal で開くなら、terminal ${recorded} の coordinator を /pj:exit で終えてから、open をもう一度実行してください`,
+          `project ${a.name} の coordinator が terminal ${recorded} で動いているので、開いていません（2 つ目を開くと、報告や知らせが新しい方にしか届かなくなります）。続けるなら terminal ${recorded} に移ってください。この terminal で開くなら、terminal ${recorded} の coordinator を ${agentTerms.typedCommand("exit")} で終えてから、open をもう一度実行してください`,
         );
       }
       if (running === "unreadable") {
@@ -139,17 +141,17 @@ function main(args: string[]): void {
   // 明示して付けると、Claude Code が Keychain の認証の項目の名前を変え、ログインが見えなくなる（agent/src/claude/config-dir.ts）。
   // skill の一覧（withKeptSkills）と prompt の auto-memory の索引も、このフォルダから引くので、先にそろえる。
   // 後で起こす子（open-list・hc run）も、この環境を受け継ぐ
-  let claudeDir: string;
+  let agentConfigDir: string;
   if (a.configDir !== null) {
     const checked = checkAgentConfigDirOption(a.configDir);
     if ("reason" in checked) reject(checked.reason);
-    claudeDir = checked.dir;
+    agentConfigDir = checked.dir;
   } else if (isFileOrThrow(configFile)) {
-    claudeDir = agentConfigDirOf(projectDir);
+    agentConfigDir = agentConfigDirOf(projectDir);
   } else {
-    claudeDir = "";
+    agentConfigDir = "";
   }
-  setAgentConfigDir(claudeDir);
+  setAgentConfigDir(agentConfigDir);
 
   // coordinator の skill の一覧で説明を残す skill を 1 行に 1 つ書いたファイル（user が手で書く）。載せていない skill は名前だけに
   // する。coordinator は調べる作業を thread に任せ、説明を見て skill を選ぶことがほぼ無いのに、一覧の説明が毎回の入力に載る。
@@ -198,14 +200,14 @@ function main(args: string[]): void {
     console.error(`project を作成: ${projectDir}`);
   }
 
-  // /pj:* の command（引き継ぎ・umbrella・回送の手順）の本文。{bin}・{project} の絶対パスを置き換えて、agent が project ごとの
-  // command の置き場に展開する。雛形は prompts/commands/ に置く
+  // coordinator の command（引き継ぎ・umbrella・回送の手順）の説明と本文。{bin}・{project} の絶対パスを置き換えて、agent が project ごとの
+  // command の置き場に command の形で展開する。雛形は prompts/commands/ に置く。説明にも agent の語の印があるので、描いてから分ける
   const context = { bin, project: projectDir, rulesDir: rulesDir(), repos: [] };
   writeFileSync(`${projectDir}/coordinator-prompt.md`, renderPrompt(`${modDir}/prompts/coordinator.md`, context));
   const commands = readdirSync(`${modDir}/prompts/commands`)
     .filter((name) => name.endsWith(".md") && !name.startsWith("."))
     .sort()
-    .map((name) => ({ name: name.slice(0, -".md".length), text: renderPrompt(`${modDir}/prompts/commands/${name}`, context) }));
+    .map((name) => ({ name: name.slice(0, -".md".length), ...splitCommandTemplate(renderPrompt(`${modDir}/prompts/commands/${name}`, context), name) }));
   writeCoordinatorCommands(projectDir, commands);
 
   // 一覧の pane は host が開く。開いた pane は listPane に記録し、次に開くときに閉じさせる（残っていると 2 枚になる）。
@@ -228,11 +230,11 @@ function main(args: string[]): void {
   }
   Object.assign(coordinator, { terminal: ownTerminal, bin });
   config.coordinator = coordinator;
-  if (a.configDir !== null) putAgentConfigDir(config, claudeDir);
+  if (a.configDir !== null) putAgentConfigDir(config, agentConfigDir);
   writeJsonFile(configFile, config);
 
   const launch = coordinatorLaunchOf({
-    configDir: claudeDir,
+    configDir: agentConfigDir,
     projectDir,
     bin,
     allowedCommands: ALLOWED_COMMANDS,

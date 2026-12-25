@@ -47,6 +47,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { agentTerms } from "../lib/agent/agent.ts";
 import { CHILD_MAX_BUFFER, spawnFailure } from "../lib/child-process.ts";
 import { usage } from "../lib/cli.ts";
 import { sendToCoordinator } from "../lib/coordinator-send.ts";
@@ -148,7 +149,7 @@ function threadEvents(
     const mergedNow = o.state === "MERGED" && q.state !== "MERGED";
     const dequeued = o.state === "OPEN" && !truthy(o.queued) && q.queued === true;
     if (mergedNow && !truthy(q.cleanupOnMerge)) {
-      if (o.viaWeb !== false) notes.push(`${pr}がマージされた（${who}は残っている。片付けは user の /pj:merged か引き継ぎのとき）`);
+      if (o.viaWeb !== false) notes.push(`${pr}がマージされた（${who}は残っている。片付けは user の ${agentTerms.typedCommand("merged")} か引き継ぎのとき）`);
     } else if (o.state === "CLOSED" && q.state !== "CLOSED") {
       notes.push(`${pr}がマージされずに close された（${who}は残っている）`);
     } else if (o.state === "OPEN" && truthy(o.queued) && q.queued !== true && !truthy(q.cleanupOnMerge)) {

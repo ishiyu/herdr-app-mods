@@ -1,10 +1,12 @@
 // prompt の雛形の印を置き換える。open・handoff・start が renderPrompt を import して書く。
 // 多バイトの字は 1 字として扱う。出力のバイト列は tests/render-prompt.test.mjs の期待に固定してある。
 //
-// 印: {bin}・{project}・{rules_dir} はそのまま置き換える。{rules_repos} は repo の並び、{thread_rules} の行は thread 用の
-// 決まりの節、{auto_memory} は project を置いた repo の auto-memory の索引のパス。写す物・索引が無ければその行ごと書かない
+// 印: {agent:<キー>}・{agent:<キー>:<引数>} は agent の実装が返す語（AgentTerms）、{monitor_lines} の行は監視の部品が返す行
+// （expandPartMarks）。{bin}・{project}・{rules_dir} はそのまま置き換える。{rules_repos} は repo の並び、{thread_rules} の行は thread 用の
+// 決まりの節、{repo_memory_index} は project を置いた repo の agent のメモの索引のパス。写す物・索引が無ければその行ごと書かない
 import { readFileSync } from "node:fs";
-import { autoMemoryIndexOf } from "../lib/agent/agent.ts";
+import { type AgentTerms, agentTerms, repoMemoryIndexOf } from "../lib/agent/agent.ts";
+import { monitors } from "../lib/monitor.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
 import { repoCheckoutOf } from "../lib/repo-checkout.ts";
 import { isBlank } from "../lib/text.ts";
@@ -35,6 +37,48 @@ function replaceLinesWith(text: string, mark: string, value: string): string {
   for (const line of text.split("\n")) {
     if (!line.includes(mark)) kept.push(line);
     else if (value !== "") kept.push(value);
+  }
+  return kept.join("\n");
+}
+
+const PART_MARK = /\{agent:([A-Za-z]+)(?::([^{}]+))?\}/g;
+const ONLY_PART_MARK = /^\{agent:[A-Za-z]+(?::[^{}]+)?\}$/;
+const MONITOR_LINES = "{monitor_lines}";
+
+// 登録した監視の部品のうち、coordinator の prompt に行を返す部品の行を、登録の順に
+function monitorPromptLines(): string[] {
+  return monitors().flatMap(({ monitor }) => (monitor.coordinatorPromptLine === undefined ? [] : [monitor.coordinatorPromptLine]));
+}
+
+// 印 1 つの値。表に無いキー、文字列の値への引数、関数の値に引数なしは、雛形と実装のずれなので投げる（open・start の時点で止める）
+function partValueOf(mark: string, key: string, arg: string | undefined, terms: AgentTerms): string {
+  const value: unknown = Object.hasOwn(terms, key) ? terms[key as keyof AgentTerms] : undefined;
+  if (typeof value === "string" && arg === undefined) return value;
+  if (typeof value === "function" && arg !== undefined) return (value as (arg: string) => string)(arg);
+  throw new Error(`prompt の雛形に知らない印 ${mark} があります`);
+}
+
+// 雛形の agent の語の印（{agent:<キー>}・{agent:<キー>:<引数>}）を terms の値に、{monitor_lines} を含む行を監視の部品が返す行
+// （改行でつなぐ）にする。印だけの行（前後の空白を除くと印 1 つ）が空になったら、その行を書かない。文の途中の印は空の値なら空になる。
+// 部品の登録を読めない・部品が投げたときは、理由を stderr に 1 行出して {monitor_lines} の行を書かずに進む（登録を読めなくても
+// coordinator は開く。open の監視の常駐と同じ）。monitorLines は差し替えて確かめるための引数
+export function expandPartMarks(text: string, terms: AgentTerms = agentTerms, monitorLines: () => string[] = monitorPromptLines): string {
+  const kept: string[] = [];
+  for (const line of text.split("\n")) {
+    if (line.includes(MONITOR_LINES)) {
+      let lines: string[];
+      try {
+        lines = monitorLines();
+      } catch (e) {
+        console.error(`監視の部品の登録を読めないので、coordinator の prompt に部品の知らせの受け方を書きません: ${(e as Error).message}`);
+        continue;
+      }
+      if (lines.length > 0) kept.push(lines.join("\n"));
+      continue;
+    }
+    const expanded = line.replace(PART_MARK, (mark, key: string, arg: string | undefined) => partValueOf(mark, key, arg, terms));
+    if (ONLY_PART_MARK.test(line.trim()) && expanded.trim() === "") continue;
+    kept.push(expanded);
   }
   return kept.join("\n");
 }
@@ -109,8 +153,9 @@ function threadRulesSection(rulesDir: string, repos: string[]): string {
 }
 
 // 雛形 src の印を置き換えた prompt を返す（末尾に改行 1 つ）。置き換えは上から順に行い、前の置き換えで入った印も後の置き換えの対象になる
+// agent の語の印を最初に置き換えるので、差し込んだ段落の中の {bin}・{project} なども置き換わる
 export function renderPrompt(src: string, ctx: Context): string {
-  let text = stripTrailingNewlines(readFileSync(src, "utf8"));
+  let text = stripTrailingNewlines(expandPartMarks(readFileSync(src, "utf8")));
   text = replaceAll(text, "{bin}", ctx.bin);
   text = replaceAll(text, "{project}", ctx.project);
   text = replaceAll(text, "{rules_dir}", ctx.rulesDir);
@@ -119,12 +164,12 @@ export function renderPrompt(src: string, ctx: Context): string {
   if (text.includes("{thread_rules}")) {
     text = replaceLinesWith(text, "{thread_rules}", threadRulesSection(ctx.rulesDir, ctx.repos));
   }
-  if (text.includes("{auto_memory}")) {
-    // project を置いた repo の索引。thread は起動で auto-memory を切るので、prompt にパスを書いて要る場面で読ませる。
-    // git の repo でなければ索引も無い
+  if (text.includes("{repo_memory_index}")) {
+    // project を置いた repo の索引。thread は起動で agent のメモを切るので、prompt にパスを書いて要る場面で読ませる。
+    // git の repo でなければ索引も無い。索引を返さない agent も、索引が無いのと同じに扱う
     const checkout = repoCheckoutOf(ctx.project);
-    const index = checkout === null ? null : autoMemoryIndexOf(checkout);
-    text = index === null ? replaceLinesWith(text, "{auto_memory}", "") : replaceAll(text, "{auto_memory}", index);
+    const index = checkout === null ? null : repoMemoryIndexOf(checkout);
+    text = index === null ? replaceLinesWith(text, "{repo_memory_index}", "") : replaceAll(text, "{repo_memory_index}", index);
   }
   return `${text}\n`;
 }

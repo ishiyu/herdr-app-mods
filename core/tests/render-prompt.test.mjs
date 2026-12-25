@@ -3,10 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderPrompt, rulesSectionsOf } from "../src/bin/render-prompt.ts";
+import { fileURLToPath } from "node:url";
+import { agentTerms } from "../src/lib/agent/agent.ts";
+import { expandPartMarks, renderPrompt, rulesSectionsOf } from "../src/bin/render-prompt.ts";
+
+const PROMPTS = fileURLToPath(new URL("../src/prompts/", import.meta.url));
 
 // git は repo のパスを実体のパスで返すので、/var → /private/var のような symlink を解いておく
 function tempDir() {
@@ -60,7 +64,7 @@ test("日本語を含む prompt は、印だけを置き換えたバイト列に
       "{bin} と {project} を使う。決まりは {rules_dir}（全角の括弧）",
       "repo は `{rules_repos}` の分",
       "{thread_rules}",
-      "索引は `{auto_memory}` を読む",
+      "索引は `{repo_memory_index}` を読む",
     ),
   );
   assert.deepEqual(
@@ -104,7 +108,7 @@ test("project を worktree に置いても、元の checkout の auto-memory の
   mkdirSync(indexDir, { recursive: true });
   writeFileSync(join(indexDir, "MEMORY.md"), "");
   const src = join(t, "template.md");
-  writeFileSync(src, "{auto_memory}\n");
+  writeFileSync(src, "{repo_memory_index}\n");
   assert.deepEqual(rendered(t, config, src, { bin: "/b", project, rulesDir: "/r", repos: [] }), lines(join(indexDir, "MEMORY.md")));
 });
 
@@ -128,10 +132,10 @@ test("{rules_repos} は repo ごとに ` で囲んで ・ でつなぐ。repo �
   assert.deepEqual(rendered(t, join(t, "config"), join(t, "a.md"), { ...ctx, repos: [] }), lines("``"));
 });
 
-test("写す決まりと索引が無ければ、{thread_rules} と {auto_memory} の行ごと書かない。git の repo の外でも失敗にしない", () => {
+test("写す決まりと索引が無ければ、{thread_rules} と {repo_memory_index} の行ごと書かない。git の repo の外でも失敗にしない", () => {
   const t = tempDir();
   const src = join(t, "a.md");
-  writeFileSync(src, lines("a", "x {thread_rules} y", "b", "{auto_memory} を読む", "c"));
+  writeFileSync(src, lines("a", "x {thread_rules} y", "b", "{repo_memory_index} を読む", "c"));
   // 決まりのファイルが無い repo、索引が無い repo
   const repo = join(t, "repo");
   gitInit(repo);
@@ -223,4 +227,62 @@ test("決まりのファイルは、コメントと題名を除き、本文の�
 test("元のファイルが読めなければ投げる", () => {
   const t = tempDir();
   assert.throws(() => rendered(t, join(t, "config"), join(t, "no-such.md"), { bin: "/b", project: "/p", rulesDir: "/r", repos: [] }), /no-such\.md/);
+});
+
+// 中核の雛形の全部（prompts/ の下の .md）に、登録した agent（Claude の実装）の語を差し込める。表に無いキーがあると投げ、値を返し漏らした
+// 印が残ると {agent: が描いた prompt に出る
+test("中核の prompt と command の雛形の全部に agent の語を差し込むと、投げずに {agent: が残らない", () => {
+  const files = readdirSync(PROMPTS, { recursive: true }).filter((name) => name.endsWith(".md"));
+  for (const name of ["thread.md", "coordinator.md", "commands/clear.md"]) assert.ok(files.includes(name), `雛形に ${name} が無い: ${files}`);
+  for (const name of files) {
+    const template = readFileSync(join(PROMPTS, name), "utf8");
+    const expanded = expandPartMarks(template);
+    assert.equal(expanded.includes("{agent:"), false, `${name} に {agent: が残っている`);
+    assert.equal(expanded.includes("{monitor_lines}"), false, `${name} に {monitor_lines} が残っている`);
+  }
+});
+
+// 偽の語の表。値が文字列のキーと関数のキーを 1 つずつ、空の段落を 1 つ
+const fakeTerms = { ...agentTerms, name: "omp", backgroundStopLine: "", command: (name) => `x:${name}` };
+
+test("知らないキー・文字列のキーへの引数・関数のキーに引数なしは、印をそのまま添えて投げる", () => {
+  assert.throws(() => expandPartMarks("a {agent:nope} b", fakeTerms), { message: "prompt の雛形に知らない印 {agent:nope} があります" });
+  assert.throws(() => expandPartMarks("{agent:name:x}", fakeTerms), { message: "prompt の雛形に知らない印 {agent:name:x} があります" });
+  assert.throws(() => expandPartMarks("`{agent:command}`", fakeTerms), { message: "prompt の雛形に知らない印 {agent:command} があります" });
+  // Object の継承したキー（toString など）も表のキーとして扱わない
+  assert.throws(() => expandPartMarks("{agent:toString}", fakeTerms), { message: "prompt の雛形に知らない印 {agent:toString} があります" });
+});
+
+test("印は表の値に、引数つきの印は関数に引数を渡した値になる。値の中の $ や {bin} はそのまま入る", () => {
+  assert.equal(expandPartMarks("thread の {agent:name}（別）と `{agent:command:umbrella …}`", fakeTerms), "thread の omp（別）と `x:umbrella …`");
+  assert.equal(expandPartMarks("{agent:name}", { ...fakeTerms, name: "$& {bin}" }), "$& {bin}");
+});
+
+test("印だけの行の値が空ならその行を書かず、文の途中の印は空になる", () => {
+  assert.equal(expandPartMarks("a\n{agent:backgroundStopLine}\nb", fakeTerms), "a\nb");
+  assert.equal(expandPartMarks("a\n  {agent:backgroundStopLine}  \nb", fakeTerms), "a\nb");
+  assert.equal(expandPartMarks("a\nx{agent:backgroundStopLine}y\nb", fakeTerms), "a\nxy\nb");
+  // 値が空でなければ、印だけの行もその値の行になる
+  assert.equal(expandPartMarks("a\n{agent:name}\nb", fakeTerms), "a\nomp\nb");
+});
+
+test("{monitor_lines} の行は部品が返す行を改行でつないだものにし、1 つも無ければ行を書かない", () => {
+  assert.equal(expandPartMarks("a\n{monitor_lines}\nb", fakeTerms, () => ["- 一つ目", "- 二つ目"]), "a\n- 一つ目\n- 二つ目\nb");
+  assert.equal(expandPartMarks("a\n{monitor_lines}\nb", fakeTerms, () => []), "a\nb");
+});
+
+test("監視の部品の登録を読めなければ、理由を stderr に 1 行出して {monitor_lines} の行を書かずに進む", (t) => {
+  const errors = [];
+  t.mock.method(console, "error", (line) => errors.push(line));
+  const throwing = () => {
+    throw new Error("登録ファイル x を読めません");
+  };
+  assert.equal(expandPartMarks("a\n{monitor_lines}\nb", fakeTerms, throwing), "a\nb");
+  assert.deepEqual(errors, ["監視の部品の登録を読めないので、coordinator の prompt に部品の知らせの受け方を書きません: 登録ファイル x を読めません"]);
+});
+
+// 登録した監視の部品（claude-cloud）が返す行が、coordinator の prompt の {monitor_lines} の行に入る
+test("coordinator の prompt の {monitor_lines} の行に、登録した部品の行が入る", () => {
+  const expanded = expandPartMarks(readFileSync(join(PROMPTS, "coordinator.md"), "utf8"));
+  assert.ok(expanded.includes("\n- この project が呼んだクラウドのセッション（"), "クラウドのセッションの節が無い");
 });

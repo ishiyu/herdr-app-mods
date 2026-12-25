@@ -12,6 +12,9 @@ export type Monitor = {
   // pr-watch が呼び出しのたびに呼ぶ（thread の外の PR が閉じなかった呼び出しでも空の並びで呼ぶ。部品が前に書けなかった分を
   // 書き直す機会にするため）
   onOutsidePrsClosed?: (projectDir: string, closed: OutsidePrClosed[]) => void;
+  // coordinator の prompt の {monitor_lines} の行に差し込む行の全文（bin/render-prompt.ts の expandPartMarks）。部品の知らせを
+  // coordinator がどう受けるかを、中核の prompt に部品の知識を置かずに伝えるため
+  coordinatorPromptLine?: string;
 };
 
 let loaded: { name: string; monitor: Monitor }[] | null = null;

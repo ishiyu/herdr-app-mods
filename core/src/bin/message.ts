@@ -32,7 +32,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSy
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { contextTokensOf, draftBeforeStop, isAgentWith, lastApiCallEpoch, sendKeepingDraft, threadEffort, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts";
+import { agentTerms, contextTokensOf, draftBeforeStop, isAgentWith, lastApiCallEpoch, sendKeepingDraft, threadEffort, turnEnded, useAgentConfigOf } from "../lib/agent/agent.ts";
 import { reject, usage } from "../lib/cli.ts";
 import { localDateHourMinute, parseUtcStamp, utcStamp } from "../lib/clock.ts";
 import { formatTokens } from "../lib/handoff-proposal.ts";
@@ -145,14 +145,14 @@ function main(args: string[]): void {
   };
 
   // thread の claude が動いているか。動いていれば、引き継ぐときに止める
-  const claude = isAgentWith(terminal, `${dir}/system-prompt.md`);
-  if (claude === "unreadable") {
+  const agentState = isAgentWith(terminal, `${dir}/system-prompt.md`);
+  if (agentState === "unreadable") {
     // 読めないのを止まっているとみなして再開すると、動いている claude の横に同じ会話をもう 1 本起こす
     reject(
       `thread ${threadId} の terminal（${terminal}）の状態を ${hostName()} から読めなかったので、送っていません（再開もしていません）。少し待って同じコマンドを繰り返してください`,
     );
   }
-  const claudeRunning = claude === "running";
+  const agentRunning = agentState === "running";
 
   // 引き継ぐかを決め、引き継ぐなら理由（経過の分と context の大きさ）を返す。
   // 会話の記録が無い・応答の行が無い（起動直後など）ときは、cache が切れたと言えないので引き継がない。
@@ -165,7 +165,7 @@ function main(args: string[]): void {
     if (tokens === null) return null;
     const idle = Math.floor((Math.floor(Date.now() / 1000) - last) / 60);
     if (!(idle >= HANDOFF_IDLE_MIN && tokens >= HANDOFF_MIN_TOKENS)) return null;
-    if (claudeRunning) {
+    if (agentRunning) {
       const state = hostStatus(terminal);
       if (!state.ok || state.status === "working" || state.status === "blocked") return null;
     }
@@ -308,13 +308,13 @@ function main(args: string[]): void {
         }
       }
       closeQuestion();
-      if (claudeRunning && !hostKill(terminal, "ignore").ok) {
-        console.error(`${threadId} の claude（terminal ${terminal}）を止められませんでした。止めてください`);
+      if (agentRunning && !hostKill(terminal, "ignore").ok) {
+        console.error(`${threadId} の ${agentTerms.name}（terminal ${terminal}）を止められませんでした。止めてください`);
       }
     } catch (e) {
       console.error((e as Error).message);
       console.error(
-        `${newId} を起動しましたが、${threadId} の後始末（報告のラベル・worktrees.txt・prs.json・質問・claude を止める）の途中で止まりました。残った分を手で片付けてください`,
+        `${newId} を起動しましたが、${threadId} の後始末（報告のラベル・worktrees.txt・prs.json・質問・${agentTerms.name} を止める）の途中で止まりました。残った分を手で片付けてください`,
       );
     }
     console.log(`引き継いで起動 → ${newId} (${newTerminal})（${threadId} はキャッシュ切れのため再開せず。${note}）${chromeNote}`);
@@ -327,7 +327,7 @@ function main(args: string[]): void {
     return;
   }
 
-  if (claudeRunning && chromeNote === "") {
+  if (agentRunning && chromeNote === "") {
     // 送れなければ、印を消さず・質問を閉じずに失敗する
     if (!sendKeepingDraft(terminal, wrapped)) process.exit(1);
     // 答えを送った時点で前の報告は済んだことになる。残すと、一覧が作業の終わった後も「あなた待ち」のままになる
@@ -356,17 +356,17 @@ function main(args: string[]): void {
     // 止めるとそれも止まる（thread が使っているポートの転送などを含む）ので止めないが、user が止めてよいと言うときの出口を出す
     if (state === "working" && turnEnded(sessionId) === true) {
       refuseRestart(
-        " claude はターンを終えていますが、バックグラウンドで動いているコマンドか subagent があるので作業中（working）と出ていて、止めるとそれも止まる",
-        "止めてよいかを user に 1 行で聞き、よければ user に thread の画面で /exit を打ってもらってから、同じコマンドで送り直してください（止まった thread は再開して送ります）",
+        ` ${agentTerms.name} はターンを終えていますが、${agentTerms.backgroundWork} があるので作業中（working）と出ていて、止めるとそれも止まる`,
+        `止めてよいかを user に 1 行で聞き、よければ user に thread の画面で ${agentTerms.exitCommand} を打ってもらってから、同じコマンドで送り直してください（止まった thread は再開して送ります）`,
       );
     }
     if (state === "working" || state === "blocked") {
-      refuseRestart(` claude は作業中か許可の確認の待ち（${state}）な`, "thread の次の報告を待ってから、同じコマンドで送り直してください");
+      refuseRestart(` ${agentTerms.name} は作業中か許可の確認の待ち（${state}）な`, "thread の次の報告を待ってから、同じコマンドで送り直してください");
     }
   };
   // 入力欄の書きかけや退避があれば止めない（止めると、user が thread の画面に打っていた入力が消える。退避も再開で戻らない）。
   // claude が出した次の入力の候補は、止めて消えてよい
-  if (claudeRunning) {
+  if (agentRunning) {
     refuseIfBusy();
     const draft = draftBeforeStop(terminal);
     switch (draft) {
@@ -384,7 +384,7 @@ function main(args: string[]): void {
         refuseRestart("画面の入力欄で user が打っている（中身が変わっている）", ASK_USER_TO_CLEAR);
       case "draft-restored":
         refuseRestart(
-          "画面の入力欄に人の書きかけがある（Ctrl+S で退避できたので、claude が出す入力の候補ではない。確かめた後に入力欄へ戻した）",
+          `画面の入力欄に人の書きかけがある（Ctrl+S で退避できたので、${agentTerms.name} が出す入力の候補ではない。確かめた後に入力欄へ戻した）`,
           ASK_USER_TO_CLEAR,
         );
       case "draft-stashed":
@@ -400,7 +400,7 @@ function main(args: string[]): void {
     }
     if (!hostKill(terminal, "ignore").ok) {
       reject(
-        `thread ${threadId} の claude（terminal ${terminal}）を止められなかったので、Chrome を有効にして再開していません（本文も送っていません）。このことを user に 1 行で伝えてください`,
+        `thread ${threadId} の ${agentTerms.name}（terminal ${terminal}）を止められなかったので、Chrome を有効にして再開していません（本文も送っていません）。このことを user に 1 行で伝えてください`,
       );
     }
   }
