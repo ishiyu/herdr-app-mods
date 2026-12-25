@@ -141,7 +141,7 @@ function section(actions: Action[], mode: Action["mode"], label: string): string
 async function main(args: string[]): Promise<void> {
   if (args.length !== 1 || !isFileOrThrow(`${args[0]}/project.json`)) usage(["<project のフォルダ>"]);
   const projectDir = resolve(args[0]);
-  // project は open が <repo>/.local/<置き場>/<name> に作る（置き場は open.ts の dataDirOf）
+  // project は open が <repo>/.local/local-projects/<name> に作る
   const repoRoot = resolve(projectDir, "../../..");
   const report = `${projectDir}/next-actions.md`;
   const lock = `${projectDir}/next-actions.lock`;

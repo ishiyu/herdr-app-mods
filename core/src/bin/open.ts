@@ -1,4 +1,4 @@
-// project を開く本体: 無ければ repo の置き場（dataDirOf）の <name>/ を作り、coordinator の claude の起動に要るものをそろえて、
+// project を開く本体: 無ければ repo の置き場（<repo>/.local/local-projects）の <name>/ を作り、coordinator の claude の起動に要るものをそろえて、
 // 起動の記録を入口に返す。hc の terminal の中で実行する。Herdr アプリの terminal の中なら、右に thread の一覧の pane も開く
 // （<repo>/herdr-mod/src/bin/open-list）。
 // 入口 open（bash）が子として起動し、記録を読んで claude を exec する。Node・Bun にはプロセスを置き換える exec が無く、open の
@@ -80,15 +80,6 @@ function parseArgs(args: string[]): Args {
   return parsed;
 }
 
-// repo の project と repo 固有の決まりを置くフォルダ（置き場）。新しい名前（.local/local-projects）があればそれ、無くて古い名前
-// （.local/hc-projects）があればそれ、どちらも無ければ新しい名前（作るのは呼び出し側）。置き場を移す前の repo で新しい名前の側に
-// project や決まりの雛形を作ると、state.js の policyPathsOf が新しい側を先に読み、user が古い側に書いた repo 固有の決まりが
-// 空の雛形に隠れる。project のフォルダと決まりの雛形の両方をここで決める
-function dataDirOf(repo: string): string {
-  if (!isDirectory(`${repo}/.local/local-projects`) && isDirectory(`${repo}/.local/hc-projects`)) return `${repo}/.local/hc-projects`;
-  return `${repo}/.local/local-projects`;
-}
-
 function repoRootOf(): string {
   const result = spawnSync("git", ["rev-parse", "--show-toplevel"], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
   const failure = spawnFailure(result);
@@ -136,7 +127,7 @@ function main(args: string[]): void {
   // thread の報告は host がこの terminal に届ける。host の外では届け先が無い
   const ownTerminal = hostSelf();
   if (ownTerminal === null) process.exit(1);
-  const dataDir = dataDirOf(repoRootOf());
+  const dataDir = `${repoRootOf()}/.local/local-projects`;
   const projectDir = `${dataDir}/${a.name}`;
   const configFile = `${projectDir}/project.json`;
 

@@ -1,5 +1,5 @@
 // いまある project の一覧を出す。coordinator が、user の依頼や thread の報告が別の project の領分かを判断し、回送を提案するために呼ぶ。
-// project の探し方は lib/find-projects.ts（ghq の root の下の <repo>/.local/<local-projects か hc-projects>/<名前>）。
+// project の探し方は lib/find-projects.ts（ghq の root の下の <repo>/.local/local-projects/<名前>）。
 // coordinator が動いているかは、relay が送れるかと同じ判定（project.json の terminal の前面で、その project の prompt を
 // 渡された claude が動いているか）。
 // 何を扱う project かは project.json の description（describe が書く 1 行）。空なら、umbrella の題名と最近の thread の

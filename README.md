@@ -22,7 +22,7 @@ repo の直下の `project-threads` は `core/src` への symlink。repo の外�
 - 実行環境: node・Bun・pnpm。版は repo の直下の `package.json` の `devEngines` に 1 か所で書き、CI（`pnpm/setup`）もこの版で入れる。`core/src/bin` の TypeScript（`describe`・`report` など）は build せずに `bun` で動かす（`bun` を PATH から名前で呼ぶ）。型の検査は `pnpm -C core install` の後に `pnpm -C core typecheck`（`tsc --noEmit`。対象は `core/tsconfig.json`）
 - Herdr の一覧の mod: `herdr-mod/install.sh` で `~/.config/herdr-app/mods/local-projects/` に置き（`herdr-app-config/install.sh` からも呼ばれる）、`herdr-app check ~/.config/herdr-app/mods/local-projects` で確かめる。Herdr の mod は自分のフォルダの外を import できないので、`herdr-mod/src` の `main.js`・`umbrella-view.js`・`mod.json`・`package.json` と、それが import する中核の `core/src` の `state.js`・`answer.js`・`question-view.js`・`umbrella-model.js` を 1 つのフォルダに平らに写す（写すファイルの一覧はスクリプトの中に 1 か所で持つ）。置き先にあって写すものに無いファイルは消す（Herdr が書く `*.d.ts`・`jsconfig.json` は残す）。置き場は `HERDR_APP_HOME`（既定 `~/.config/herdr-app`）で変えられる。中核の一覧の判定を直したら、置き直すまで Herdr の一覧は古い判定のまま動く
 - terminal の一覧（TUI）: `pnpm -C tui install`（下の「local projects の一覧を terminal で開く（tui）」）
-- project を開く入口: `alias pj=<この repo>/core/src/bin/pj`。`pj open <名前>` で開く（`pj open <引数>` は `bin/open <引数>` と同じ）。Claude のアカウント（設定フォルダ。下の「local projects の Claude のアカウント（設定フォルダ）」）ごとに開く関数は、`pj-sub() { pj open "$1" --config-dir <設定フォルダの絶対パス> "${@:2}"; }` の形で `pj-sub`・`pj-team` を作る
+- project を開く入口: `alias pj=<この repo>/core/src/bin/pj`。`pj open <名前>` で開く（`pj open <引数>` は `bin/open <引数>` と同じ）。project は打った repo の置き場 `<repo>/.local/local-projects/<名前>/` に置き、置き場が無ければ `bin/open` が作る。Claude のアカウント（設定フォルダ。下の「local projects の Claude のアカウント（設定フォルダ）」）ごとに開く関数は、`pj-sub() { pj open "$1" --config-dir <設定フォルダの絶対パス> "${@:2}"; }` の形で `pj-sub`・`pj-team` を作る
 
 ## local projects の一覧を terminal で開く（tui）
 
@@ -140,18 +140,6 @@ thread が入力を受けると、UserPromptSubmit の hook（`bin/prompt-submit
 - 続きの入力が 2 件、ごく短い間に重なると見分けられない。2 件目の入力の hook が記録の大きさを測ってから 2 件目が順番待ちに入るまで（Claude Code 2.1.355 で約 40 ミリ秒）の間に、1 件目だけが thread に渡り、その時点で前の依頼を報告すると、2 件目が残っていても印が付く。その後に 2 件目を報告せずに終えるか terminal が消えると、`cleanup` の「消せる」に入りうる。2 件をまとめて順番待ちに入れた場合（間が 0.2 秒でも）は一緒に渡るので起きない
 - `cleanup` は、terminal が無い・止まっている thread でも、`input-id` があれば印で続きの依頼を見分けて残す。`input-id` の無い thread（入力で印を消す版より前に報告した）は、terminal が動いているときだけ見る
 
-## local projects の置き場の名前の変更
-
-project と repo 固有の決まりの置き場は `<repo>/.local/local-projects/`。`bin/open` は、`.local/local-projects/` があればそこを、無くて名前を変える前の置き場があればそちらを使い、どちらも無ければ `.local/local-projects/` を作る（`core/src/bin/open.ts` の `dataDirOf`）。置き場を移す前の repo で新しい名前の側に project や決まりの雛形を作ると、一覧と thread の prompt が新しい側の空の雛形を先に読み、user が前の置き場に書いた repo 固有の決まりが隠れるため。
-
-名前の変更の段 2 では、送る側も新しい名前にした。plugin は `pj`（command は `/pj:clear` など）、見張りと補助のスクリプトの知らせの目印は `[local-projects …]`、coordinator・thread の claude に渡すテレメトリの属性（`OTEL_RESOURCE_ATTRIBUTES`）の鍵は `local_projects.project`・`local_projects.thread`・`local_projects.role`。受け取る側は前の名前も受け付ける（段 3 の #38 で外す）。
-
-取り込んだ後に user が行うこと:
-
-1. `core/src/bin/migrate-data-dir --dry-run` で、置き場を移す repo を見る。引数を省くと `ghq root --all` の下の repo をすべて見て、repo のパスを渡すとその repo だけを見る
-2. `core/src/bin/migrate-data-dir` を流す。repo ごとに前の名前の置き場を `.local/local-projects` へ移し、前の名前を `local-projects` への相対の symlink にする。前のパスを書いた会話の記録・memory・prompt は書き換えず、symlink を通して読ませる。worktree の `.local`（元の checkout の `.local` への symlink）は元の checkout と同じものとして 1 回だけ扱う。既に symlink になっている repo は飛ばすので、何度流してもよい。両方の名前が実体のフォルダの repo は触らずに理由を出し、ほかの repo を移してから 1 で終わる。中身を 1 つにまとめ、前の名前のフォルダを消してから流し直す
-3. 動いている coordinator をすべて、「終わらせて」と頼んで終え（取り込む前に開いた coordinator は前の名前の plugin を読み込んでいるので、新しい command の名前は通らない）、`pj open <名前> --new` で開き直す。`--new` が要るのは、置き場を移すと coordinator の作業フォルダのパスが変わり、`--continue` が前の会話を見つけられないため。開き直すと見張りも起動し直し、前の名前の目印の知らせは届かなくなる
-
 ## local projects のキャッシュ切れの引き継ぎ
 
 claude の prompt cache は、最後の要求から 1 時間で切れる。切れた会話に送ると、次の要求で会話全体を cache に書き直し、入力単価の 2 倍がかかる（300k の会話なら入力 600k トークン分）。起動直後の thread は約 80k なので、大きな会話は再開せず、最後の報告を材料に新しい thread で続けるほうが安い。
@@ -238,7 +226,7 @@ coordinator の prompt は会話の初回から毎回の入力に載る。まれ
 
 coordinator は `bin/projects <自分の project>` で、いまある project の一覧を読む。user の依頼や thread の報告が別の project の領分だと分かったら、送り先の候補と理由を添えて回送を提案する（送るのは user が頼むか承認したときだけ）。
 
-- 探す場所: `ghq root --all` の下の `<host>/<owner>/<repo>/.local/local-projects/<名前>/project.json`（置き場を移す前の repo では古い名前の置き場も探す）。worktree の `.local` が元の checkout への symlink でも、実パスで重ねない。ghq の外の repo の project は、自分の project のほかは載らない
+- 探す場所: `ghq root --all` の下の `<host>/<owner>/<repo>/.local/local-projects/<名前>/project.json`。worktree の `.local` が元の checkout への symlink でも、実パスで重ねない。ghq の外の repo の project は、自分の project のほかは載らない
 - 1 project ごとに、名前（自分には「（自分）」）・フォルダ・repo（`owner/repo`）・coordinator が動いているか（`relay` が送れるかと同じ判定）・説明を出す。自分の project を先頭に置く
 - 説明は `project.json` の `description`（1 行）。coordinator が user に頼まれて `bin/describe <project> "<1 行>"`（外すときは `--clear`）で書く。空の project には、umbrella の題名と最近の thread の題名 3 件（片付けた thread を含む）が代わりに出る
 - 読むのは、会話を始めるとき（coordinator を開いた直後と `/clear` の直後）の 1 回と、回送を提案する直前の 1 回だけ。user の入力のたびには読まない（project ごとに数行出るので、読むたびに context を使う）

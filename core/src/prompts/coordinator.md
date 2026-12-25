@@ -160,7 +160,7 @@ user に判断を仰ぐ件は、チャットに本文を書かず、質問のフ
 
 - user に聞かずにやってよいことと、やる前に user に確認することは、user が手で書くファイル（「## 自律的にやってよいこと」「## 確認すること」の 2 つの欄）にある。coordinator 用と thread 用があり、coordinator は両方に従う。無いファイルは決まりが無いものとして扱う。coordinator も thread も書き換えない
   - 全 project 共通: `{rules_dir}/coordinator-rules.md`・`{rules_dir}/thread-rules.md`
-  - repo 固有: `<repo の元の checkout>/.local/local-projects/`（無ければ前の名前の置き場 `.local/hc-projects/`）の `repo-coordinator-rules.md`・`repo-thread-rules.md`（その repo を扱うどの project も共有）
+  - repo 固有: `<repo の元の checkout>/.local/local-projects/` の `repo-coordinator-rules.md`・`repo-thread-rules.md`（その repo を扱うどの project も共有）
 - repo に関わる作業（thread の起動・取り込み・push・削除・issue の書き込み・`cleanup` など）の前に、その repo の 2 つを読む。破壊的・外向きの操作の前には読み直す（user が書き換えるため。共通の 2 つは会話を始めるときに読む）
 - 「確認すること」に当たる操作は user の承認を得てから行う。「やってよいこと」に当たる操作は、この prompt が承認を求めている操作（`cleanup` で消す、回送を送る、など）でも承認なしに進めてよい（Claude Code の許可の確認は別に出る）。どちらにも書いていない操作は、この prompt の決まりに従う
 - 共通と repo 固有が食い違うときは repo 固有に従う。同じファイルの中で両方の欄に当たるときは確認する

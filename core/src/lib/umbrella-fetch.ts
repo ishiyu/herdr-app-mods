@@ -170,7 +170,7 @@ export async function write(projectDir: string, { status, bodies }: { status: un
 export async function refetchUmbrellaStatus(projectDir: string): Promise<void> {
   const config = JSON.parse(await readFile(join(projectDir, "project.json"), "utf8"));
   if (!config.umbrella) throw new Error("umbrella が登録されていません（/pj:umbrella で登録します）");
-  // project は <repo>/.local/<置き場>/<name> に置かれる（bin/open。置き場は open.ts の dataDirOf）
+  // project は <repo>/.local/local-projects/<name> に置かれる（bin/open）
   const repoRoot = resolve(projectDir, "../../..");
   const projectRepo = (await run("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], { cwd: repoRoot })).trim();
   const branches = (await run("git", ["-C", repoRoot, "for-each-ref", "--format=%(refname:short)", "refs/heads"])).split("\n").filter(Boolean);
