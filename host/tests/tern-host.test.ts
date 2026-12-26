@@ -27,6 +27,7 @@ const {
   hostName,
   hostOpenList,
   hostPlace,
+  hostPlaceMissing,
   hostRemoveCaptured,
   hostRunChild,
   hostScreen,
@@ -48,6 +49,7 @@ const {
 //   out-<コマンド>   そのコマンドの stdout
 //   exit-<コマンド>  あれば、理由を stderr に出して、その中身の終了コードで終わる
 //   quiet-<コマンド> あれば、exit-<コマンド> で終わるときに stderr に何も出さない
+//   err-<コマンド>   あれば、exit-<コマンド> で終わるときに、決まりの理由の代わりにその中身を stderr に出す
 // events は exit-events が無ければ、$FAKE_TERN/events を頭から流し続ける（テストが行を足す）
 const FAKE_TERN = `#!/bin/bash
 line=""
@@ -61,7 +63,8 @@ while [[ -f "$FAKE_TERN/gate-$cmd" ]]; do /bin/sleep 0.05; done
 if [[ -f "$FAKE_TERN/hang-$cmd" ]]; then /bin/sh -c 'echo $$ > "$1"; exec /bin/sleep 60' sh "$FAKE_TERN/hang-pid"; fi
 if [[ -f "$FAKE_TERN/out-$cmd" ]]; then cat "$FAKE_TERN/out-$cmd"; fi
 if [[ -f "$FAKE_TERN/exit-$cmd" ]]; then
-  [[ -f "$FAKE_TERN/quiet-$cmd" ]] || echo "tern $cmd failed" >&2
+  if [[ -f "$FAKE_TERN/err-$cmd" ]]; then cat "$FAKE_TERN/err-$cmd" >&2
+  elif [[ ! -f "$FAKE_TERN/quiet-$cmd" ]]; then echo "tern $cmd failed" >&2; fi
   exit "$(cat "$FAKE_TERN/exit-$cmd")"
 fi
 if [[ "$cmd" == events ]]; then exec tail -n +1 -f "$FAKE_TERN/events"; fi
@@ -1359,6 +1362,25 @@ test("usePlace で場所を渡すと、送信（hostSend・hostKeys）・待ち�
     ["send", "7", "keys", "Enter", ...w],
     ["capture", "7", ...w],
   ]);
+});
+
+// 記録したウィンドウが無いと、場所を付けた tern はどれも失敗する。pj open はこれで、読めない失敗と分けて戻し方を出す
+test("hostPlaceMissing は、渡した場所で tern ls が no window has key で失敗したときだけ、その理由を返す", () => {
+  const missing = 'no window has key 2; window keys: "" (the first)\n';
+  // 場所を渡していなければ tern を呼ばない
+  assert.equal(hostPlaceMissing(), null);
+  assert.deepEqual(calls(), []);
+  usePlace("2");
+  put("exit-ls", "1");
+  put("err-ls", missing);
+  assert.equal(hostPlaceMissing(), 'no window has key 2; window keys: "" (the first)');
+  assert.deepEqual(calls(), [["ls", "--json", "--window", "2"]]);
+  // ほかの理由の失敗は、場所が無いとは言えない
+  put("err-ls", "daemon not running\n");
+  assert.equal(hostPlaceMissing(), null);
+  // ウィンドウがあれば null
+  unlinkSync(join(fake, "exit-ls"));
+  assert.equal(hostPlaceMissing(), null);
 });
 
 test("hostStopCommand・hostFindCommand は、場所があれば利用者が打つ文字列にも --window '<キー>' を付ける", () => {

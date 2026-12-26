@@ -1,4 +1,4 @@
-// 中核の host.ts の、任意の操作（hostOpenList・hostOpenOverview・hostHide・hostPlace）を持たない host のときの振る舞い。host.ts は repo の直下の
+// 中核の host.ts の、任意の操作（hostOpenList・hostOpenOverview・hostHide・hostPlace・hostPlaceMissing）を持たない host のときの振る舞い。host.ts は repo の直下の
 // host/hosts.json から実装を読み込む（いまの先頭は両方を持つ hc 版）ので、使い捨てのフォルダに host.ts・registry.ts・
 // project-config.ts の写しと、操作を持たない偽の host を登録した host/hosts.json を置き、子のプロセスで写しの host.ts を呼ぶ
 import { test } from "node:test";
@@ -21,7 +21,7 @@ function callInFakeRepo(call: string): { result: unknown; stderr: string } {
   const out = join(repo, "result");
   writeFileSync(
     join(repo, "call.ts"),
-    `import { writeFileSync } from "node:fs";\nimport { hostHide, hostOpenList, hostOpenOverview, hostPlace } from ${JSON.stringify(join(repo, "core/src/lib/host.ts"))};\n` +
+    `import { writeFileSync } from "node:fs";\nimport { hostHide, hostOpenList, hostOpenOverview, hostPlace, hostPlaceMissing } from ${JSON.stringify(join(repo, "core/src/lib/host.ts"))};\n` +
       `writeFileSync(${JSON.stringify(out)}, JSON.stringify(${call}));\n`,
   );
   const child = spawnSync(process.execPath, [join(repo, "call.ts")], { encoding: "utf8" });
@@ -49,6 +49,12 @@ test("hostHide は host が画面を隠す操作を持たなければ、host の
 
 test("hostPlace は host が場所を返す操作を持たなければ null", () => {
   const { result, stderr } = callInFakeRepo("hostPlace()");
+  assert.equal(result, null);
+  assert.equal(stderr, "");
+});
+
+test("hostPlaceMissing は host が場所の有無を確かめる操作を持たなければ null", () => {
+  const { result, stderr } = callInFakeRepo("hostPlaceMissing()");
   assert.equal(result, null);
   assert.equal(stderr, "");
 });

@@ -479,6 +479,37 @@ test_open_in_tern_pane_closes_previous_list_and_drops_place() {
   eq "false" "$(jq 'has("hostPlace")' "$PROJECT/project.json")" "キーの無い環境で開き直したら記録を消す"
 }
 
+# 記録したウィンドウ（hostPlace）が無くなると、前の coordinator の terminal はどこからも読めない。別の pane で開いたら、
+# 読めない失敗と分けて、場所が無いことと tern の理由と戻し方を出して断る。動いていないとはみなさない。hostPlace を消せば開ける
+test_open_in_tern_pane_refuses_when_recorded_place_is_gone() {
+  local err
+  cat > "$T/tern" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$(dirname "$0")/tern.log"
+if [[ "$*" == *"--window 2"* ]]; then echo 'no window has key 2; window keys: "" (the first)' >&2; exit 1; fi
+case "$1" in
+  split) echo '{"session": 1, "tab": 2, "block": 42}' ;;
+  ls) echo '{"sessions": []}' ;;
+esac
+EOF
+  chmod +x "$T/tern"
+  (cd "$REPO" && TERN_PANE=7 TERN_EXE="$T/tern" TERN_WINDOW_KEY=2 HOME="$T/home" "$BIN/open" demo >/dev/null 2>&1) || ng "1 回目の open が失敗"
+  cp "$PROJECT/project.json" "$T/project-before.json"
+  rm "$STUB_STATE/claude-args.json"
+  fails bash -c "cd '$REPO' && TERN_PANE=8 TERN_EXE='$T/tern' TERN_WINDOW_KEY=3 HOME='$T/home' '$BIN/open' demo"
+  [[ "$ERR" == *'terminal 7 を確かめる場所（'"$PROJECT"'/project.json の hostPlace: "2"）が tern にもう無い'* ]] || ng "場所が無いことを示していない: $ERR"
+  [[ "$ERR" == *'no window has key 2; window keys: "" (the first)'* ]] || ng "tern の理由を出していない: $ERR"
+  [[ "$ERR" == *"project.json から hostPlace を消してから、開く場所で open をもう一度実行してください"* ]] || ng "戻し方を示していない: $ERR"
+  [[ "$ERR" != *"少し待って"* ]] || ng "読めない失敗の文で断った: $ERR"
+  cmp -s "$T/project-before.json" "$PROJECT/project.json" || ng "project.json を書き換えた: $(cat "$PROJECT/project.json")"
+  [[ ! -e "$STUB_STATE/claude-args.json" ]] || ng "claude を起動した"
+  grep -qx 'ls --json --window 2' "$T/tern.log" || ng "記録したウィンドウを読んでいない: $(cat "$T/tern.log")"
+  jq 'del(.hostPlace)' "$PROJECT/project.json" > "$T/project.json" && mv "$T/project.json" "$PROJECT/project.json"
+  err="$(cd "$REPO" && TERN_PANE=8 TERN_EXE="$T/tern" TERN_WINDOW_KEY=3 HOME="$T/home" "$BIN/open" demo 2>&1 >/dev/null)" || ng "hostPlace を消しても開けない: $err"
+  eq "8 3" "$(jq -r '"\(.coordinator.terminal) \(.hostPlace)"' "$PROJECT/project.json")" "開き直した coordinator の terminal と場所"
+  [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
+}
+
 # hc 版は場所を持たないので、hc で開いた project の project.json に hostPlace は出ない。前の記録があれば消す
 test_open_in_hc_terminal_does_not_record_place() {
   open_project 2>/dev/null || ng "open が失敗"

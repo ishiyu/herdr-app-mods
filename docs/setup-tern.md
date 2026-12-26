@@ -49,7 +49,7 @@ Tern だけで動かす手順はまだ無い。
 - 一覧から thread を開く: TUI の一覧で行を選んで `Enter`（質問のある行は質問の画面）。thread の画面は一覧の pane には出ず、退避中（park）の thread は coordinator のセッションの末尾のタブに戻ってウィンドウにそのタブが出る。すでにタブにある thread はそのタブに切り替わる。`pj attach <project のフォルダ> <id>` でも同じ
 - 隠す: TUI の一覧の `x`、または `pj hide <project のフォルダ> <id>` で、thread をタブから外して退避中に戻す（プログラムは動いたまま）。hc で開いた project では「この host（hc）では thread の画面を隠しません」と出る
 - プラグインの一覧から開く: 下の「一覧のプラグイン（tern-plugin）」の行の押し方。thread の画面を開く行は、新しいタブで `pj attach` が走る（Tern で動く thread なら退避中の thread のタブを出してそのタブは閉じ、hc で動く thread ならそのタブで `hc attach` が動く）
-- ウィンドウが 2 つ以上のとき: tern のコマンドは 1 つのウィンドウのセッションだけを見る。`pj open` は coordinator の pane のウィンドウのキー（`TERN_WINDOW_KEY`）を project.json の `hostPlace` に記録し、その project の操作（`pj ls`・一覧・`pj attach`・`pj hide`・thread の起動・停止など）はどこから呼んでもそのウィンドウに当たる。ウィンドウを閉じて記録したキーのウィンドウが無くなると、tern が `no window has key …` で失敗する。そのときは project を開くウィンドウで `pj open` し直す
+- ウィンドウが 2 つ以上のとき: tern のコマンドは 1 つのウィンドウのセッションだけを見る。`pj open` は coordinator の pane のウィンドウのキー（`TERN_WINDOW_KEY`）を project.json の `hostPlace` に記録し、その project の操作（`pj ls`・一覧・`pj attach`・`pj hide`・thread の起動・停止など）はどこから呼んでもそのウィンドウに当たる。ウィンドウを閉じて記録したキーのウィンドウが無くなると、その project の tern のコマンドは `no window has key …` で失敗し、別のウィンドウで打った `pj open` も、記録したウィンドウが無いことと tern の理由を出して断る（前の coordinator が動いているかを確かめられないため）。そのときは project.json から `hostPlace` を消してから、project を開くウィンドウで `pj open` し直す。ウィンドウを閉じた後も前の coordinator が Tern の中に残って動き続けるかは確かめていない（残っていると、開き直した coordinator と 2 つになる）
 
 ## 一覧のプラグイン（tern-plugin）
 

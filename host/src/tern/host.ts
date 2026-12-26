@@ -60,6 +60,16 @@ function withPlace(args: string[]): string[] {
   return at === -1 ? [...args, "--window", place] : [...args.slice(0, at), "--window", place, ...args.slice(at)];
 }
 
+// --window のキーのウィンドウが無いとき tern が stderr に出す文の頭（Tern 1.0.4 の実機:
+// `no window has key 2; window keys: "" (the first)`。終了コードは 1 で、ほかの失敗と見分けられない）
+const PLACE_MISSING = "no window has key";
+
+function hostPlaceMissing(): string | null {
+  if (place === null) return null;
+  const { code, stderr } = tern(["ls", "--json"], "ignore", "pipe");
+  return code !== 0 && stderr.includes(PLACE_MISSING) ? stderr.replace(/\n+$/, "") : null;
+}
+
 // 利用者がシェルで打つ文字列に付ける --window
 function placeOption(): string {
   return place === null ? "" : ` --window '${place.replaceAll("'", `'\\''`)}'`;
@@ -745,6 +755,7 @@ export default {
   hostHide,
   hostPlace,
   usePlace,
+  hostPlaceMissing,
   hostOpenList,
   hostKill,
   hostKillQuietly,

@@ -93,6 +93,10 @@ export type HostDriver = {
   // この project の場所（open が記録した hostPlace）を渡し、以後の host のコマンドをその場所に当てさせる。null は場所を忘れる。
   // 持たない host もある
   usePlace?(place: string | null): void;
+  // usePlace で渡した場所が host にもう無ければ（閉じた・host を起動し直して変わった）、host が出した理由を返す。場所を渡していない、
+  // 場所がある、確かめられなかったときは null。場所が無いと、その場所に当てる host のコマンドはどれも失敗し、terminal の
+  // 「無い」とも「読めない」とも違う戻し方が要るので、断る呼び出し元が理由を見分けるのに使う。持たない host もある
+  hostPlaceMissing?(): string | null;
   // 中のプログラムを終わらせる。stdout に "ignore" を渡すと host の出力を捨てる
   hostKill(terminal: string, stdout?: "inherit" | "ignore"): HostDone;
   // terminal の中のプログラムを終わらせる。止めたのは coordinator として扱い、host が親に知らせを出すなら出させない。
@@ -256,6 +260,10 @@ export function hostHide(terminal: string): HostDone {
 
 export function hostPlace(): string | null {
   return driver().hostPlace?.() ?? null;
+}
+
+export function hostPlaceMissing(): string | null {
+  return driver().hostPlaceMissing?.() ?? null;
 }
 
 export function hostOpenOverview(projectDir: string, name: string): number {
