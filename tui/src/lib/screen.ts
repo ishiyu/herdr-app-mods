@@ -29,7 +29,7 @@ export type Listing = { umbrella: string; tabs: Record<string, number>; threads:
 // 回答欄の送信の状態。形は一覧の mod と同じく中核の answer.js が持つ
 export type { AnswerState };
 export type SendAction = { type: "send"; id: string; line: string; question: string | null; value: string };
-export type Action = SendAction | { type: "attach"; id: string } | { type: "quit" };
+export type Action = SendAction | { type: "attach"; id: string } | { type: "hide"; id: string } | { type: "quit" };
 export type SendResult = { ok: true } | { ok: false; error: string };
 // Ink の useInput の key。画面は無い項目を押されていないと読むので、テストは要る項目だけで呼べる
 export type KeyInput = Partial<Key>;
@@ -136,7 +136,7 @@ export class Screen {
   }
 
   // キー 1 つ。送るときは { type: "send", id, line, ... } を、thread の画面を開くときは { type: "attach", id } を、
-  // 終わるときは { type: "quit" } を返す
+  // 隠すときは { type: "hide", id } を、終わるときは { type: "quit" } を返す
   key(input: string, key: KeyInput, now = Date.now()): Action | null {
     if (this.detail !== null) return this.detailKey(this.detail, input, key, now);
     return this.listKey(input, key);
@@ -169,6 +169,10 @@ export class Screen {
       if (!row) return null;
       if (hasQuestion(asThread(row))) this.openDetail(row);
       else return { type: "attach", id: row.id };
+    } else if (input === "x") {
+      const row = list[at];
+      if (!row) return null;
+      return { type: "hide", id: row.id };
     } else if (input === "q") return { type: "quit" };
     return null;
   }
@@ -347,7 +351,7 @@ export class Screen {
     this.listScroll = Math.max(0, Math.min(this.listScroll, Math.max(0, items.length - listHeight)));
     out.push(...items.slice(this.listScroll, this.listScroll + listHeight));
     while (out.length < height - 1) out.push("");
-    out.push(c.gray(truncate("↑↓ 選ぶ  ←→ タブ  Enter 質問か thread の画面を開く  q 終わる", W)));
+    out.push(c.gray(truncate("↑↓ 選ぶ  ←→ タブ  Enter 質問か thread の画面を開く  x thread の画面を隠す  q 終わる", W)));
     return out;
   }
 

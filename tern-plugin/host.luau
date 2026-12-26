@@ -2,7 +2,9 @@
 -- 一覧のブロック（local-projects.list）。中核が判定まで済ませた `pj ls <project> --json --watch` の一覧を描き、質問への答えは
 -- 回答欄の文をそのまま `pj answer <project> <id> --value <文>` に渡す。どの thread をどのタブ・見出しに入れるか、送る 1 行の形は
 -- 中核が決める（Luau は中核の state.js・answer.js を使えないので、判定を写すと 2 つがずれる）。hc・Herdr・Tern の CLI と
--- thread のファイル・project.json の中身には触らない（project を探すのに project.json が「あるか」だけを見る）
+-- thread のファイル・project.json の中身には触らない（project を探すのに project.json が「あるか」だけを見る）。
+-- thread の画面を開くのは window 側（window.luau の route.link）に任せる。ブロックはタブを開けず、ブロックが起こしたプロセスには
+-- tty が無いので、cx:open で tern-local-projects:attach?… を渡し、window 側が `pj attach` を新しいタブで走らせる
 
 local ui = tern.ui
 
@@ -56,6 +58,8 @@ type Thread = {
 	choices: { Choice }?,
 	-- 古い pj ls には無い
 	questionPending: boolean?,
+	-- 行を押したときに詳細の画面を開くか（偽なら thread の画面）。中核の state.js の opensDetail の結果。古い pj ls には無い
+	opensDetail: boolean?,
 }
 type Listing = { umbrella: string, tabs: { [string]: number }, threads: { Thread } }
 -- 回答欄の文と、それがどの thread への答えか。cursor は文字（code point）の位置で持ち、描くときに UTF-16 の位置へ直す
@@ -66,8 +70,9 @@ type Send =
 	| { kind: "sent", id: string }
 	| { kind: "failed", id: string, reason: string }
 -- 出している画面（Herdr の一覧の mod と同じく同じブロックの中で切り替える）。詳細の画面だけが、開いている thread と、
--- 回答欄にフォーカスがあるか（answering）を持つ。一覧の画面には回答欄が無い
-type Screen = { kind: "list" } | { kind: "detail", id: string, answering: boolean }
+-- 回答欄にフォーカスがあるか（answering）と、質問から開いたか（fromQuestion。質問が消えたときに「回答済み」を出すか、
+-- 初めから質問の無い行として報告を出すかを分ける）を持つ。一覧の画面には回答欄が無い
+type Screen = { kind: "list" } | { kind: "detail", id: string, answering: boolean, fromQuestion: boolean }
 type State = {
 	-- project を探し始めたフォルダ（引数の作業フォルダ、無ければ cx.cwd）
 	start: string?,
@@ -322,7 +327,7 @@ local function openAnswer(state: State, row: Thread, cx: BlockCx)
 		state.draft = { id = row.id, text = "", cursor = 0 }
 	end
 	state.selected = row.id
-	state.screen = { kind = "detail", id = row.id, answering = true }
+	state.screen = { kind = "detail", id = row.id, answering = true, fromQuestion = true }
 	cx:frame({ { "focus", ANSWER_FIELD } })
 end
 
@@ -331,7 +336,7 @@ local function choose(state: State, row: Thread, key: string, cx: BlockCx)
 	local text = withChoice(draftTextOf(state, row), key)
 	state.draft = { id = row.id, text = text, cursor = #charsOf(text) }
 	state.selected = row.id
-	state.screen = { kind = "detail", id = row.id, answering = true }
+	state.screen = { kind = "detail", id = row.id, answering = true, fromQuestion = true }
 	cx:frame({ { "focus", ANSWER_FIELD } })
 end
 
@@ -339,6 +344,31 @@ end
 local function backToList(state: State, cx: BlockCx)
 	state.screen = { kind = "list" }
 	cx:frame({ { "focus", tern.json.null } })
+end
+
+-- URL の query に入れる値。A-Za-z0-9-._~/ 以外のバイトを %XX にする（window.luau の route.link が戻す）
+local function percentEncoded(text: string): string
+	return (string.gsub(text, "[^%w%-%._~/]", function(c)
+		return string.format("%%%02X", string.byte(c))
+	end))
+end
+
+-- 行を押した（クリック・Enter）ときの動き。Herdr アプリの一覧と同じく、中核の判定（opensDetail）が真なら詳細の画面（質問があれば
+-- 回答欄へ）、偽なら thread の画面を開く。opensDetail の無い古い pj ls では、質問があれば詳細、無ければ選ぶだけ。
+-- 何かを開いたら true
+local function openRow(state: State, row: Thread, cx: BlockCx): boolean
+	state.selected = row.id
+	if row.opensDetail == false then
+		cx:open(`tern-local-projects:attach?project={percentEncoded(state.project :: string)}&id={row.id}`)
+	elseif row.questionText then
+		openAnswer(state, row, cx)
+	elseif row.opensDetail then
+		state.screen = { kind = "detail", id = row.id, answering = false, fromQuestion = false }
+		cx:frame({ { "focus", tern.json.null } })
+	else
+		return false
+	end
+	return true
 end
 
 local function insert(draft: Draft, text: string)
@@ -520,7 +550,7 @@ local function detailKey(state: State, opened: Thread, key: Key, cx: BlockCx): b
 	return true
 end
 
--- 一覧の画面のキー（TUI の一覧と同じ所は揃える。thread の画面を開くのは #161）
+-- 一覧の画面のキー（TUI の一覧と同じ所は揃える）
 local function listKey(state: State, rows: { Thread }, row: Thread?, at: number, key: Key, cx: BlockCx): boolean
 	if key.ctrl or key.meta or key.alt then
 		return false
@@ -540,10 +570,10 @@ local function listKey(state: State, rows: { Thread }, row: Thread?, at: number,
 	elseif string.match(text, "^[1-4]$") then
 		switchTab(state, tonumber(text) :: number)
 	elseif key.name == "enter" then
-		if row == nil or row.questionText == nil then
+		if row == nil then
 			return false
 		end
-		openAnswer(state, row, cx)
+		return openRow(state, row, cx)
 	elseif row and row.choices and not isSending(state) and string.match(text, "^%a$") then
 		-- h・j・k・l は行とタブを動かすので、小文字のそれらは上で取る（大文字なら選択肢になる）
 		local upper = string.upper(text)
@@ -766,10 +796,14 @@ local block: BlockDef<State> = {
 					spans = { ui.span(opened.id, "dim"), titleSpan(opened) },
 				}),
 			}), "head"))
-			if opened.questionText == nil then
+			local screen = state.screen
+			if opened.questionText == nil and screen.kind == "detail" and screen.fromQuestion then
 				table.insert(main, keyed(ui.text({
 					ui.span(`質問は回答済みになりました（threads/{opened.id}/questions/ に残っています）`, "muted"),
 				}), "answered"))
+			elseif opened.questionText == nil then
+				-- 質問の無い行（止まった thread、質問の無い行き詰まりなど）: 回答欄を出さず、報告の要約を出す
+				table.insert(main, keyed(ui.text({ ui.span(opened.summary, "muted") }), "summary"))
 			else
 				-- question.md は thread が書く文なので、shell のコードブロックに Run を出さない
 				table.insert(main, keyed(ui.md(opened.questionText, { run = false }), "question"))
@@ -857,11 +891,11 @@ local block: BlockDef<State> = {
 		elseif ev.ev == "action" and ev.act == "tab" then
 			switchTab(state, tonumber(ev.value) :: number)
 		elseif ev.ev == "action" and ev.act == "row" then
-			-- 質問のある行は詳細を開く。質問の無い行は選ぶだけ（thread の画面を開く操作は #161）
-			state.selected = ev.value
 			local row = if state.listing then threadOf(state.listing, ev.value) else nil
-			if row and row.questionText then
-				openAnswer(state, row, cx)
+			if row then
+				openRow(state, row, cx)
+			else
+				state.selected = ev.value
 			end
 		elseif ev.ev == "action" and ev.act == "back" then
 			backToList(state, cx)

@@ -35,7 +35,7 @@ import { spawnFailure } from "../lib/child-process.ts";
 import { usage, reject } from "../lib/cli.ts";
 import { splitCommandTemplate } from "../lib/command-template.ts";
 import { isDirectory } from "../lib/fs-glob.ts";
-import { detectedHostName, hostName, hostOpenList, hostRunChild, hostSelf, useHost, useHostOf } from "../lib/host.ts";
+import { detectedHostName, hostName, hostOpenList, hostPlace, hostPlaceMissing, hostRunChild, hostSelf, useHost, useHostOf } from "../lib/host.ts";
 import { jqField, jqRawOrEmpty } from "../lib/jq.ts";
 import { writeJsonFile } from "../lib/json-file.ts";
 import { startMonitorDaemons } from "../lib/monitor.ts";
@@ -142,6 +142,14 @@ function main(args: string[]): void {
         );
       }
       if (running === "unreadable") {
+        // 記録した場所（hostPlace）が host から消えると、何度打ち直しても読めないままになる。動いていないとはみなさない
+        // （場所を閉じた後も coordinator が host の中に残って動き続けるかを確かめていない）ので、断ったうえで戻し方を出す
+        const missing = hostPlaceMissing();
+        if (missing !== null) {
+          reject(
+            `project ${a.name} の coordinator の terminal ${recorded} を確かめる場所（${configFile} の hostPlace: ${JSON.stringify(readProjectConfig(configFile).hostPlace)}）が ${hostName()} にもう無いので、開いていません（${missing}）。その場所がまだあれば、そこで open をもう一度実行してください。無ければ、${configFile} から hostPlace を消してから、開く場所で open をもう一度実行してください`,
+          );
+        }
         reject(
           `${hostName()} から project ${a.name} の coordinator の terminal ${recorded} の状態を読めなかったので、開いていません（動いていれば 2 つ目を開くことになります）。少し待って、open をもう一度実行してください`,
         );
@@ -247,6 +255,11 @@ function main(args: string[]): void {
   config.coordinator = coordinator;
   // coordinator.terminal はこの host の番号。後で起こす見張り（hostRunChild）が読むので、起こす前に書く
   config.host = detected;
+  // host の中の、この coordinator の場所。project を引数で受けるコマンド（useHostOf）が、host の中の場所を環境から決められない
+  // 呼び出し元からも同じ場所に当たるよう記録する。分からない host では、前の記録を残さない（listPane と同じ扱い）
+  const place = hostPlace();
+  if (place !== null) config.hostPlace = place;
+  else delete config.hostPlace;
   if (a.configDir !== null) putAgentConfigDir(config, agentConfigDir);
   writeJsonFile(configFile, config);
 

@@ -7,6 +7,7 @@
 // どの実装を使うかは、プロセスごとに 1 回選ぶ。project を引数で受けるコマンドは useHostOf で project.json の host を使い
 // （thread・見張りは coordinator の環境を受け継がない所からも動くので、環境ではなく open が記録した名前で決める）、open は
 // 開いた環境から選んだ実装を useHost で使う。どちらも呼ばずに host* を呼んだら、detectedHostName の実装を選ぶ。
+// useHostOf は、open が記録した project の場所（hostPlace）も実装に渡す（host の中の場所を環境から決められない呼び出し元のため）。
 //
 // <terminal> は host が付ける番号で、project.json の coordinator.terminal と thread.json の terminal に入る。
 // 失敗の理由は host のコマンドが stderr に出したものをそのまま通す（呼び出し側が捨てると決めた所だけ捨てる）
@@ -84,8 +85,21 @@ export type HostDriver = {
   // 間は host に問い合わせない。host のコマンドの stderr は 1 行ずつそのまま stderr に出し、最後の 1 行を理由にする。
   // stop は host のコマンドを止める。host のコマンドを起動できなければ、done は終了コードで終わらずに reject する
   hostEvents(onChange: (terminals: ListTerminal[]) => void): { done: Promise<{ code: number; reason: string }>; stop(): void };
-  // terminal の画面をこの terminal に出して操作できるようにする。user が離れるまで戻らない
+  // terminal の画面を user に見せて操作できるようにする。host によっては画面をこの terminal に出して user が離れるまで戻らず、
+  // host によっては user の前の画面をその terminal に切り替えてすぐ戻る
   hostAttach(terminal: string): HostDone;
+  // thread の画面を user の前から下げ、プログラムは動かしたままにする。持たない host もある
+  hostHide?(terminal: string): HostDone;
+  // このプロセスの terminal が host の中のどこにあるか（host が複数の画面の単位〈ウィンドウなど〉を持つとき、その単位）。
+  // open が project.json の hostPlace に記録する。分からなければ null。持たない host もある
+  hostPlace?(): string | null;
+  // この project の場所（open が記録した hostPlace）を渡し、以後の host のコマンドをその場所に当てさせる。null は場所を忘れる。
+  // 持たない host もある
+  usePlace?(place: string | null): void;
+  // usePlace で渡した場所が host にもう無ければ（閉じた・host を起動し直して変わった）、host が出した理由を返す。場所を渡していない、
+  // 場所がある、確かめられなかったときは null。場所が無いと、その場所に当てる host のコマンドはどれも失敗し、terminal の
+  // 「無い」とも「読めない」とも違う戻し方が要るので、断る呼び出し元が理由を見分けるのに使う。持たない host もある
+  hostPlaceMissing?(): string | null;
   // 中のプログラムを終わらせる。stdout に "ignore" を渡すと host の出力を捨てる
   hostKill(terminal: string, stdout?: "inherit" | "ignore"): HostDone;
   // terminal の中のプログラムを終わらせる。止めたのは coordinator として扱い、host が親に知らせを出すなら出させない。
@@ -116,21 +130,27 @@ export function detectedHostName(): string {
   return (hit ?? entries[0]).name;
 }
 
-// 名前の実装を、このプロセスの host にする。前に選んだ実装があれば置き換える
+// 名前の実装を、このプロセスの host にする。前に選んだ実装があれば置き換える。読み込んだ実装は同じ module が使い回されるので、
+// 前に渡した project の場所を持ち越させない
 export function useHost(name: string): void {
   selected = loadRegistered<HostDriver>(REGISTRY, name);
+  selected.usePlace?.(null);
 }
 
 // project.json の host（open が記録した登録の名前）の実装を、このプロセスの host にし、その名前を返す。欄が無ければ登録の先頭
-// （host の欄ができる前に開いた project は、そのとき先頭だった実装で開いている）。登録に無い名前は、ほかの実装に倒さずに投げる
+// （host の欄ができる前に開いた project は、そのとき先頭だった実装で開いている）。登録に無い名前は、ほかの実装に倒さずに投げる。
+// open が記録した hostPlace があれば、その実装に渡す（空文字列も場所の 1 つなので渡す）
 export function useHostOf(projectDir: string): string {
   const file = `${projectDir}/project.json`;
-  const host = readProjectConfig(file).host;
+  const config = readProjectConfig(file);
+  const { host, hostPlace: place } = config;
   let name: string;
   if (host === undefined) name = registeredEntries(REGISTRY)[0].name;
   else if (typeof host === "string" && host !== "") name = host;
   else throw new Error(`${file} の host が空でない文字列ではありません: ${JSON.stringify(host)}`);
+  if (place !== undefined && typeof place !== "string") throw new Error(`${file} の hostPlace が文字列ではありません: ${JSON.stringify(place)}`);
   useHost(name);
+  if (place !== undefined) driver().usePlace?.(place);
   return name;
 }
 
@@ -234,6 +254,23 @@ export function hostOpenList(projectDir: string, coordinator: string, previousPa
     return null;
   }
   return host.hostOpenList(projectDir, coordinator, previousPane);
+}
+
+export function hostHide(terminal: string): HostDone {
+  const host = driver();
+  if (host.hostHide === undefined) {
+    console.error(`この host（${host.hostName()}）では thread の画面を隠しません`);
+    return { ok: false, code: 1 };
+  }
+  return host.hostHide(terminal);
+}
+
+export function hostPlace(): string | null {
+  return driver().hostPlace?.() ?? null;
+}
+
+export function hostPlaceMissing(): string | null {
+  return driver().hostPlaceMissing?.() ?? null;
 }
 
 export function hostOpenOverview(projectDir: string, name: string): number {

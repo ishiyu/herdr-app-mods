@@ -1,4 +1,5 @@
-# 一覧を開く（質問を準備中の印も確かめる）・タブを切り替える・一番上の行の「質問 N」で要対応のタブへ・行を押す・Enter で詳細の画面へ・Esc と「← 一覧」で一覧の画面へ・
+# 一覧を開く（質問を準備中の印も確かめる）・タブを切り替える・一番上の行の「質問 N」で要対応のタブへ・行を押す（質問の無い詳細の
+# 行は報告の要約、質問のある行は回答欄）・Enter で詳細の画面へ・Esc と「← 一覧」で一覧の画面へ・
 # 選択肢の記号とボタンで回答欄に「A。」を入れる。
 # repo の中（直下など）を作業フォルダにして流す（シナリオのシェルはそこで始まり、git で repo の場所を知る）:
 #   tern plugin test <repo>/tern-plugin <repo>/tern-plugin/tests/list.txt --out <フォルダ>
@@ -43,10 +44,17 @@ click "[data-id='main.header.questions']"
 expect-node "[data-id='main.tabs.tab1'][data-role='local-projects.tab-on']"
 type "4"
 expect-node "[data-id='main.tabs.tab4'][data-role='local-projects.tab-on']"
-# 質問の無い行は押すと選ぶだけで、一覧の画面に残る
+# 詳細を開く行（pj ls --json の opensDetail が真。t001 は terminal が無い）で質問の無いものは、押すと詳細の画面を開いて
+# 報告の要約を出し、回答欄は出さない。Esc で一覧の画面に戻ると、押した行が選ばれている
 click "[data-id='main.g1.t001']"
-expect-node "[data-id='main.g1.t001'].sel"
+expect-node "[data-id='main.head.back']"
+expect-node "[data-id='main.summary']"
+plugins expect "終わりました"
+expect-node "body:not(:has([data-id='dock.answer']))"
+shot detail-without-question
+key Escape
 expect-node "[data-id='main.tabs']"
+expect-node "[data-id='main.g1.t001'].sel"
 # 質問のある行は押すと詳細の画面を開いて回答欄へ
 type "1"
 plugins expect "質問のある thread"
@@ -90,7 +98,7 @@ plugins expect "A。補足"
 # 詳細の画面で一番上の行の「質問 N」を押しても、要対応のタブの一覧の画面に戻る
 click "[data-id='main.header.questions']"
 expect-node "[data-id='main.tabs.tab1'][data-role='local-projects.tab-on']"
-# タブに戻ると選ぶ行は先頭（質問を準備中の t004。質問が無いので Enter で詳細の画面を開かない）になるので、t002 へ移る
+# タブに戻ると選ぶ行は先頭（質問を準備中の t004。質問が無いので Enter では回答欄の無い詳細の画面になる）になるので、t002 へ移る
 key Down
 expect-node "[data-id='main.g1.t002'].sel"
 # ブロックを作り直したのではなく、同じ状態のまま戻した（回答欄の書きかけが残っている）

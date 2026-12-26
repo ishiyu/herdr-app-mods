@@ -54,7 +54,7 @@ setup() {
   export PATH="$HERE/stubs:$PATH"
   # このテスト自体が hc の terminal・Tern の pane の中で動いていても、その番号を拾わせない（Tern の pane の中だと、open が
   # Tern 版を選び、Tern の CLI を起動する）
-  unset HC_TERMINAL_ID TERN_PANE TERN_EXE
+  unset HC_TERMINAL_ID TERN_PANE TERN_EXE TERN_WINDOW_KEY
   # Herdr アプリの terminal の中で動いていても、一覧・タブを開く経路に入らせない（入るテストは HERDR_SESSION を付けて呼ぶ）
   unset HERDR_SESSION
   # 会話の記録は手元の claude のものを読ませない
@@ -423,13 +423,29 @@ test_open_in_hc_terminal_records_hc_host() {
   eq "herdr" "$(jq -r .host "$PROJECT/project.json")" "hc の terminal で開いた project の host"
 }
 
-# Tern の pane の中（TERN_PANE）で開くと Tern 版を書く。Tern 版は見張りをブロックを作らずに裏のプロセスとして起こし、一覧は開かない
-# ので、その理由が出て、coordinator は起動する
+# 偽の tern。呼ばれた引数を 1 行ずつ $T/tern.log に足し、split には開いたブロック 42 を返す
+fake_tern() {
+  cat > "$T/tern" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$(dirname "$0")/tern.log"
+if [[ "$1" == split ]]; then echo '{"session": 1, "tab": 2, "block": 42}'; fi
+EOF
+  chmod +x "$T/tern"
+}
+
+# Tern の pane の中（TERN_PANE）で開くと Tern 版を書く。Tern 版は見張りをブロックを作らずに裏のプロセスとして起こし、一覧は
+# coordinator の隣に割って開いて listPane に記録し、coordinator のウィンドウのキー（TERN_WINDOW_KEY）を hostPlace に記録する。
+# coordinator は起動する
 test_open_in_tern_pane_records_tern_host() {
   local err watcher i
-  err="$(cd "$REPO" && TERN_PANE=7 HOME="$T/home" "$BIN/open" demo 2>&1 >/dev/null)" || ng "open が失敗: $err"
+  fake_tern
+  err="$(cd "$REPO" && TERN_PANE=7 TERN_EXE="$T/tern" TERN_WINDOW_KEY=2 HOME="$T/home" "$BIN/open" demo 2>&1 >/dev/null)" || ng "open が失敗: $err"
   eq "tern" "$(jq -r .host "$PROJECT/project.json")" "Tern の pane で開いた project の host"
   eq "7" "$(jq -r .coordinator.terminal "$PROJECT/project.json")" "coordinator の terminal"
+  eq "42" "$(jq -r .listPane "$PROJECT/project.json")" "開いた一覧のブロック"
+  eq "2" "$(jq -r .hostPlace "$PROJECT/project.json")" "coordinator のウィンドウのキー"
+  [[ "$(head -n 1 "$T/tern.log")" == "split 7 right --cwd $PROJECT --json -- node "*"/tui/src/main.ts $PROJECT" ]] ||
+    ng "coordinator の隣に一覧を開いていない: $(cat "$T/tern.log")"
   [[ "$err" != *"報告の遅れの見張りを起動できない"* ]] || ng "見張りを起動できなかった: $err"
   # 見張りは watch.pid を書き、coordinator（入口の PID。スタブの claude はもう終わっている）が居ないので自分で終わる。
   # 後の片付けと競らないよう、終わるまで待つ（sleep はスタブで待たないので /bin/sleep）
@@ -447,9 +463,60 @@ test_open_in_tern_pane_records_tern_host() {
     kill "$watcher"
     ng "見張りが coordinator の居ない後も自分で終わらない"
   fi
-  [[ "$err" == *"この host（tern）では thread の一覧を開きません"* ]] || ng "一覧を開かない理由が出ていない: $err"
   [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
   not_logged '["hc",'
+}
+
+# 開き直すと前の一覧を閉じてから開く。ウィンドウのキーの無い環境（最初のウィンドウ以外を区別できない）で開き直したら、
+# 前の記録を残さない（残すと別のウィンドウに当てる）
+test_open_in_tern_pane_closes_previous_list_and_drops_place() {
+  fake_tern
+  (cd "$REPO" && TERN_PANE=7 TERN_EXE="$T/tern" TERN_WINDOW_KEY="" HOME="$T/home" "$BIN/open" demo >/dev/null 2>&1) || ng "1 回目の open が失敗"
+  eq '"" true' "$(jq -c '.hostPlace' "$PROJECT/project.json") $(jq 'has("hostPlace")' "$PROJECT/project.json")" "空文字列のキー（最初のウィンドウ）も記録する"
+  : > "$T/tern.log"
+  (cd "$REPO" && TERN_PANE=7 TERN_EXE="$T/tern" HOME="$T/home" "$BIN/open" demo >/dev/null 2>&1) || ng "2 回目の open が失敗"
+  eq "close 42 --json" "$(head -n 1 "$T/tern.log")" "前の一覧を閉じる"
+  eq "false" "$(jq 'has("hostPlace")' "$PROJECT/project.json")" "キーの無い環境で開き直したら記録を消す"
+}
+
+# 記録したウィンドウ（hostPlace）が無くなると、前の coordinator の terminal はどこからも読めない。別の pane で開いたら、
+# 読めない失敗と分けて、場所が無いことと tern の理由と戻し方を出して断る。動いていないとはみなさない。hostPlace を消せば開ける
+test_open_in_tern_pane_refuses_when_recorded_place_is_gone() {
+  local err
+  cat > "$T/tern" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$(dirname "$0")/tern.log"
+if [[ "$*" == *"--window 2"* ]]; then echo 'no window has key 2; window keys: "" (the first)' >&2; exit 1; fi
+case "$1" in
+  split) echo '{"session": 1, "tab": 2, "block": 42}' ;;
+  ls) echo '{"sessions": []}' ;;
+esac
+EOF
+  chmod +x "$T/tern"
+  (cd "$REPO" && TERN_PANE=7 TERN_EXE="$T/tern" TERN_WINDOW_KEY=2 HOME="$T/home" "$BIN/open" demo >/dev/null 2>&1) || ng "1 回目の open が失敗"
+  cp "$PROJECT/project.json" "$T/project-before.json"
+  rm "$STUB_STATE/claude-args.json"
+  fails bash -c "cd '$REPO' && TERN_PANE=8 TERN_EXE='$T/tern' TERN_WINDOW_KEY=3 HOME='$T/home' '$BIN/open' demo"
+  [[ "$ERR" == *'terminal 7 を確かめる場所（'"$PROJECT"'/project.json の hostPlace: "2"）が tern にもう無い'* ]] || ng "場所が無いことを示していない: $ERR"
+  [[ "$ERR" == *'no window has key 2; window keys: "" (the first)'* ]] || ng "tern の理由を出していない: $ERR"
+  [[ "$ERR" == *"project.json から hostPlace を消してから、開く場所で open をもう一度実行してください"* ]] || ng "戻し方を示していない: $ERR"
+  [[ "$ERR" != *"少し待って"* ]] || ng "読めない失敗の文で断った: $ERR"
+  cmp -s "$T/project-before.json" "$PROJECT/project.json" || ng "project.json を書き換えた: $(cat "$PROJECT/project.json")"
+  [[ ! -e "$STUB_STATE/claude-args.json" ]] || ng "claude を起動した"
+  grep -qx 'ls --json --window 2' "$T/tern.log" || ng "記録したウィンドウを読んでいない: $(cat "$T/tern.log")"
+  jq 'del(.hostPlace)' "$PROJECT/project.json" > "$T/project.json" && mv "$T/project.json" "$PROJECT/project.json"
+  err="$(cd "$REPO" && TERN_PANE=8 TERN_EXE="$T/tern" TERN_WINDOW_KEY=3 HOME="$T/home" "$BIN/open" demo 2>&1 >/dev/null)" || ng "hostPlace を消しても開けない: $err"
+  eq "8 3" "$(jq -r '"\(.coordinator.terminal) \(.hostPlace)"' "$PROJECT/project.json")" "開き直した coordinator の terminal と場所"
+  [[ -f "$STUB_STATE/claude-args.json" ]] || ng "coordinator を起動していない"
+}
+
+# hc 版は場所を持たないので、hc で開いた project の project.json に hostPlace は出ない。前の記録があれば消す
+test_open_in_hc_terminal_does_not_record_place() {
+  open_project 2>/dev/null || ng "open が失敗"
+  eq "false" "$(jq 'has("hostPlace")' "$PROJECT/project.json")" "hc で開いた project の hostPlace"
+  jq '.hostPlace = "2"' "$PROJECT/project.json" > "$T/project.json" && mv "$T/project.json" "$PROJECT/project.json"
+  open_project 2>/dev/null || ng "開き直しが失敗"
+  eq "false" "$(jq 'has("hostPlace")' "$PROJECT/project.json")" "前の hostPlace を消したか"
 }
 
 # 記録された terminal の番号は project.json の host のもの。別の host の terminal から開いたら、番号が同じでも別の terminal なので、
@@ -10043,7 +10110,9 @@ DIR=$PROJECT/threads/t001" "$out" "pj start の出力"
 # 見出し・タブ・要約は一覧（state.js）の決まりで付け、並びは見出しの順、同じ見出しの中は新しい id が上。
 # thread.json の無い thread と threads/.deleted/ は出さない。terminal の様子は thread の動いている terminal の分だけ host に問う。
 # 画面が thread のファイルと project.json を読まずに描けるよう、モデル・質問の全文・context の大きさ・umbrella も出す。
-# watch は一覧が変わりうるときに中身が変わるフォルダ（my-agents が監視する）
+# watch は一覧が変わりうるときに中身が変わるフォルダ（my-agents が監視する）。
+# opensDetail は行を押したときに詳細を開くか（Herdr アプリの一覧と同じ判定）。あなた待ち・行き詰まり・terminal の無い行は詳細、
+# 許可待ち（質問があっても）・作業中・報告済みなどは thread の画面
 test_pj_ls_json_lists_threads_with_tabs() {
   make_project '.umbrella = "ishiyu/demo#5" | .umbrellaTitle = "通知を届ける"'
   pj_thread t001 t901
@@ -10076,21 +10145,21 @@ test_pj_ls_json_lists_threads_with_tabs() {
     tabs: {"要対応": 2, "作業中": 2, "待ち": 0, "対応完了": 2}, threads: [
       {id: "t002", title: "題 t002", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "許可待ち", terminal: "t902",
        status: "blocked", summary: "", report: null, question: "どちらで進めるか",
-       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n", choices: [], questionPending: false},
+       questionText: "<!-- 選択肢を書く -->\n# どちらで進めるか\n\n本文\n", choices: [], questionPending: false, opensDetail: false},
       {id: "t008", title: "題 t008", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "要対応", group: "あなた待ち", terminal: "t908",
        status: "idle", summary: "聞きたいことがある",
        report: {status: "needs-you", at: "2026-12-01T03:00:00Z", summary: "聞きたいことがある", detail: null, contextTokens: null},
-       question: null, questionText: null, choices: null, questionPending: true},
+       question: null, questionText: null, choices: null, questionPending: true, opensDetail: true},
       {id: "t007", title: "題 t007", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t907",
-       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false},
       {id: "t001", title: "題 t001", model: "opus", startedAt: "2026-12-01T00:00:00Z", tab: "作業中", group: "作業中", terminal: "t901",
-       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false},
+       status: "working", summary: "", report: null, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false},
       {id: "t004", title: "題 t004", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "報告済み", terminal: "t904",
        status: "idle", summary: "終えた",
-       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null, choices: null, questionPending: false},
+       report: {status: "done", at: "2026-12-01T02:00:00Z", summary: "終えた", detail: null, contextTokens: null}, question: null, questionText: null, choices: null, questionPending: false, opensDetail: false},
       {id: "t003", title: "題 t003", model: null, startedAt: "2026-12-01T00:00:00Z", tab: "対応完了", group: "停止", terminal: null,
        status: null, summary: "最後の報告 done: 直した",
-       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null, choices: null, questionPending: false}]}')" \
+       report: {status: "done", at: "2026-12-01T01:00:00Z", summary: "直した", detail: "/d/r.md", contextTokens: 5}, question: null, questionText: null, choices: null, questionPending: false, opensDetail: true}]}')" \
     "$(jq -Sc . <<<"$out")" "pj ls --json"
   logged '["hc","ls","--json"]'
   not_logged '"get","t905"'
@@ -10419,10 +10488,76 @@ test_pj_attach_fails_without_thread_or_live_terminal() {
   not_logged '"attach"'
 }
 
+# 偽の tern（Tern 版の host のテスト用）。呼ばれた引数を 1 行ずつ $T/tern.log に足す。ls は、タブにブロック 3、退避中にブロック 9 が
+# 動いている形を返す
+fake_tern_blocks() {
+  cat > "$T/tern" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$(dirname "$0")/tern.log"
+block() { printf '{"id": %s, "live": true, "exited": null, "cwd": "/w", "command": null}' "$1"; }
+case "$1" in
+  ls) printf '{"sessions": [{"id": 1, "tabs": [{"id": 2, "name": "t", "blocks": [%s]}], "parked": [%s]}], "detached": []}\n' "$(block 3)" "$(block 9)" ;;
+  agents) echo '[]' ;;
+  process) echo '{"foreground": null}' ;;
+esac
+EOF
+  chmod +x "$T/tern"
+}
+
+# attach は環境（detect）ではなく project.json の host で選ぶ。一覧のプラグインのように host の terminal の外（TERN_PANE が空）から
+# 呼ばれても、Tern で開いた project の thread は Tern で開き、open が記録した場所（hostPlace）のウィンドウに当てる。
+# 逆に Tern の pane の中から呼んでも、hc で開いた project の thread は hc で開く
+test_pj_attach_selects_host_of_project() {
+  make_project '.host = "tern" | .hostPlace = "2"'
+  fake_tern_blocks
+  pj_thread t001 9
+  TERN_EXE="$T/tern" "$BIN/pj" attach "$PROJECT" t001 || ng "Tern の project の pj attach が失敗"
+  eq "unpark 9 --json --window 2" "$(tail -n 1 "$T/tern.log")" "退避中の thread を退避元のタブに戻す"
+  not_logged '"hc"'
+  make_project '.host = "herdr"'
+  pj_thread t002 t902
+  live_terminal t902 idle
+  TERN_PANE=7 TERN_EXE="$T/tern" "$BIN/pj" attach "$PROJECT" t002 || ng "hc の project の pj attach が失敗"
+  logged '["hc","attach","t902"]'
+}
+
+# pj hide は thread の画面を隠す。Tern で開いた project では、タブにある thread を park する（記録した場所のウィンドウに当てる）
+test_pj_hide_hides_thread_on_host_of_project() {
+  make_project '.host = "tern" | .hostPlace = "2"'
+  fake_tern_blocks
+  pj_thread t001 3
+  TERN_EXE="$T/tern" "$BIN/pj" hide "$PROJECT" t001 || ng "pj hide が失敗"
+  eq "ls --json --window 2
+park 3 --json --window 2" "$(cat "$T/tern.log")" "タブから外す"
+}
+
+# 画面を隠す操作を持たない host（hc 版）では、理由を出して 1 で終わる。動いているかは host に問わない
+test_pj_hide_fails_on_host_without_hide() {
+  make_project
+  pj_thread t001 t901
+  live_terminal t901 idle
+  fails "$BIN/pj" hide "$PROJECT" t001
+  eq "この host（hc）では thread の画面を隠しません" "$ERR" "隠さない理由"
+  not_logged '"hc"'
+}
+
+test_pj_hide_fails_without_thread_or_terminal() {
+  make_project
+  fails "$BIN/pj" hide "$PROJECT" t001
+  [[ "$ERR" == *"thread t001 がありません"* ]] || ng "thread が無い理由: $ERR"
+  mkdir -p "$PROJECT/threads/t002"
+  echo '{"id":"t002","title":"起動しきれなかった"}' > "$PROJECT/threads/t002/thread.json"
+  fails "$BIN/pj" hide "$PROJECT" t002
+  [[ "$ERR" == *"thread t002 の thread.json に terminal がありません"* ]] || ng "terminal が無い理由: $ERR"
+  fails "$BIN/pj" hide "$PROJECT" x1
+  [[ "$ERR" == *"pj hide <project のフォルダ> <id>"* ]] || ng "id の形が違うのに usage が出ていない: $ERR"
+  not_logged '"hc"'
+}
+
 # pj ls・pj attach は terminal の様子と開き方を host（lib/host.ts）から取り、hc を直接呼ばない
 test_pj_does_not_call_hc_directly() {
   local found
-  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/attach.ts" "$BIN/thread-files.ts" "$BIN/thread-listing.ts" "$BIN/status.ts" || true)"
+  found="$(grep -nE '(^|[^[:alnum:]_.-])hc (ls|get|attach|run|send|events)|"hc"' "$BIN/pj" "$BIN/pj-ls.ts" "$BIN/attach.ts" "$BIN/hide.ts" "$BIN/thread-terminal.ts" "$BIN/thread-files.ts" "$BIN/thread-listing.ts" "$BIN/status.ts" || true)"
   eq "" "$found" "pj の hc の直接の呼び出し"
 }
 

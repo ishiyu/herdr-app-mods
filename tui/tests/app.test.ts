@@ -129,6 +129,26 @@ test("thread の画面は端末を渡して pj attach で開き、開けなか�
   }
 });
 
+test("thread の画面は pj hide で隠し、端末は渡さず、隠せなかったら stderr の最後の行を一言で出す", async () => {
+  const { app, script, calls, done } = await setup();
+  try {
+    const suspendTerminal = async () => assert.fail("隠すときに端末を渡した");
+    await app.handle({ type: "hide", id: "t001" }, { suspendTerminal } as unknown as Controls);
+    assert.deepEqual(await calls(), [`hide ${P} t001`]);
+    assert.equal(app.screen.notice, null, "隠せたら何も出さない");
+
+    await script("hide.2.sh", "echo '前の行' >&2\necho 'この host（hc）では thread の画面を隠しません' >&2\nexit 1");
+    await app.handle({ type: "hide", id: "t001" }, { suspendTerminal } as unknown as Controls);
+    assert.equal(app.screen.notice!.text, "この host（hc）では thread の画面を隠しません");
+
+    await script("hide.3.sh", "exit 3");
+    await app.handle({ type: "hide", id: "t001" }, { suspendTerminal } as unknown as Controls);
+    assert.equal(app.screen.notice!.text, "pj hide が終了コード 3 で終わりました");
+  } finally {
+    await done();
+  }
+});
+
 // 完了条件: TUI は hc・Herdr・Tern を直接呼ばず、thread のファイル・project.json を読まず、一覧の判定もしない
 test("TUI のコードは hc・Herdr・Tern・coordinator.bin・thread のファイルに触らず、state.js の一覧の判定を呼ばない", async () => {
   const files = ["../src/main.ts", ...(await readdir(fileURLToPath(new URL("../src/lib/", import.meta.url)))).map((f) => `../src/lib/${f}`)];

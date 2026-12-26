@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -15,14 +15,19 @@ import host, { applyTernEvent, applyTernLs, emptyTernTable, type TernTable, tern
 const {
   HOST_SESSION_LABEL,
   detect,
+  hostAttach,
   hostEvents,
   hostFind,
   hostFindCommand,
   hostGet,
+  hostHide,
   hostKeys,
   hostKill,
   hostLaunch,
   hostName,
+  hostOpenList,
+  hostPlace,
+  hostPlaceMissing,
   hostRemoveCaptured,
   hostRunChild,
   hostScreen,
@@ -33,6 +38,7 @@ const {
   hostStopCommand,
   hostTerminals,
   hostWait,
+  usePlace,
 } = host;
 
 // 偽の tern。呼ばれた引数をタブ区切りの 1 行で log に足す（ls と agents が並んで呼ばれても行が混ざらないよう、1 回で書く）。
@@ -43,6 +49,7 @@ const {
 //   out-<コマンド>   そのコマンドの stdout
 //   exit-<コマンド>  あれば、理由を stderr に出して、その中身の終了コードで終わる
 //   quiet-<コマンド> あれば、exit-<コマンド> で終わるときに stderr に何も出さない
+//   err-<コマンド>   あれば、exit-<コマンド> で終わるときに、決まりの理由の代わりにその中身を stderr に出す
 // events は exit-events が無ければ、$FAKE_TERN/events を頭から流し続ける（テストが行を足す）
 const FAKE_TERN = `#!/bin/bash
 line=""
@@ -56,7 +63,8 @@ while [[ -f "$FAKE_TERN/gate-$cmd" ]]; do /bin/sleep 0.05; done
 if [[ -f "$FAKE_TERN/hang-$cmd" ]]; then /bin/sh -c 'echo $$ > "$1"; exec /bin/sleep 60' sh "$FAKE_TERN/hang-pid"; fi
 if [[ -f "$FAKE_TERN/out-$cmd" ]]; then cat "$FAKE_TERN/out-$cmd"; fi
 if [[ -f "$FAKE_TERN/exit-$cmd" ]]; then
-  [[ -f "$FAKE_TERN/quiet-$cmd" ]] || echo "tern $cmd failed" >&2
+  if [[ -f "$FAKE_TERN/err-$cmd" ]]; then cat "$FAKE_TERN/err-$cmd" >&2
+  elif [[ ! -f "$FAKE_TERN/quiet-$cmd" ]]; then echo "tern $cmd failed" >&2; fi
   exit "$(cat "$FAKE_TERN/exit-$cmd")"
 fi
 if [[ "$cmd" == events ]]; then exec tail -n +1 -f "$FAKE_TERN/events"; fi
@@ -64,7 +72,13 @@ exit 0
 `;
 
 let fake = "";
-const saved = { PATH: process.env.PATH, FAKE_TERN: process.env.FAKE_TERN, TERN_EXE: process.env.TERN_EXE, TERN_PANE: process.env.TERN_PANE };
+const saved = {
+  PATH: process.env.PATH,
+  FAKE_TERN: process.env.FAKE_TERN,
+  TERN_EXE: process.env.TERN_EXE,
+  TERN_PANE: process.env.TERN_PANE,
+  TERN_WINDOW_KEY: process.env.TERN_WINDOW_KEY,
+};
 
 beforeEach(() => {
   fake = mkdtempSync(join(tmpdir(), "tern-host-"));
@@ -77,6 +91,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // 場所は module の変数に残るので、次のテストに持ち越さない
+  usePlace(null);
   for (const [key, value] of Object.entries(saved)) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
@@ -508,15 +524,10 @@ test("tern を起動できなければ投げる", () => {
   assert.throws(() => hostScreen("7"), /ENOENT/);
 });
 
-test("まだ作っていない操作は、関数の名前と理由つきで投げる", () => {
-  const notYet = (name: string) => ({ message: `Tern の host では ${name} をまだ作っていません（#15 の子の issue で足します）` });
-  // 中核は約束の型（HostDriver）の引数で呼ぶ
+test("進み具合のタブを開く操作は持たない（中核が理由を出す）", () => {
+  // 中核は約束の型（HostDriver）で読む
   const driver: HostDriver = host;
-  assert.throws(() => driver.hostAttach("7"), notYet("hostAttach"));
-  // 任意の操作は持たない（中核が理由を出す）
-  assert.equal("hostOpenList" in host, false);
-  assert.equal("hostOpenOverview" in host, false);
-  assert.deepEqual(calls(), []);
+  assert.equal("hostOpenOverview" in driver, false);
 });
 
 test("hostName・hostStopCommand・hostFindCommand は Tern の名前と、Tern で止める・探すコマンドを返す", () => {
@@ -1111,4 +1122,281 @@ test("hostRunChild は起動できなければ理由を stderr に出して 127 
   } finally {
     console.error = error;
   }
+});
+
+// --- 一覧を隣に開く・thread の画面を開く・隠す（#161）
+
+// TUI の入口。host の実装の実体から 3 つ上の repo の tui/
+const TUI_MAIN = `${realpathSync(resolve(fileURLToPath(new URL("../..", import.meta.url))))}/tui/src/main.ts`;
+const splitCall = (coordinator: string, project: string) => ["split", coordinator, "right", "--cwd", project, "--json", "--", "node", TUI_MAIN, project];
+
+test("hostOpenList は前の一覧を閉じ、coordinator の右に TUI を割って開き、coordinator にフォーカスを戻して、開いたブロックの番号を返す", () => {
+  // tern split --json は tern new と同じ最上位のオブジェクトを整形して出す（#161 で実機の Tern 1.0.4 で確かめた）
+  put("out-split", '{\n  "session": 5,\n  "tab": 8,\n  "block": 42\n}\n');
+  let got: unknown;
+  assert.equal(
+    errorsOf(() => {
+      got = hostOpenList("/p", "7", "9");
+    }),
+    "",
+  );
+  assert.equal(got, "42");
+  assert.deepEqual(calls(), [["close", "9", "--json"], splitCall("7", "/p"), ["focus", "7", "--json"]]);
+});
+
+test("hostOpenList は前の一覧が無ければ close を呼ばず、前の一覧を閉じられなくても（もう無いブロック）理由を出さずに開く", () => {
+  put("out-split", '{"session": 5, "tab": 8, "block": 42}\n');
+  assert.equal(hostOpenList("/p", "7", ""), "42");
+  assert.deepEqual(calls(), [splitCall("7", "/p"), ["focus", "7", "--json"]]);
+  writeFileSync(join(fake, "log"), "");
+  put("exit-close", "1");
+  let got: unknown;
+  assert.equal(
+    errorsOf(() => {
+      got = hostOpenList("/p", "7", "9");
+    }),
+    "",
+  );
+  assert.equal(got, "42");
+  assert.deepEqual(
+    calls().map((c) => c[0]),
+    ["close", "split", "focus"],
+  );
+});
+
+test("hostOpenList は split が失敗したら、tern の stderr の最後の行か終了コードを理由に出して null を返し、フォーカスを動かさない", () => {
+  put("exit-split", "1");
+  let got: unknown = "unset";
+  assert.equal(
+    errorsOf(() => {
+      got = hostOpenList("/p", "7", "");
+    }),
+    "Tern で coordinator の隣に thread の一覧を開けませんでした: tern split failed\n",
+  );
+  assert.equal(got, null);
+  put("quiet-split", "");
+  assert.equal(
+    errorsOf(() => {
+      got = hostOpenList("/p", "7", "");
+    }),
+    "Tern で coordinator の隣に thread の一覧を開けませんでした: 終了コード 1\n",
+  );
+  assert.equal(got, null);
+  assert.deepEqual(
+    calls().map((c) => c[0]),
+    ["split", "split"],
+  );
+});
+
+test("hostOpenList は split の出力が読めない・ブロックの番号が無ければ、出力の頭を理由に出して null を返す", () => {
+  for (const out of ["not json", '{"session": 5, "tab": 8}']) {
+    put("out-split", `${out}\n`);
+    let got: unknown = "unset";
+    assert.equal(
+      errorsOf(() => {
+        got = hostOpenList("/p", "7", "");
+      }),
+      `Tern で coordinator の隣に thread の一覧を開けませんでした: tern split の出力にブロックの番号がありません: ${out}\n\n`,
+    );
+    assert.equal(got, null);
+  }
+  assert.ok(!calls().some((c) => c[0] === "focus"), "開けなかったのにフォーカスを動かした");
+});
+
+test("hostOpenList は tern を起動できなければ、投げずに理由を出して null を返す（一覧が無くても project は開く）", () => {
+  process.env.TERN_EXE = join(fake, "missing-tern");
+  for (const previous of ["", "9"]) {
+    let got: unknown = "unset";
+    assert.match(
+      errorsOf(() => {
+        got = hostOpenList("/p", "7", previous);
+      }),
+      /^Tern で coordinator の隣に thread の一覧を開けませんでした: tern を起動できません: .*ENOENT/,
+    );
+    assert.equal(got, null);
+  }
+});
+
+test("hostOpenList はフォーカスを戻せなくても、理由を出して開いた一覧の番号を返す", () => {
+  put("out-split", '{"session": 5, "tab": 8, "block": 42}\n');
+  put("exit-focus", "1");
+  let got: unknown;
+  assert.equal(
+    errorsOf(() => {
+      got = hostOpenList("/p", "7", "");
+    }),
+    "Tern で coordinator にフォーカスを戻せませんでした: tern focus failed\n",
+  );
+  assert.equal(got, "42");
+});
+
+test("hostAttach は退避中のブロックを unpark（セッションを省いて退避元に戻す）、タブのブロックを focus し、その終了コードを返す", () => {
+  putLs([liveBlock(3)], [liveBlock(9)]);
+  assert.deepEqual(hostAttach("9"), { ok: true });
+  assert.deepEqual(hostAttach("3"), { ok: true });
+  assert.deepEqual(calls(), [["ls", "--json"], ["unpark", "9", "--json"], ["ls", "--json"], ["focus", "3", "--json"]]);
+  put("exit-unpark", "1");
+  assert.deepEqual(hostAttach("9"), { ok: false, code: 1 });
+  put("exit-focus", "4");
+  assert.deepEqual(hostAttach("3"), { ok: false, code: 4 });
+});
+
+test("hostAttach・hostHide は ls に無いブロックなら理由を出して 3、ls が失敗したらその終了コードで、ほかの tern を呼ばない", () => {
+  putLs([liveBlock(3)], [liveBlock(9)]);
+  for (const op of [hostAttach, hostHide]) {
+    let got: unknown;
+    assert.equal(
+      errorsOf(() => {
+        got = op("7");
+      }),
+      "Tern に 7 のブロックがありません\n",
+    );
+    assert.deepEqual(got, { ok: false, code: 3 });
+  }
+  put("exit-ls", "6");
+  assert.deepEqual(hostAttach("9"), { ok: false, code: 6 });
+  assert.deepEqual(hostHide("3"), { ok: false, code: 6 });
+  assert.deepEqual(
+    calls().map((c) => c[0]),
+    ["ls", "ls", "ls", "ls"],
+  );
+});
+
+test("hostHide はタブのブロックを park してその終了コードを返し、退避中のブロックは ls だけを読んで成功を返す", () => {
+  putLs([liveBlock(3)], [liveBlock(9)]);
+  assert.deepEqual(hostHide("3"), { ok: true });
+  assert.deepEqual(hostHide("9"), { ok: true });
+  assert.deepEqual(calls(), [["ls", "--json"], ["park", "3", "--json"], ["ls", "--json"]]);
+  put("exit-park", "1");
+  assert.deepEqual(hostHide("3"), { ok: false, code: 1 });
+});
+
+test("hostPlace は TERN_WINDOW_KEY を返し、空文字列（最初のウィンドウ）は空文字列のまま、無ければ null", () => {
+  process.env.TERN_WINDOW_KEY = "2";
+  assert.equal(hostPlace(), "2");
+  process.env.TERN_WINDOW_KEY = "";
+  assert.equal(hostPlace(), "");
+  delete process.env.TERN_WINDOW_KEY;
+  assert.equal(hostPlace(), null);
+  assert.deepEqual(calls(), []);
+});
+
+test("usePlace で場所を渡すと、tern の呼び出しに --window <キー> を -- の前か末尾に付け、null に戻すと付けない", async () => {
+  process.env.TERN_PANE = "7";
+  putCoordinatorIn("tab");
+  putAgents([]);
+  putProcess(["claude"]);
+  put("out-split", '{"session": 5, "tab": 8, "block": 42}\n');
+  // TERN_PANE があっても付ける。空文字列（最初のウィンドウ）も 1 つの場所
+  for (const key of ["2", ""]) {
+    usePlace(key);
+    writeFileSync(join(fake, "log"), "");
+    hostGet("7");
+    hostLaunch("/w", "s-1", THREAD_ARGV);
+    hostOpenList("/p", "7", "9");
+    hostKill("7", "ignore");
+    hostAttach("7");
+    hostHide("7");
+    await hostTerminals(["7"], 10000);
+    const w = ["--window", key];
+    assert.deepEqual(calls().slice(0, 15), [
+      ["ls", "--json", ...w],
+      ["agents", "--json", ...w],
+      ["process", "7", "--json", ...w],
+      ["ls", "--json", ...w],
+      ["new", "tab", "5", "--cwd", "/w", "--json", ...w, "--", ...THREAD_ARGV],
+      ["rename", String(BLOCK), "thread.session=s-1", "--json", ...w],
+      ["park", String(BLOCK), "--json", ...w],
+      ["close", "9", "--json", ...w],
+      ["split", "7", "right", "--cwd", "/p", "--json", ...w, "--", "node", TUI_MAIN, "/p"],
+      ["focus", "7", "--json", ...w],
+      ["close", "7", "--json", ...w],
+      ["ls", "--json", ...w],
+      ["focus", "7", "--json", ...w],
+      ["ls", "--json", ...w],
+      ["park", "7", "--json", ...w],
+    ]);
+    // hostTerminals は ls と agents を並んで呼ぶので、順は決まらない
+    assert.deepEqual(
+      calls()
+        .slice(15)
+        .sort((a, b) => a.join(" ").localeCompare(b.join(" "))),
+      [
+        ["agents", "--json", ...w],
+        ["ls", "--json", ...w],
+      ],
+    );
+  }
+  usePlace(null);
+  writeFileSync(join(fake, "log"), "");
+  hostKill("7", "ignore");
+  hostOpenList("/p", "7", "");
+  assert.deepEqual(calls(), [["close", "7", "--json"], splitCall("7", "/p"), ["focus", "7", "--json"]]);
+});
+
+test("usePlace で場所を渡すと、hostEvents の events にも --window を付ける", async () => {
+  putLs([liveBlock(7)]);
+  usePlace("2");
+  const seen: ListTerminal[][] = [];
+  const events = hostEvents((terminals) => seen.push(terminals));
+  try {
+    await until("最初の一覧", () => seen.length > 0);
+  } finally {
+    events.stop();
+  }
+  assert.deepEqual(calls().find((c) => c[0] === "events"), ["events", "--filter", "status_changed,pane_spawned,pane_exited,pane_closed,pane_hibernated", "--window", "2"]);
+  assert.deepEqual(calls().find((c) => c[0] === "ls"), ["ls", "--json", "--window", "2"]);
+});
+
+// hostStatus の events は、同期で読むために起こす小さな子が tern を起こす（共通の関数の外）ので、別に確かめる
+test("usePlace で場所を渡すと、送信（hostSend・hostKeys）・待ち・画面と、hostStatus が読む events にも --window を付ける", () => {
+  putAgents([]);
+  put("events", '{"event":"status_changed","pane":7,"state":"working"}\n');
+  usePlace("2");
+  const w = ["--window", "2"];
+  assert.deepEqual(hostStatus("7"), { ok: true, status: "working" });
+  hostSend("7", "本文", 30);
+  hostKeys("7", "Enter");
+  hostScreen("7");
+  assert.deepEqual(calls(), [
+    ["agents", "--json", ...w],
+    ["events", "--filter", "status_changed", ...w],
+    ["send", "7", "text", "本文", ...w],
+    ["send", "7", "keys", "Enter", ...w],
+    ["agents", "wait", "7", "--until", "idle,waiting_input", "--timeout", "30", ...w],
+    ["send", "7", "keys", "Enter", ...w],
+    ["capture", "7", ...w],
+  ]);
+});
+
+// 記録したウィンドウが無いと、場所を付けた tern はどれも失敗する。pj open はこれで、読めない失敗と分けて戻し方を出す
+test("hostPlaceMissing は、渡した場所で tern ls が no window has key で失敗したときだけ、その理由を返す", () => {
+  const missing = 'no window has key 2; window keys: "" (the first)\n';
+  // 場所を渡していなければ tern を呼ばない
+  assert.equal(hostPlaceMissing(), null);
+  assert.deepEqual(calls(), []);
+  usePlace("2");
+  put("exit-ls", "1");
+  put("err-ls", missing);
+  assert.equal(hostPlaceMissing(), 'no window has key 2; window keys: "" (the first)');
+  assert.deepEqual(calls(), [["ls", "--json", "--window", "2"]]);
+  // ほかの理由の失敗は、場所が無いとは言えない
+  put("err-ls", "daemon not running\n");
+  assert.equal(hostPlaceMissing(), null);
+  // ウィンドウがあれば null
+  unlinkSync(join(fake, "exit-ls"));
+  assert.equal(hostPlaceMissing(), null);
+});
+
+test("hostStopCommand・hostFindCommand は、場所があれば利用者が打つ文字列にも --window '<キー>' を付ける", () => {
+  usePlace("");
+  assert.equal(hostStopCommand("7"), "tern close 7 --window ''");
+  assert.equal(
+    hostFindCommand("s-1"),
+    `tern ls --json --window '' | jq -r '.sessions[] | (.tabs[].blocks[], .parked[]) | select((.command // "") | contains("s-1")) | .id'`,
+  );
+  usePlace("2");
+  assert.equal(hostStopCommand("7"), "tern close 7 --window '2'");
+  usePlace(null);
+  assert.equal(hostStopCommand("7"), "tern close 7");
 });

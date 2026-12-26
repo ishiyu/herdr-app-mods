@@ -1,5 +1,6 @@
 // Tern のプラグイン（tern-plugin/）の静的な確かめ。プラグインは Tern（macOS のアプリ）の中でしか動かず CI で流せないので、
-// 起こすプログラムが中核の pj の ls と answer だけであること（#32 の「呼ぶもの」）と、manifest の形を文から確かめる。
+// 起こすプログラムが中核の pj の ls と answer だけであること（#32 の「呼ぶもの」）、thread の画面を開く経路（ブロックの cx:open →
+// window の route.link → 新しいタブの pj attach。#161）が自分の URL だけを受けて pj attach だけを走らせること、manifest の形を文から確かめる。
 // 画面と操作は tern-plugin/tests/ のシナリオ（tern plugin test。手元で流す）
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -76,6 +77,30 @@ test("hc・Herdr・Tern の CLI を起こす文字列と、pane に打ち込む�
     }
     assert.doesNotMatch(code, /tern\.pane\.write|:run\s*\(/, name);
   }
+});
+
+// ブロックはタブを開けず、ブロックのプロセスには tty が無いので、thread の画面は window 側が新しいタブの pj attach で開く。
+// route.link はほかのプラグインや Tern の既定のリンクを奪わないよう、自分の scheme（tern-<plugin の id>:）の attach だけを受ける
+test("ブロックの cx:open は tern-local-projects:attach? の URL だけを渡し、window の route.link はその URL だけを受けて新しいタブで pj attach を走らせる", () => {
+  const host = read("host.luau");
+  const opens = [...host.code.matchAll(/cx:open\(\s*`([^`]*)`/g)].map((m) => m[1]);
+  assert.equal(host.code.match(/cx:open\(/g)?.length, opens.length, "テンプレートの文字列でない cx:open がある");
+  assert.deepEqual(opens, ["tern-local-projects:attach?project={percentEncoded(state.project :: string)}&id={row.id}"]);
+
+  const window = read("window.luau");
+  assert.equal(window.code.match(/tern\.route\.link\(/g)?.length, 1);
+  assert.doesNotMatch(window.code, /tern\.route\.open\(/);
+  // 受ける URL は先頭から自分の scheme の attach に限り、それ以外は nil（次の route へ）
+  assert.ok(window.strings.includes("^tern%-local%-projects:attach%?(.*)$"), JSON.stringify(window.strings));
+  assert.match(window.code, /if query == nil then\s*return nil\s*end/);
+  // id は pj attach が受ける形だけを通す
+  assert.ok(window.strings.includes("^t%d+$"));
+  // 新しいタブで走らせるのは repo の pj の attach だけ
+  assert.match(window.code, /^local PJ = tern\.plugin\.dir \.\. "\/\.\.\/core\/src\/bin\/pj"$/m);
+  // 引数の表は 1 行に書く（command のテンプレートの中にも { } がある）
+  const tabs = [...window.code.matchAll(/cx\.layout:new_tab\(\{(.*)\}\)$/gm)].map((m) => m[1].trim());
+  assert.deepEqual(tabs, ["cwd = dir, command = `{shellWord(PJ)} attach {shellWord(dir)} {shellWord(id)}`"]);
+  assert.equal(window.code.match(/cx\.layout:/g)?.length, 1, "new_tab のほかに layout を動かしている");
 });
 
 test("plugin.toml の id が Tern の manifest の形に合い、ブロック list はパレットに出ず、host と window のファイルがある", () => {
