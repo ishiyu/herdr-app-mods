@@ -3,7 +3,7 @@
 この文書は、[Herdr](https://herdr.dev) の Mac アプリの上で local projects を入れて、project を開くまでの手順を書く。
 Herdr で使う形は、coordinator も thread も Herdr の terminal（`hc` が動かす terminal）で動き、thread の一覧を Herdr アプリの pane に出す。
 
-Tern で使う形は作っている途中で、[Tern で local projects を使う](setup-tern.md) にいまの状態を書いた。
+Tern の上で使う手順と、Herdr で使う形との差は [Tern で local projects を使う](setup-tern.md) にある。
 
 ## 要るもの
 

@@ -1,51 +1,45 @@
 # Tern で local projects を使う
 
-この文書は、Tern の上で local projects を使うためのいまの状態と、入れる手順を書く。
-Tern で使う形は作っている途中で、いまは Tern だけでは project を開けない。
-Herdr で使う形は動いていて、手順は [Herdr で local projects を使う](setup-herdr.md) にある。
+この文書は、Tern の上で local projects を入れて、project を開くまでの手順と、Herdr で使う形との差を書く。
+Tern で使う形では、coordinator も thread も Tern の pane で動き、Tern のシェルで `pj open` すると coordinator の右に thread の一覧が並ぶ。
+`hc`（Herdr の terminal を動かす CLI）と Herdr アプリは要らない。
+Herdr で使う形の手順は [Herdr で local projects を使う](setup-herdr.md) にある。
 
-## 目指す形
+## Tern で動くもの
 
-Tern で使う形では、coordinator と thread が Tern の terminal で動き、thread の一覧を Tern のプラグインで出す（#15、#32）。
-`hc`（Herdr の terminal を動かす CLI）は使わない。
-その前段として、中核（`core/`）が hc、Herdr、Tern のどれにも依存しない形へ移している途中（#13）で、terminal を扱う実装（host）は中核の外の `host/src/herdr/`（hc 版）と `host/src/tern/`（Tern 版）に置く予定。
+terminal を扱う実装（host）は中核（`core/`）の外にあり、hc 版は `host/src/herdr/`、Tern 版は `host/src/tern/` に置いている（#13、#163、#164、#156）。
+`pj open` は開いた terminal から host を選んで project.json の `host` に記録し、ほかのコマンドはその記録で host を選ぶ（仕組みは [host](reference/host.md)）。
+Tern 版で動くものは次のとおりで、決めたことは #15 の本文にある。
 
-## いまできること
+- project を開く: Tern のシェルで `pj open <名前>` を打つと、その pane で coordinator が動き、右に thread の一覧（terminal の一覧、TUI）が開く（#161）。手順は下の「Tern での開き方」
+- thread を動かす: thread は coordinator のセッションに起動し、すぐタブから外して退避中（park）にする。プログラムは動いたままで、見張りもブロックを作らずに裏のプロセスで動く（#157）
+- thread へ送る: 許可待ちの thread には送らず、coordinator の入力欄に書きかけがあれば待ってから退避して送る（#158）。どちらも host によらず中核の送る関数がする
+- 一覧を読み直す: `pj ls --watch` が Tern の events から pane の変化を受ける（#159）
+- thread の終了と許可待ちを知らせる: Tern は hc と違って thread の終了と許可待ちを coordinator に自分で知らせないので、見張り（`watch`）が 60 秒ごとに thread の様子を読んで知らせる（#160）。claude が終わった thread には `[thread <id> exited]`、許可の確認や質問で止まった thread には `[thread <id> blocked]` を 1 回の許可待ちに 1 回送る。片付け（`cleanup`）と引き継ぎ（`message`）で local projects が止めた thread の終了は知らせない
+- thread の画面を開き、隠す: 一覧の行から thread のタブを出し、`x` か `pj hide` でタブから外す（#161）
+- 一覧のプラグイン: Tern のブロックに一覧を出し、質問に回答欄から答えを送る（#165）。Tern で開いた project も hc で開いた project も出せて、行から thread の画面を開ける（#161）。使い方は下の「一覧のプラグイン（tern-plugin）」
 
-- 中核の `pj ls <project のフォルダ> --json` が、質問の選択肢（`choices`）まで含めた一覧を出し、`pj answer <project のフォルダ> <id> --value <回答欄の文>` が回答欄の文から coordinator に送る 1 行を組む（#154、main に入っている）。Tern のプラグインが、判定の写しを持たずに一覧を描いて答えを送るための形
-- Herdr（hc）で開いた project の一覧は、hc の terminal の外からも `pj ls` で読める（`HC_TERMINAL_ID` の無い環境で確かめた）。terminal の一覧（TUI）も `pj ls` と `pj attach` だけを使うので、Tern の terminal で TUI を動かせば、hc で動いている project の一覧を見られる見込み（Tern の中では確かめていない）。thread は hc で動いたままで、Herdr と hc が要る
-- Tern のプラグイン（`tern-plugin/`）で、hc で動いている project の thread の一覧を Tern のブロックに出し、質問に回答欄から答えを送れる（#165）。入れ方と使い方は下の「一覧のプラグイン（tern-plugin）」。coordinator と thread は hc で動いたままで、答えは `pj answer` が hc で coordinator に送る
+## Herdr で使う形との差
 
-## まだできないこと
+| 項目 | Tern での振る舞い |
+|---|---|
+| 終了と許可待ちの知らせ | 見張りが知らせるので、見張りの周期（60 秒）の分まで遅れる。周期の間に始まって終わった許可待ちは知らせない。coordinator を開き直すと、続いている許可待ちをもう 1 回知らせる |
+| coordinator の隣の一覧 | terminal の一覧（TUI）が開く。Herdr アプリの一覧の mod と同じ見た目の一覧は、一覧のプラグインのブロックとして手で開く（CLI からブロックを開く手段が無いので、`pj open` は並べない） |
+| thread の画面 | 一覧の pane には出ず、coordinator のセッションのタブに出る |
+| 報告の印 | thread の terminal に報告の印を付けない。一覧は thread のフォルダの報告の印のファイルの変化で読み直す（#159） |
+| umbrella の進み具合の図（`/pj:overview`） | Herdr の描画を使うので Tern では開かず、「この host（tern）では進み具合のタブを開きません」と取り直した結果のファイル（`<project のフォルダ>/umbrella/status.json`）を出す（#15 の本文の「分かっている差」） |
 
-| できないこと | 入る issue | いまの状態 |
-|---|---|---|
-| host の実装を中核の外に出し、中核は登録ファイルから読み込む | #163 | main に入っている（hc 版は `host/src/herdr/`） |
-| hc に頼っていた約束（送り手の印、止めた thread の知らせなど）を中核の持ち物にする | #164（#163 の後） | main に入っている（送り手の印は中核が包み、止める・一覧を開くは host の操作） |
-| Tern 版の host の読み取りと、開いた環境から host を選ぶこと | #156（#164 の後） | main に入っている（`host/src/tern/`） |
-| Tern で thread を起動し、止め、タブから外して動かす | #157 | main に入っている（thread は coordinator のセッションに起動してすぐタブから外す。見張りはブロックを作らずに裏のプロセスで動く）。報告の印を terminal に付ける操作（`hostShowReport`）は、Tern では何もしない（#159。一覧は thread のフォルダの報告の印の変化で読み直す） |
-| Tern の thread へ送る | #158 | main に入っている（許可待ちの相手に送らないことと、書きかけを待って退避することは、host によらず中核の送る関数がする） |
-| 一覧の変化を Tern のイベントから受ける | #159 | main に入っている（Tern で開いた project の一覧を `pj ls --watch` が Tern の events から受ける。`pj ls` は project.json の host で選ぶ） |
-| thread の終了と許可待ちを coordinator に知らせる | #160 | 未着手 |
-| Tern で `pj open` すると coordinator と一覧が並び、一覧から thread の画面を開く | #161 | #161 の PR で入る（下の「Tern での開き方」。実機の確かめは PR の人間タスク） |
-| umbrella の進み具合の図（`/pj:overview`） | 扱う issue は無い | Herdr の描画を使うので、Tern では開かない形になる予定（#15 の本文の「分かっている差」） |
+## 入れる手順
 
-#156〜#161 は #15 の子で、#163、#164 の後に順に入る。
-順番と決めたことは #15 の本文にある。
-
-## 入れる手順（いまの分）
-
-Tern だけで動かす手順はまだ無い。
-いま入れられるのは、Herdr の形と共通の部分と、一覧のプラグインになる（project を開き、coordinator と thread を動かすのは Herdr と hc のまま）。
-
-1. [Herdr で local projects を使う](setup-herdr.md) の「要るもの」のうち、node、Bun、pnpm、`jq`、`git`、`gh`、Claude Code を入れる。版は repo の直下の `package.json` の `devEngines` で決まる
-2. 同じ文書の「入れる手順」の 1（repo を置く）、2（入口の `pj`）、4（決まりのファイル）をする
-3. Tern を入れる。Tern の版は、#15 の実機の確かめと #165 のプラグインの確かめが 1.0.4 で、#32 の試しが 1.0.2
-4. 一覧のプラグインを入れる（下の「一覧のプラグイン（tern-plugin）」の「入れ方」）
+1. [Herdr で local projects を使う](setup-herdr.md) の「要るもの」のうち、Herdr アプリと `hc` を除くもの（Claude Code、Bun、node、pnpm、`jq`、`git`、`gh`）を入れる。node、Bun、pnpm の版は repo の直下の `package.json` の `devEngines` で決まる
+2. 同じ文書の「入れる手順」の 1（repo を置く）、2（入口の `pj`）、4（決まりのファイル。任意）をする
+3. terminal の一覧（TUI）の依存を入れる（`pnpm -C tui install`）。Tern では `pj open` が coordinator の右にこの TUI を開くので、Herdr の形と違って任意ではない
+4. Tern を入れる。Tern の版は、#15 とその子（#160、#161）の実機の確かめと #165 のプラグインの確かめが 1.0.4 で、#32 の試しが 1.0.2
+5. 一覧のプラグインを入れる（任意。下の「一覧のプラグイン（tern-plugin）」の「入れ方」）
 
 ## Tern での開き方
 
-- `pj open <project>`: Tern のシェルで打つと、coordinator がその pane で動き、その右に一覧の TUI（`tui/`）が開く（`tern split`）。フォーカスは coordinator に戻る。開き直すと前の一覧を閉じてから開く。一覧を開けなくても coordinator は起動する（理由は open の出力に出る）
+- `pj open <名前>`: Tern のシェル（環境変数 `TERN_PANE` がある pane）で、project を置きたい repo の中から打つ。coordinator がその pane で動き、その右に一覧の TUI（`tui/`）が開く（`tern split`）。フォーカスは coordinator に戻る。project.json の `host` は `tern` になる。開き直すと前の一覧を閉じてから開く。一覧を開けなくても coordinator は起動する（理由は open の出力に出る）。project の置き場、`--new`、ほかの pane で同じ project の coordinator が動いているときの振る舞いは Herdr の形と同じで、[Herdr で local projects を使う](setup-herdr.md) の「project を開く」にある
 - 一覧から thread を開く: TUI の一覧で行を選んで `Enter`（質問のある行は質問の画面）。thread の画面は一覧の pane には出ず、退避中（park）の thread は coordinator のセッションの末尾のタブに戻ってウィンドウにそのタブが出る。すでにタブにある thread はそのタブに切り替わる。`pj attach <project のフォルダ> <id>` でも同じ
 - 隠す: TUI の一覧の `x`、または `pj hide <project のフォルダ> <id>` で、thread をタブから外して退避中に戻す（プログラムは動いたまま）。hc で開いた project では「この host（hc）では thread の画面を隠しません」と出る
 - プラグインの一覧から開く: 下の「一覧のプラグイン（tern-plugin）」の行の押し方。thread の画面を開く行は、新しいタブで `pj attach` が走る（Tern で動く thread なら退避中の thread のタブを出してそのタブは閉じ、hc で動く thread ならそのタブで `hc attach` が動く）
@@ -64,11 +58,14 @@ Tern だけで動かす手順はまだ無い。
 - タブの見た目: Herdr アプリの一覧の mod のタブに合わせる。色はタブごとに、中核の `state.js` の `TAB_COLOR` と意味の同じ Tern の theme の状態の色にする（要対応は赤、作業中と待ちは琥珀色、対応完了は緑。Tern の theme に Herdr と同じ色は無いので、作業中と待ちは Herdr の黄と違う色になる）。字は本文より大きい太字（UI の字の大きさ 12 で 16.2px）。選んだタブはその色の枠と、その色を薄く敷いた背景で囲み、選んでいないタブは字の色だけにする。0 件で選んでいないタブは字を控えめな色にする。`host.luau` が badge の tone でタブの色を、role（`local-projects.tab-on`・`local-projects.tab`・`local-projects.tab-empty`）で選んだタブと 0 件のタブを `list.css` に渡す
 - 字の大きさ: Herdr アプリの一覧の mod の大きさと強弱に合わせ、Herdr の px を 1.25 倍した値（UI の字の大きさ 13 での値）を当てる。本文と行の題名は Tern の UI の字の大きさの 1.25 倍（UI の字の大きさ 12 で 15px）、行の高さは本文の 1.5 倍ほど（同じく 22.2px）で、Tern の UI の字の大きさの設定（`⌘=` など）に合わせて変わる。UI の字の大きさ 12 では、行の 2 行目が 13.85px、「質問」・行の右端・見出しが 12.7px、umbrella・一番上の行が 13.3px、詳細の画面の質問の本文が 16.15px（行の高さは字の 1.55 倍）、その見出しが `#` 28.3px・`##` 21px・`###` 18.2px（本文と同じ色の太字。`#` と `##` は下に線を引く）、選択肢のボタンの高さが 25.4px（字は 13.85px）、「← 一覧」の字が 12.7px。字の色は Herdr の名前を意味の同じ Tern の色にする（id・見出し・右端は控えめな色、報告の要約・umbrella はそれより明るい控えめな色、「質問」は赤の太字、「質問を準備中」は報告の要約と同じ控えめな色の太字）。`host.luau` が node の role（`local-projects.row-title`・`row-meta`・`row-note`・`group`・`umbrella`・`head`・`back`・`choice` など）で大きさを、span の tone で色を `list.css` に渡す。プラグインの `tern-plugin/list.css`（`plugin.toml` の `styles`）で当てていて、Tern 自体の設定は変えない。manifest の styles は window 全体に効くので、どの規則もこのブロックの region（`.sf-region[data-surface='plugin.local-projects.list']`）で範囲を絞る
 - `pj ls` が終わったら: stderr の最後の行を出して 2 秒後につなぎ直す（TUI と同じ）。ブロックを閉じると、そのブロックが起こした `pj ls` を止める。選んでいる行と回答欄の書きかけは、再読み込みと daemon の再起動の後には戻さない
+- 入れ直し: link したフォルダの変更は daemon が読み直すが、main を pull した後に行を押しても thread の画面が開かないときは、`tern plugin unlink local-projects` の後に `tern plugin link <この repo の main の checkout>/tern-plugin` で入れ直す。入れ直したら `tern plugin list` にエラーなく `local-projects` が出ることを確かめる
 - 外し方: `tern plugin unlink local-projects`
 - テスト: 起こすプログラムと manifest の形、`list.css` の規則がこのブロックに範囲を絞っていること、`host.luau` のタブの tone が中核のタブの色の写しになっていること、見出しの tone（`GROUP_TONE`）が Herdr アプリの一覧の mod の見出しの色（`herdr-mod/src/main.js` の `COLOR`）の写しになっていることは `bun test core/tests/tern-plugin.test.ts`（CI でも流れる）。画面と操作は Tern の中でしか確かめられないので、repo の中を作業フォルダにして `tern plugin test tern-plugin tern-plugin/tests/<シナリオ>.txt --out <フォルダ>` を手元で流す（daemon に入れず、headless の Tern で開いて PNG を撮る。使い捨ての project は `tern-plugin/tests/make-fixture.sh` が作る）。`list.txt` は一覧を開く（質問を準備中の行の印も見る。`make-fixture.sh` はその行に、user の hc の動いている terminal を 1 つ読んで使う。無ければ理由を出して止まる。一番上の行の「質問 1」、見出し・行の role、行の右端の `opus · 1.2k` も確かめる。経過時間は日が進むと変わるので見ない）・タブを切り替える（タブの tone と role も確かめる）・一番上の行の「質問 N」で要対応のタブの一覧の画面に戻る（一覧と詳細の両方から）・行を押す（質問の無い詳細の行は報告の要約を出して回答欄を出さない、質問のある行は詳細の画面の回答欄へ。thread の画面を開く経路は、開いたタブの `pj attach` が user の動いている hc の terminal に繋がりうるので流さない）・`Enter` で詳細の画面へ・`Esc` と「← 一覧」で一覧の画面へ・選択肢で回答欄に入れる・開き直すと書きかけが戻る、`outside.txt` は project の外から開く、`send.txt` は送れなかった理由を出して詳細の画面に残る。headless の Tern は負荷が高いと打ったキーやクリックを取りこぼし、ライトとダークの片方で落ちることがある。落ちたら流し直す
 
-## 確かめ方（いまの分）
+## 確かめ方
 
-- `pj ls <project のフォルダ> --json` が、質問のある thread に `choices` を出す
-- Tern の版は `tern --version` で見る
-- `tern plugin list` に `local-projects` がエラーなく出る
+1. Tern の版を `tern --version` で見る
+2. Tern のシェルで `pj open <名前>` の後、coordinator が起動し、右の pane に一覧（要対応、作業中、待ち、対応完了のタブ）が出て、フォーカスが coordinator にある。project の `project.json` の `host` が `tern`
+3. coordinator に作業を頼んで thread が起動すると、一覧に行が足される。行で `Enter` を押すと、thread の画面が coordinator のセッションのタブに出る
+4. `pj ls <project のフォルダ> --json` が、質問のある thread に `choices` を出す
+5. 一覧のプラグインを入れたなら、`tern plugin list` に `local-projects` がエラーなく出る
