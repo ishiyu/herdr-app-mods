@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-# Claude Code の hook の入口は agent/src/claude/hooks/turn-stopped に移した。古いパスを --settings に持ったまま動いている thread のために、
-# stdin と環境をそのまま新しい入口に渡す（再開した thread は新しいパスになる）。全部の会話が入れ替わったら #172 で消す
-exec "${BASH_SOURCE[0]%/*}/../../../agent/src/claude/hooks/turn-stopped" "$@"

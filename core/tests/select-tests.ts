@@ -7,13 +7,13 @@
 //     all  全件（bin と node）    some  tests の名前の bin のテストと node のテスト
 //     node node のテストだけ      none  中核（core/）のテストを流さない
 //
-// 選び方: 変わったもの（ファイル、または bin/_lib.sh・tests/run.sh の中の関数と変数）から、それを
+// 選び方: 変わったもの（ファイル、または tests/run.sh の中の関数と変数）から、それを
 // 名前で参照する bin/ のスクリプトと関数をたどり、たどり着いた test_* を選ぶ。参照は文字列で探すので、関係の無い
 // ものまで拾うことはあっても（その分は余計に流れるだけ）、名前を書かずに使うもの（`$BIN/$name` のような組み立て）は
 // 拾えない。次のときは全件にする:
 // - テストの偽物（tests/stubs/）・この選び方・workflow・Herdr の画面の側（herdr-mod/）・host の実装（host/）・
 //   agent の実装（agent/）・監視の部品（monitor/）・node・bun・pnpm の版を書いた repo の直下の package.json が変わった
-// - 2 つのファイルの関数の外の、変数の代入でない行（source や run.sh の実行の部分）が変わった、またはそこにたどり着いた
+// - run.sh の関数の外の、変数の代入でない行（source や run.sh の実行の部分）が変わった、またはそこにたどり着いた
 // - 変わったファイルを参照するものが見つからない（.js・.mjs は node のテストで確かめるものとして除く）
 // 偽物は、受けた引数を記録して決めた値を返すだけで bin/ のスクリプトを動かさないので、参照元に数えない。
 // 偽物が bin/ のスクリプトを動かすようにしたら、偽物も参照元に入れること。シェルのコメントの行は参照に数えない
@@ -33,8 +33,8 @@ type Selection = { mode: "all" | "some" | "node" | "none"; tests: string[]; reas
 const SRC = "core/src/";
 const TESTS = "core/tests/";
 const RUN_SH = `${TESTS}run.sh`;
-// 関数と変数を 1 つずつ参照の単位にするファイル。どれも、bin/ のスクリプトかテストの全部が source する
-const LIBRARIES = [RUN_SH, `${SRC}bin/_lib.sh`];
+// 関数と変数を 1 つずつ参照の単位にするファイル。テストの全部が source する
+const LIBRARIES = [RUN_SH];
 // 参照元として読むもの（git ls-tree に渡すパス）。herdr-mod/install.sh は中核の一覧の判定のファイルを写すので、
 // それらを変えたら、写し漏れを捕まえる run.sh の test_herdr_install_* まで届くよう参照元に入れる
 export const REFERRERS = [`${SRC}bin`, RUN_SH, "herdr-mod/install.sh"];
