@@ -55,7 +55,7 @@ import {
   writeKeepaliveState,
   type Hours,
 } from "../lib/keepalive.ts";
-import { monitorChecks } from "../lib/monitor.ts";
+import { monitorChecks, runChecksInTurn } from "../lib/monitor.ts";
 import { isFileOrThrow } from "../lib/project-config.ts";
 import { firstLineOf } from "../lib/report-mark.ts";
 import { dueEpochOf, threadFilesNamed } from "../lib/thread-dir-files.ts";
@@ -378,9 +378,9 @@ try {
   useHostOf(projectDir);
   // 監視の部品の確かめは、報告の送り直しの後、prompt cache の延長の前に、登録の順に回す。登録は起動時に 1 回だけ読む（読めない文も
   // 1 回だけ出る）。now は確かめごとに取る
-  const CHECKS: [string, () => void][] = [
+  const CHECKS: [string, () => void | Promise<void>][] = [
     ["checkPendingReports", checkPendingReports],
-    ...monitorChecks().map(({ name, run }): [string, () => void] => [name, () => run({ projectDir, now: nowSec(), inCharge })]),
+    ...monitorChecks().map(({ name, run }): [string, () => void | Promise<void>] => [name, () => run({ projectDir, now: nowSec(), inCharge })]),
     ["checkCache", checkCache],
     ["checkThreadCache", checkThreadCache],
     ["checkPrs", checkPrs],
@@ -391,14 +391,7 @@ try {
   writeSync(1, `\x1b]0;${lastName(projectDir)}/見張り 報告の遅れを知らせる\x07`);
   replacePreviousWatch();
   while (inCharge()) {
-    for (const [name, check] of CHECKS) {
-      // 1 つの確かめが想定外の理由で失敗しても、見張りを終わらせない（終わると coordinator を開き直すまで見張りが無くなる）
-      try {
-        check();
-      } catch (e) {
-        console.error(`watch: ${name} が失敗しました（次の周期で見直します）: ${(e as Error).message}`);
-      }
-    }
+    await runChecksInTurn(CHECKS);
     if (once) break;
     // 外の sleep で待つ。グループごと止められたときに一緒に止まり、テストは PATH の偽物で待ちを操れる
     const slept = spawnSync("sleep", [String(INTERVAL)], { stdio: "inherit" });

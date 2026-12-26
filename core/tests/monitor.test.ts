@@ -1,4 +1,4 @@
-// 監視の部品を回す中核の処理（src/lib/monitor.ts の startMonitorDaemons・tellOutsidePrsClosed・monitorChecks）が、登録を読めない・
+// 監視の部品を回す中核の処理（src/lib/monitor.ts の startMonitorDaemons・tellOutsidePrsClosed・monitorChecks・runChecksInTurn）が、登録を読めない・
 // 部品が投げたときも止まらずに理由を出して進むこと。open が coordinator を開けなくならないように、pr-watch が PR の知らせを失わない
 // ように、見張りが止まらないように。
 // 本物の登録（monitor/monitors.json）の claude-cloud を通した振る舞いは tests/run.sh（test_open_starts_cloud_watch_by_source・
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   monitorChecks,
+  runChecksInTurn,
   startMonitorDaemons,
   tellOutsidePrsClosed,
   usableMonitors,
@@ -165,5 +166,31 @@ test("部品ごとの読み込みの結果そのものが投げれば、usableMo
   assert.deepEqual(monitorChecks(() => usableMonitors(unreadable)), []);
   assert.deepEqual(errors, [
     "監視の部品の登録を読めないので、監視の部品の周期ごとの確かめを回しません: 登録ファイル monitor/monitors.json を読めません",
+  ]);
+});
+
+// 見張りは周期の間を同期の sleep で待つので、非同期の確かめ（host に問い合わせる監視の部品）は、終わるまで待ってから次へ進まないと
+// 進まず、失敗も拾えない
+test("見張り: 非同期の確かめは終わるまで待ってから次の確かめを回し、reject・投げた確かめは理由を出して後ろを回す", async () => {
+  const ran: string[] = [];
+  const later = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 10));
+  await runChecksInTurn([
+    ["slow", async () => {
+      await later();
+      ran.push("slow");
+    }],
+    ["rejects", async () => {
+      await later();
+      throw new Error("tern を読めない");
+    }],
+    ["throws", () => {
+      throw new Error("壊れた");
+    }],
+    ["sync", () => void ran.push("sync")],
+  ]);
+  assert.deepEqual(ran, ["slow", "sync"]);
+  assert.deepEqual(errors, [
+    "watch: rejects が失敗しました（次の周期で見直します）: tern を読めない",
+    "watch: throws が失敗しました（次の周期で見直します）: 壊れた",
   ]);
 });

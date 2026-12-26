@@ -2310,6 +2310,31 @@ test_message_chrome_restarts_running_thread() {
   eq '{"terminal":"t901","chrome":true}' "$(jq -c '{terminal, chrome}' "$PROJECT/threads/t001/thread.json")" "thread.json"
 }
 
+# Chrome を有効にして再開するために止める前に、止める（前の）terminal を stopping に書く。再開した terminal は印と違うので、
+# その終了は見張りがまた知らせる
+test_message_chrome_restart_marks_stopped_terminal() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  set_status t900 idle
+  claude_screen "" > "$STUB_STATE/read-screen"
+  echo t901 > "$STUB_STATE/next-address"
+  "$BIN/message" "$PROJECT" t001 --chrome "画面を確かめて" >/dev/null || ng "message --chrome が失敗"
+  eq "t900" "$(cat "$PROJECT/threads/t001/stopping")" "止めた印"
+  eq "t901" "$(jq -r .terminal "$PROJECT/threads/t001/thread.json")" "再開した terminal"
+}
+
+# 止められなかったら再開せずに断り、thread は元の terminal で動き続けるので、止めた印を残さない
+test_message_chrome_restart_clears_stop_mark_when_kill_fails() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  set_status t900 idle
+  claude_screen "" > "$STUB_STATE/read-screen"
+  touch "$STUB_STATE/kill-fails"
+  fails "$BIN/message" "$PROJECT" t001 --chrome "画面を確かめて"
+  [[ "$ERR" == *"を止められなかったので、Chrome を有効にして再開していません"* ]] || ng "理由: $ERR"
+  [[ ! -e "$PROJECT/threads/t001/stopping" ]] || ng "止めた印が残っている: $(cat "$PROJECT/threads/t001/stopping")"
+}
+
 # 作業中・許可待ちの claude と、退避した書きかけのある claude は止めない（退避は再開で戻らない）。送らずに失敗し、coordinator の対応を出す
 test_message_chrome_does_not_stop_busy_thread() {
   open_project 2>/dev/null
@@ -3794,6 +3819,32 @@ test_cleanup_kills_without_coordinator_terminal() {
   [[ -d "$PROJECT/threads/.deleted/t002" ]] || ng "coordinator が無くて片付けていない"
   logged '["hc","kill","t901"]'
   logged '["kill-from",""]'
+}
+
+# 片付けで止める前に、止める terminal を thread のフォルダの stopping に書く。親に自分で知らせない host の見張りが、片付けで
+# 止めた終了を知らせないように。印はフォルダと一緒に threads/.deleted/ へ移る
+test_cleanup_marks_stopped_thread() {
+  open_project 2>/dev/null
+  done_thread t900
+  cleanup >/dev/null
+  : > "$STUB_LOG"
+  local out
+  out="$(cleanup t001)" || ng "片付けが失敗: $out"
+  logged '["hc","kill","t900"]'
+  eq "t900" "$(cat "$PROJECT/threads/.deleted/t001/stopping")" "止めた印"
+}
+
+# 止められなかった thread は動き続けるので、止めた印を残さない（残すと、親に自分で知らせない host の見張りが、その許可待ちと終了を
+# 知らせなくなる）
+test_cleanup_clears_stop_mark_when_kill_fails() {
+  open_project 2>/dev/null
+  done_thread t900
+  cleanup >/dev/null
+  touch "$STUB_STATE/kill-fails"
+  local out
+  out="$(cleanup t001)" && ng "残したのに成功で返した"
+  [[ "$out" == *"残した: terminal t900 を終わらせられない"* ]] || ng "結果: $out"
+  [[ ! -e "$PROJECT/threads/t001/stopping" ]] || ng "止めた印が残っている: $(cat "$PROJECT/threads/t001/stopping")"
 }
 
 test_cleanup_refuses_ids_not_listed() {
@@ -6042,6 +6093,19 @@ test_message_hands_off_clears_report_of_stopped_thread() {
   [[ "$log" == *'["hc","label","t900","report=","report.at="]'*'["hc","kill","t900"]'* ]] || ng "ラベルを止める前に消していない: $log"
 }
 
+# キャッシュ切れで引き継いだ後に前の thread を止めるときも、止める terminal を stopping に書く
+test_message_hands_off_marks_stopped_thread() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  set_status t900 done
+  answered_ago t001 56 300000
+  next_thread t901 "$NEW_SESSION"
+  : > "$STUB_LOG"
+  "$BIN/message" "$PROJECT" t001 "A で進めて" >/dev/null || ng "message が失敗"
+  logged '["hc","kill","t900"]'
+  eq "t900" "$(cat "$PROJECT/threads/t001/stopping")" "止めた印"
+}
+
 # 前の thread の起動引数の prompt のパスが、この thread の prompt と実体で一致しないと（thread のフォルダを移したなど）、動いている
 # claude を見つけられず止めずに引き継ぐ（#68）。
 # そのときも前の報告の印とラベルを消し、一覧と sidebar の要対応に出し続けない
@@ -7625,6 +7689,21 @@ test_watch_keeps_checking_after_unexpected_failure() {
   watch_once >/dev/null 2>"$T/err" || ng "見張りが終わった: $(cat "$T/err")"
   [[ "$(cat "$T/err")" == *"checkOverdue が失敗しました（次の周期で見直します）"* ]] || ng "理由: $(cat "$T/err")"
   logged "$KEEPALIVE_SENT"
+}
+
+# 親に自分で知らせる host（hc）では、見張りの監視の部品 parent-notes は thread の様子を読まず、許可待ちも終了も知らせない
+# （hc が coordinator に知らせるので、二重に届かせない）。ここでは許可待ちだけを見る。部品は動いているのを見た thread の終了しか
+# 知らせず、その様子は見張りのプロセスの中にしか無いので、1 周期で終わる watch --once では終了を作れない（単体テスト
+# monitor/tests/parent-notes.test.ts が見る）
+test_watch_leaves_parent_notes_to_hc() {
+  open_project 2>/dev/null
+  start_thread >/dev/null
+  coordinator_alive
+  set_status t900 blocked
+  : > "$STUB_LOG"
+  watch_once >/dev/null || ng "watch が失敗"
+  not_logged '[thread t001 blocked]'
+  not_logged '["hc","ls"'
 }
 
 # --- handoff
@@ -10676,7 +10755,7 @@ test_core_has_no_cloud_monitor() {
   # 許すのは lib/monitor-api.ts と、型だけを読む import type {…} from（実行時に読まない）。入口（cloud-watch.mjs と拡張子の無い
   # cloud-notice）も見る。入口から中核を直接 import しても見落とさないように
   while IFS= read -r file; do monitor_files+=("$file"); done < <(find "$BIN/../../../monitor/src" -type f \( -name '*.ts' -o -name '*.mjs' -o ! -name '*.*' \))
-  for file in claude-cloud/monitor.ts claude-cloud/cloud-notice.ts claude-cloud/cloud-watch.mjs claude-cloud/cloud-notice overdue/monitor.ts; do
+  for file in claude-cloud/monitor.ts claude-cloud/cloud-notice.ts claude-cloud/cloud-watch.mjs claude-cloud/cloud-notice overdue/monitor.ts parent-notes/monitor.ts; do
     [[ " ${monitor_files[*]} " == *"/monitor/src/$file "* ]] || ng "検査する監視の部品に $file が無い: ${monitor_files[*]}"
   done
   found="$(bun -e '

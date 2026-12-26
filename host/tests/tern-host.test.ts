@@ -432,6 +432,11 @@ test("sendWaitsForTyping は false", () => {
   assert.equal(host.sendWaitsForTyping, false);
 });
 
+// Tern は thread の終了と許可待ちを coordinator に知らせないので、見張りの監視の部品が知らせる
+test("notifiesParent は false", () => {
+  assert.equal(host.notifiesParent, false);
+});
+
 test("hostStatus は tern agents --json の 1 回で読み、waiting_input を blocked にする（退避中のブロックも）", () => {
   putAgents([
     { pane: 3, state: "working" },
