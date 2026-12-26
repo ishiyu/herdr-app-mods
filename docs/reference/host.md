@@ -24,6 +24,8 @@ thread と coordinator の中で動く agent（Claude Code）も、host と同�
 
 thread を片付けで止めるとき（`bin/cleanup`）は `hostKillQuietly` で止める。hc の実装は、その 1 回の `hc kill` の `HC_TERMINAL_ID` を coordinator の terminal にして、親（coordinator）が止めた扱いにし、hc の `exited` の知らせを coordinator に出させない。
 
+thread の終了と許可待ちを coordinator に知らせるかは、host の約束の `notifiesParent` が答える（hc 版は自分で知らせるので true、Tern 版は知らせないので false）。false の host では、見張りの監視の部品 `monitor/src/parent-notes/` が周期ごとに `hostTerminals` で thread の様子を読み、`[thread <id> exited]`・`[thread <id> blocked]` を送る。片付け・引き継ぎ・Chrome の再開で止める所（`bin/cleanup`・`bin/message`）は、止める前に thread のフォルダの `stopping` に止める terminal を書き（`core/src/lib/thread-stop-mark.ts`）、部品はその terminal の終了を知らせない。止めるのに失敗したら印を消す（thread は動き続けるので、その許可待ちと終了はまた知らせる）。`hostKillQuietly` だけでは、知らせない host の見張りの知らせは止まらない。
+
 利用者向けの文の host の名前と、止める・探すコマンドの案内は、host の実装が返す（`hostName`・`hostStopCommand`・`hostFindCommand`）。
 
 ## 書きかけの待ちと許可待ちの断り
