@@ -21,8 +21,9 @@ export type Monitor = {
 // 周期ごとの確かめに渡すもの。now は epoch 秒。inCharge は見張りがまだ担当か（coordinator が動いていて、watch.pid が自分の PID）で、
 // 何件も送る確かめは、送る前ごとに確かめる（1 件に数十秒かかることがあり、その間に新しい見張りに替わりうる）
 export type MonitorTick = { projectDir: string; now: number; inCharge: () => boolean };
-// name は確かめが投げたときに見張りが出す文（watch: <name> が失敗しました…）に入る
-export type MonitorCheck = { name: string; run: (tick: MonitorTick) => void };
+// name は確かめが投げたときに見張りが出す文（watch: <name> が失敗しました…）に入る。host に問い合わせる確かめ（hostTerminals）は
+// Promise を返してよく、見張りは終わるまで待ってから次の確かめに進む
+export type MonitorCheck = { name: string; run: (tick: MonitorTick) => void | Promise<void> };
 
 export type RegisteredMonitor = { name: string; monitor: Monitor };
 
@@ -89,6 +90,19 @@ export function monitorChecks(load: () => RegisteredMonitor[] = monitors): Monit
     return [];
   }
   return registered.flatMap(({ monitor }) => monitor.checks ?? []);
+}
+
+// 見張りが周期ごとに、確かめを並びの順に 1 つずつ、終わるまで待って回す。見張りは周期の間を同期の sleep で待つので、待たずに
+// 次へ進むと、非同期の確かめは周期の間に進まず、失敗も拾えない。1 つが投げても・reject しても見張りを終わらせず（終わると
+// coordinator を開き直すまで見張りが無くなる）、理由を stderr に出して後ろの確かめを回す
+export async function runChecksInTurn(checks: [string, () => void | Promise<void>][]): Promise<void> {
+  for (const [name, check] of checks) {
+    try {
+      await check();
+    } catch (e) {
+      console.error(`watch: ${name} が失敗しました（次の周期で見直します）: ${(e as Error).message}`);
+    }
+  }
 }
 
 // pr-watch が、thread の外の PR のマージ・close を登録の順に部品に渡す。登録を読めない・部品が投げたときは理由を stderr に出して

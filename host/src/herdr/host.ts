@@ -90,6 +90,9 @@ function hostScreen(terminal: string): { ok: true; screen: string } | HostFailur
 // hc send は人の書きかけがあると最後の打鍵から hc の draft_wait まで待ち、hc keys は人が 3 秒ほど打たなければ押す
 const sendWaitsForTyping = true;
 
+// hc は thread（hc run で起こした子）の終了と許可待ちを、起動元の terminal（coordinator）に自分で知らせる（thread は --no-notify なしで起動する）
+const notifiesParent = true;
+
 function hostKeys(terminal: string, key: string): HostDone {
   return done(hc(["keys", terminal, key], "ignore").code);
 }
@@ -406,6 +409,7 @@ export default {
   hostStatus,
   hostScreen,
   sendWaitsForTyping,
+  notifiesParent,
   hostKeys,
   hostSend,
   hostWait,
