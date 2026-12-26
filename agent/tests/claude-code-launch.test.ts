@@ -15,7 +15,7 @@ function pluginDirs(args: string[]): string[] {
 
 test("shellWord は、シェルが 1 語として読んで元のパスに戻る文字列を返す", () => {
   // ふつうのパス（worktree の = を含む）は printf '%q' と同じくそのまま
-  assert.equal(shellWord("/Users/a/repo=tmp-x/core/src/bin/turn-stopped"), "/Users/a/repo=tmp-x/core/src/bin/turn-stopped");
+  assert.equal(shellWord("/Users/a/repo=tmp-x/agent/src/claude/hooks/turn-stopped"), "/Users/a/repo=tmp-x/agent/src/claude/hooks/turn-stopped");
   assert.equal(shellWord("/a b/c"), "/a\\ b/c");
   assert.equal(shellWord("~/x~y"), "\\~/x~y");
   const odd = `~/a b\tc!"#$&'()*;<>?[\\]^\`{|}=,@%+:~`;

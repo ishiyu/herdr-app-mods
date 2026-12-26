@@ -1096,7 +1096,7 @@ test_start_clears_report_mark_on_each_prompt() {
   out="$(jq -nc --arg t "$(session_transcript)" '{hook_event_name: "UserPromptSubmit", prompt: "coodinator に伝えた？", prompt_id: "id-1", transcript_path: $t}' \
     | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" bash -c "$command")" || ng "hook のコマンドが失敗"
   [[ ! -e "$dir/report-current" ]] || ng "報告の印が残っている"
-  # 入力の id は、bin/turn-stopped が次の入力が来ていることを見分けるのに使う
+  # 入力の id は、turn-stopped が次の入力が来ていることを見分けるのに使う
   eq "id-1" "$(cat "$dir/input-id")" "入力の id"
   # 入力を受けた時点の会話の記録の大きさは、report がこの入力が記録に渡ったかを見るのに使う
   eq "$(wc -c < "$(session_transcript)" | tr -d ' ')" "$(cat "$dir/input-transcript-size")" "入力を受けた時点の会話の記録の大きさ"
@@ -1379,31 +1379,6 @@ fi'
   eq "" "$(report_mark_at)" "写しを付ける間に入力が来たとき"
   eq "null" "$(jq -r '.labels.report' "$STUB_STATE/get-t900.json")" "写しを付ける間に入力が来たときの terminal の写し"
   eq "" "$(hook_failures)" "写しを付ける間に入力が来たときの失敗"
-}
-
-# 中核の古いパス（bin/prompt-submitted・bin/turn-stopped）は、取り込む前から動いている thread の --settings に入っているので、
-# Claude Code の hook の入口（agent/src/claude/hooks/）へ stdin と環境をそのまま渡す。#172 で転送を消したらこのテストも消す
-test_old_hook_paths_forward_to_agent_hooks() {
-  open_project 2>/dev/null
-  start_thread >/dev/null
-  report_as t900 done "終わった" >/dev/null
-  local dir="$PROJECT/threads/t001" code
-  : > "$STUB_LOG"
-  prompt_input "coordinator に伝えた？" | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" "$BIN/prompt-submitted" || ng "古いパスの入力の hook が失敗"
-  eq "" "$(report_mark_at)" "古いパスで入力を受けた後の報告の印"
-  eq "id:coordinator に伝えた？" "$(cat "$dir/input-id")" "古いパスで書いた入力の id"
-  logged '["hc","label","t900","report=","report.at="]'
-  REPLY="$T/transcript.jsonl"
-  transcript_lines "human:brief" tool "human:coordinator に伝えた？" text > "$REPLY"
-  # 後ろのプロセスは fd 7 を引き継ぐので、$(...) は判定が終わって fd 7 が閉じるまで戻らない
-  code="$({
-    jq -nc --arg t "$REPLY" '{hook_event_name: "Stop", transcript_path: $t, stop_hook_active: false, last_assistant_message: "はい", prompt_id: "id:coordinator に伝えた？"}' \
-      | HC_TERMINAL_ID=t900 CLAUDE_PROJECT_DIR="$dir" "$BIN/turn-stopped" > "$T/hook.out"
-    echo "$?"
-  } 7>&1)"
-  eq "0" "$code" "古いパスの Stop の hook の終了コード"
-  eq "$(jq -r .at "$dir/status.json")" "$(report_mark_at)" "古いパスで返事だけのターンを終えた後の報告の印"
-  eq "" "$(hook_failures)" "古いパスの判定の失敗"
 }
 
 # 確かめてから印を置くまでの間に入力の hook が動いた形（hook は input-id を書いてから印を消すので、置いた後に見れば分かる）は、
@@ -10392,12 +10367,10 @@ test_core_does_not_know_hc() {
   # もう無い（印は sender-mark.ts で中核が包み、止めるのは hostKillQuietly）
   found="$(grep -nE 'HERDR_|herdr-mod|hostSendUnsigned|hostKillCaptured' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核の TS にある Herdr の知識か、消した host の操作"
-  # _*.sh はコマンドが source する部品で shebang を持たないので、shebang を見ずに足す
   for file in "$BIN"/*; do
-    [[ -f "$file" && "${file##*/}" != _*.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" ]] && bash_files+=("$file")
+    [[ -f "$file" && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" ]] && bash_files+=("$file")
   done
-  bash_files+=("$BIN"/_*.sh)
-  for file in pj open _lib.sh; do
+  for file in pj open; do
     [[ " ${bash_files[*]} " == *" $BIN/$file "* ]] || ng "検査する bash のファイルに $file が無い: ${bash_files[*]}"
   done
   found="$(grep -nE '(^|[^[:alnum:]_.-])hc ' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
@@ -10468,7 +10441,7 @@ test_core_has_no_agent_implementation() {
   found="$(grep -nE 'CLAUDE\.md|\.claude-plugin|claudeConfigDir|defer-artifact|"opus"|"sonnet"|claude-\$\{uid\}' "${ts_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
   eq "" "$found" "中核にある Claude Code のファイル・設定・model の知識"
   # hook の入口・plugin・Claude Code の雛形は agent/src/claude/ に置く（rules の雛形と MEMORY.md は agent によらないので中核に残す）
-  for file in defer-artifact plugin templates/CLAUDE.md templates/coordinator-skills.txt templates/thread-skills.txt bin/prompt-submitted.ts bin/turn-stopped-judge.ts; do
+  for file in defer-artifact plugin templates/CLAUDE.md templates/coordinator-skills.txt templates/thread-skills.txt bin/prompt-submitted.ts bin/turn-stopped-judge.ts bin/prompt-submitted bin/turn-stopped; do
     [[ ! -e "$BIN/../$file" ]] || ng "中核に Claude Code の実装 $file が残っている"
   done
   # 画面の入力欄の読み方・書きかけの退避のキー・前面のプログラムが claude かの判定
@@ -10497,19 +10470,12 @@ test_core_has_no_agent_implementation() {
     # AgentTerms の型のキーの名前（値は agent の実装が持つ）
     grep -vE '^[^:]*/lib/agent/agent\.ts:[0-9]+:  scratchpad: string;$' || true)"
   eq "" "$found" "中核の TS の文にある Claude Code の語"
-  # bash の入口と部品。prompt-submitted と turn-stopped は、Claude Code の hook の入口（agent/src/claude/hooks/）へ渡すだけの転送で、
-  # 古いパスを --settings に持ったまま動いている thread のために残す（#172 で消す）。中身が転送だけであることを別に確かめて外す。
-  # _*.sh はコマンドが source する部品で shebang を持たないので、shebang を見ずに足す
+  # bash の入口
   local name bash_files=()
-  for name in prompt-submitted turn-stopped; do
-    eq "#!/usr/bin/env bash
-exec \"\${BASH_SOURCE[0]%/*}/../../../agent/src/claude/hooks/$name\" \"\$@\"" "$(grep -vE '^[[:space:]]*#($|[^!])' "$BIN/$name")" "転送の $name のコメントでない行"
-  done
   for file in "$BIN"/*; do
-    [[ -f "$file" && "${file##*/}" != _*.sh && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" && "${file##*/}" != prompt-submitted && "${file##*/}" != turn-stopped ]] && bash_files+=("$file")
+    [[ -f "$file" && "$(head -n 1 "$file")" == "#!/usr/bin/env bash" ]] && bash_files+=("$file")
   done
-  bash_files+=("$BIN"/_*.sh)
-  for name in open pj answer _lib.sh; do
+  for name in open pj answer; do
     [[ " ${bash_files[*]} " == *" $BIN/$name "* ]] || ng "検査する bash のファイルに $name が無い: ${bash_files[*]}"
   done
   found="$(grep -nE 'claude|CLAUDE_' "${bash_files[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
