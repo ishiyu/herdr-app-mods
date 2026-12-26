@@ -17,7 +17,7 @@ repo の `.local/local-projects/<名前>/` を 1 つの project とし、user �
 | 使う terminal | 状態 | 読む文書 |
 |---|---|---|
 | [Herdr](https://herdr.dev) の Mac アプリ | 動いている | [Herdr で local projects を使う](docs/setup-herdr.md) |
-| Tern | 作っている途中（いまは Tern だけでは project を開けない） | [Tern で local projects を使う](docs/setup-tern.md) |
+| Tern | 動いている（Herdr アプリと `hc` は要らない。Herdr との差は読む文書にある） | [Tern で local projects を使う](docs/setup-tern.md) |
 
 ## フォルダ
 
